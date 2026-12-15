@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 import type {Collider} from '@dimforge/rapier3d-compat';
 
 /** CBike rides on suspension lines, which never raise a collision: only the bike's collision model (frame and
@@ -40,7 +41,13 @@ test('a BMX rides over kerbs and bumps without throwing the rider, and a wall st
     for(let i=0;i<30;i++)tick();
     bike.interact();
     let top=0;
-    for(let i=0;i<900&&bike.snapshot().occupied&&bike.snapshot().position.z>-330;i++){tick({throttle:1,steer:0,brake:false});top=Math.max(top,Math.abs(bike.snapshot().speed));}
+    const rest=bike.body.translation().y;
+    let peak=rest;
+    for(let i=0;i<900&&bike.snapshot().occupied&&bike.snapshot().position.z>-330;i++){tick({throttle:1,steer:0,brake:false});top=Math.max(top,Math.abs(bike.snapshot().speed));
+     const pose=bike.body.translation();
+     if(pose.z>-19)peak=Math.max(peak,pose.y);
+    }
+    r.kerbRise=peak-rest;
     r.rode=bike.snapshot().occupied;r.z=bike.snapshot().position.z;r.top=top;r.message=bike.message;
     // A wall met at speed still throws him.
     sim.world.createCollider(RAPIER.ColliderDesc.cuboid(5,3,.5).setTranslation(0,3,-360));
@@ -59,5 +66,135 @@ test('a BMX rides over kerbs and bumps without throwing the rider, and a wall st
   expect(r.wallKnocked).toBe(true);
   expect(r.pairReads).toBe(r.colliders);
  }
+ // The first 15 cm kerb can lift the bike only once, including clearance and solver tolerance.
+ expect((result[481] as any).kerbRise,JSON.stringify(result)).toBeLessThan(.3);
  expect(errors).toEqual([]);
+});
+
+test('a spinning BMX keeps its launch direction until its tyres land',async({page})=>{
+ await page.goto('/models.html');
+ const runs=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts'
+  ].map(path=>import(/* @vite-ignore */path)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const assets=await loadFixedWorldBike(catalog,{modelId:481,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),scene=new THREE.Scene();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.5,100).setTranslation(0,-.5,0));
+  sim.respawn={x:1.5,y:.55,z:2};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
+  const bike=new WorldBike(sim,scene,assets,{x:0,y:1.5,z:0},0);
+  try{
+   const dt=1/60;
+   const tick=(throttle=0,steer=0,brake=false)=>{
+    bike.beforeStep(dt,{throttle,steer,brake});sim.world.step();bike.afterStep();bike.update(1);
+   };
+   for(let i=0;i<60;i++)tick();
+   if(!bike.interact())throw Error('BMX unavailable');
+   for(let i=0;i<60;i++)tick();
+   const rest=bike.body.translation().y;
+   return [0,1,-1].map(throttle=>{
+    bike.body.setTranslation({x:0,y:rest+.55,z:0},true);
+    bike.body.setRotation({x:0,y:0,z:0,w:1},true);
+    bike.body.setLinvel({x:5,y:4,z:-10},true);
+    bike.body.setAngvel({x:0,y:0,z:0},true);
+    for(let i=0;i<18;i++)tick(throttle,1,throttle<0);
+    const v=bike.body.linvel();
+    return {x:v.x,z:v.z,yaw:bike.body.rotation().y,airborne:bike.airborne,occupied:bike.occupied};
+   });
+  }finally{bike.dispose();sim.dispose();}
+ });
+ for(const run of runs){
+  expect(run.occupied).toBe(true);
+  expect(run.airborne).toBe(true);
+  expect(Math.abs(run.yaw)).toBeGreaterThan(.01);
+  expect(run.x,JSON.stringify(runs)).toBeGreaterThan(4);
+  expect(run.x/run.z).toBeCloseTo(-.5,4);
+  expect(run.z).toBeCloseTo(runs[0].z,4);
+ }
+});
+
+test('a stopped BMX can pedal over the open edge of the uphill pavement',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,1366,-1135,23));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return Math.abs(g.sim.player.position.x-1366)<2&&g.sim.player.grounded;
+ });
+ const bike=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(481,{x:1363.914,y:-1135.26,z:-100},342));
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().vehicles.entity(b)?.body.isEnabled(),bike);
+ await page.evaluate(b=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,b),bike);
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===b,bike);
+ // Replay the stopped rider's pose from the first uphill turn. The two road
+ // surfaces are 17 cm apart and there is no vertical collision face.
+ await page.evaluate(()=>{
+  const body=(window as any).__game.fleet().occupiedBike.body;
+  body.setTranslation({x:1363.914,y:23.165,z:1135.26},true);
+  body.setRotation({x:0,y:-Math.sin(Math.PI/20),z:0,w:Math.cos(Math.PI/20)},true);
+  body.setLinvel({x:0,y:0,z:0},true);
+  body.setAngvel({x:0,y:0,z:0},true);
+ });
+ await page.keyboard.down('KeyW');
+ const run=await page.evaluate(async()=>{
+  const g=(window as any).__game,b=g.fleet().occupiedBike,start=g.gameTimeMs();
+  let peak=0;
+  while(b.occupied&&g.gameTimeMs()-start<2500){
+   const p=b.body.translation();
+   peak=Math.max(peak,p.y-23.165);
+   if(p.z<1132&&p.y>23.29&&!b.airborne)break;
+   await new Promise(requestAnimationFrame);
+  }
+  return {occupied:b.occupied,z:b.body.translation().z,peak,airborne:b.airborne};
+ });
+ await page.keyboard.up('KeyW');
+ expect(run.z,JSON.stringify(run)).toBeLessThan(1132);
+ expect(run.peak).toBeLessThan(.38);
+ expect(run).toMatchObject({occupied:true,airborne:false});
+});
+
+test('a BMX can start from rest against the diagonal kerb on the opening ride',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2346,-1389,24));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return Math.abs(g.sim.player.position.x-2346)<1&&g.groundAt(2347.7,1391.8,26)>0&&g.sim.player.grounded;
+ });
+ // The recorded stop at lae2_roads23. The front wheel meets an 18 cm
+ // step at an angle. Leave the controls alone except for the accelerator.
+ const bike=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(481,{x:2347.52,y:-1391.856,z:-100},227));
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().vehicles.entity(b)?.body.isEnabled(),bike);
+ await page.evaluate(b=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,b),bike);
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===b,bike);
+ await page.keyboard.down('KeyW');
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,b=g.fleet().occupiedBike,start=g.gameTimeMs();
+  const from=b.body.translation(),base=g.groundAt(from.x,from.z,26);
+  // Keep the accelerator down until both tyres cross the pavement.
+  // Continuing straight hits the building corner 6 m from the start.
+  // The separate wall check above exercises a full-speed collision.
+  let lowest=0,rise=0;
+  while(g.gameTimeMs()-start<2500&&b.occupied){
+   const at=b.body.translation();
+   rise=Math.max(rise,(g.groundAt(at.x,at.z,26)??base)-base);
+   if(Math.hypot(at.x-from.x,at.z-from.z)>=3)break;
+   lowest=Math.min(lowest,b.body.linvel().y);
+   await new Promise(requestAnimationFrame);
+  }
+  const end=b.body.translation();
+  return {occupied:b.occupied,dx:end.x-from.x,dz:end.z-from.z,rise,lowest};
+ });
+ await page.keyboard.up('KeyW');
+ console.log('kerb start',JSON.stringify(result));
+ expect(Math.hypot(result.dx,result.dz)).toBeGreaterThanOrEqual(3);
+ expect(result.occupied).toBe(true);
+ expect(result.dx).toBeGreaterThan(1);
+ expect(result.dz).toBeGreaterThan(1);
+ expect(result.rise).toBeGreaterThan(.1);
 });

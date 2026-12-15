@@ -56,22 +56,25 @@ export class ScmClothes {
   const modelPart=textureDependency(texturePart);
   if(modelPart!==CLOTHES_MODEL_UNAVAILABLE)this.modelKeys[modelPart]=model>>>0;
  }
- /* CShopping::StoreClothesState (0x49B200) and RestoreClothesState (0x49B280). The store copies the whole
-  * description aside and raises the stored flag. The restore only points a local at the stored copy and then
-  * lowers the flag, so the player's own description is left exactly as it was: the clothes never come back.
-  * That is what retail does, and this port does the same rather than the restore the name promises. */
+ // The PC reconstruction of RestoreClothesState (0x49B240) reassigns
+ // only a local pointer. The scripts need the snapshot back in the live
+ // description before BUILD_PLAYER_MODEL and their next STORE.
  private stored?:{textureKeys:Uint32Array;modelKeys:Uint32Array};
  /** gClothesHaveBeenStored. */
- haveBeenStored=false;
+ get haveBeenStored(){return this.stored!==undefined;}
  storeState(){
   this.stored={textureKeys:this.textureKeys.slice(),modelKeys:this.modelKeys.slice()};
-  this.haveBeenStored=true;
  }
- /** What the stored copy holds, for a test or a host that wants to see it; nothing reads it in the game. */
+ /** Shopping charges against the previously worn item during a preview. */
  get storedState(){return this.stored;}
- restoreState(){this.haveBeenStored=false;}
- /** CClothes::Init for the player's own description. */
- init(){this.textureKeys.fill(0);this.modelKeys.fill(0);}
+ restoreState(){
+  if(!this.stored)return;
+  this.textureKeys.set(this.stored.textureKeys);
+  this.modelKeys.set(this.stored.modelKeys);
+  this.stored=undefined;
+ }
+ /** Starting or loading a character must not carry over a preview. */
+ init(){this.stored=undefined;this.textureKeys.fill(0);this.modelKeys.fill(0);}
  /** How many parts the script has dressed, for a host that wants to know there is anything to draw. */
  get dressedParts(){return this.textureKeys.reduce((total,key)=>total+(key?1:0),0);}
 }

@@ -17,9 +17,23 @@ test('a save made inside an interior loads back inside it before revealing the w
   await seed(page);await start(page);
   await expect.poll(()=>held,{timeout:60000}).toBe(true);
   await expect(page.locator('.screen-fade')).toHaveCSS('opacity','1');
+  await page.evaluate(()=>{
+   const w=window as any;
+   function check(){
+    const g=w.__game,s=g.state();
+    if(s.lighting.area!==3||s.fadeAlpha!==0||s.terrainHold||s.entryExits.loading){requestAnimationFrame(check);return;}
+    const {x,y,z}=s.player.position;
+    w.__firstVisible={y,floor:g.groundAt(x,z,y+1.6)};
+   }
+   requestAnimationFrame(check);
+  });
  }finally{release();}
  await expect(page.locator('.screen-fade')).toHaveCSS('opacity','0',{timeout:120000});
  await expect.poll(async()=>{const s=await player(page);return s.grounded&&s.p.y>1000;},{timeout:120000}).toBe(true);
+ await page.waitForFunction(()=>(window as any).__firstVisible);
+ const {y,floor}=await page.evaluate(()=>(window as any).__firstVisible);
+ expect(floor).not.toBeNull();
+ expect(Math.abs(y-floor)).toBeLessThan(.06);
  // It stays there: the floor it stands on is the interior's.
  await page.waitForTimeout(5000);const s=await player(page);
  expect(Math.hypot(s.p.x-2495.9,s.p.z-1707.4)).toBeLessThan(3);expect(s.p.y).toBeGreaterThan(1010);expect(s.grounded).toBe(true);

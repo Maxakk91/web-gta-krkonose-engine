@@ -76,8 +76,17 @@ import {iosForcedCarZoom} from '../src/engine/iosMissionHacks';
 test('barb pins the car camera zoom at 2',()=>{expect(iosForcedCarZoom('BARB')).toBe(2);expect(iosForcedCarZoom('barber')).toBeUndefined();});
 
 import {ScmMission} from '../src/simulation/ScmMission';
-test('traffic sees the script car density, except while the never-ending INTRO holds',()=>{
- const density=(names:string[],multiplier:number)=>(ScmMission.prototype as any).trafficCarDensity.call({runtime:{active:names.map(name=>({thread:{name}})),game:{carDensityMultiplier:multiplier}}});
- expect(density(['MAIN'],0)).toBe(0);expect(density(['INTRO2','MAIN'],.5)).toBe(.5);
- expect(density(['PLCHUTE','INTRO','MAIN'],0)).toBe(1);
+test('the opening respects script density and mission state through handoff',()=>{
+ const mission=Object.create(ScmMission.prototype);
+ let onMission=true;
+ mission.runtime={active:[{thread:{name:'INTRO'}}],game:{carDensityMultiplier:0},playerOnAMission:()=>onMission};
+ expect(mission.trafficCarDensity()).toBe(0);
+ expect(mission.playerOnAMission()).toBe(true);
+ mission.runtime.game.carDensityMultiplier=.5;
+ expect(mission.trafficCarDensity()).toBe(.5);
+ onMission=false;
+ expect(mission.playerOnAMission()).toBe(false);
+ mission.runtime.active=[];
+ mission.runtime.game.carDensityMultiplier=1;
+ expect(mission.trafficCarDensity()).toBe(1);
 });

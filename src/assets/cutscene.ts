@@ -16,6 +16,7 @@ export interface CutsceneEffect {
 export interface CutsceneDefinition {
  /** ms_cutsceneOffset: where the cutscene plays (the camera's paths and the cast's clips are relative to it). */
  offset: { x: number; y: number; z: number };
+ hasSceneOffset?:true;
  cast: CutsceneCastMember[];
  texts: CutsceneText[];
  /** The clips the anim loader keeps uncompressed (LoadAnimationUncompressed): every other one is compressed as it
@@ -60,6 +61,7 @@ export function readCutsceneFile(text: string): CutsceneDefinition {
    case 'motion': break;
    case 'info':
     requireAsset(line.startsWith('offset'), 'Unknown cutscene info line.');
+    definition.hasSceneOffset = true;
     definition.offset = { x: float(tokens[1]), y: float(tokens[2]), z: float(tokens[3]) };
     break;
    case 'model': {

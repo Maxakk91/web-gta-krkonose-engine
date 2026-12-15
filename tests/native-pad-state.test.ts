@@ -37,3 +37,9 @@ test('the PC defaults the script reads: H for the group, Y and N for answers, th
  expect(wheel('Digit2').rightShock).toBe(255);expect(wheel('NumpadAdd').rightShock).toBe(255);
  expect(wheel('ArrowUp').leftStickY).toBe(-128);expect(wheel('ArrowDown').leftStickY).toBe(128);
 });
+test('bicycle weight shifts do not press the script accelerator or brake',()=>{
+ const bike=(...keys:string[])=>padStateFromActions(heldPadActions(code=>keys.includes(code),true),'driving');
+ expect(bike('ArrowUp')).toMatchObject({leftStickY:-128,cross:0,square:0});
+ expect(bike('ArrowDown','KeyW')).toMatchObject({leftStickY:128,cross:255,square:0});
+ expect(bike('ArrowUp','KeyS')).toMatchObject({leftStickY:-128,cross:0,square:255});
+});

@@ -1,6 +1,6 @@
 import type { DisplaySettings } from '../core/frameLimiter';
 import type { AudioSettings } from '../audio/settings';
-import {healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,barFill} from './nativeHudBars';
+import {HUD_ITEM,healthBarHidden,armourBarHidden,hudMoney,healthBarWidth,barFill} from './nativeHudBars';
 import { NativeHudNames, type NativeHudNameFrame } from './nativeHudNames';
 import type { DrawnHudBigMessages } from './nativeHudBigMessages';
 import {elementSize} from './elementSize';
@@ -130,6 +130,11 @@ export class Hud {
     this.menu.hidden = true;
     this.element.append(this.menu);
     container.append(this.element);
+    // Rotation and browser chrome resize the HUD during the message. Relayout
+    // without restarting its fade, timeout or screen reader announcement.
+    if(typeof ResizeObserver==='function')new ResizeObserver(([{contentRect:{width,height}}])=>{
+      if(this.whiteMiddleUntil&&width&&height)this.sizeWhiteMiddle(width,height);
+    }).observe(this.element);
     this.weaponIcon.className='weapon native-weapon-icon';this.weaponIcon.hidden=true;
     // CHud::DrawWeapon puts the ammo readout (DrawAmmo) centred under the weapon icon.
     const fist=this.element.querySelector('.status svg.weapon')!,slot=document.createElement('div');slot.className='weapon-slot';
@@ -352,6 +357,12 @@ export class Hud {
     if (this.bigSubtitleUntil && now > this.bigSubtitleUntil) { big.querySelector('span')!.textContent = ''; this.bigSubtitleUntil = 0; }
     big.hidden = !this.bigMessageUntil && !this.bigSubtitleUntil;
   }
+  private sizeWhiteMiddle(width:number,height:number){
+    const el=this.element.querySelector<HTMLElement>('.white-middle-message')!;
+    // Keep the original wide layout. Limit horizontal compression on portrait displays.
+    el.style.fontSize = `${1.25 * 16 * 2.1 * height / 448}px`;
+    el.style.transform = `translate(-50%, -100%) scaleX(${Math.max(.8,(width / 640) / (height / 448))})`;
+  }
   /** CHud::DrawBustedWastedMessage (STYLE_WHITE_MIDDLE): light grey gothic text, fading in at 0.4 alpha per ms, until cleared. */
   // CMessages::AddBigMessage keeps it for `milliseconds`; ResetWastedText clears it at resurrection.
   // CFont scale is SCREEN_STRETCH_X(2.1) by SCREEN_SCALE_Y(2.1) over the 640 x 448 frame, so the
@@ -364,9 +375,7 @@ export class Hud {
     this.whiteMiddleUntil = text ? this.messageClock() + milliseconds : 0;
     if (text) {
       const {width:w, height:h} = elementSize(this.element), width = w || innerWidth, height = h || innerHeight;
-      // The gothic sprite glyphs fill most of their 32-texel cell; the web font's capitals fill about 0.65 em.
-      el.style.fontSize = `${1.25 * 16 * 2.1 * height / 448}px`;
-      el.style.transform = `translate(-50%, -100%) scaleX(${(width / 640) / (height / 448)})`;
+      this.sizeWhiteMiddle(width,height);
       void el.offsetWidth; el.style.transition = 'opacity 638ms linear'; el.style.opacity = '1';
     }
   }
@@ -501,7 +510,8 @@ export class Hud {
   private written=new Map<string,string>();
   private put(key:string,value:string,write:(value:string)=>void){if(this.written.get(key)!==value){this.written.set(key,value);write(value);}}
   private els?:{help:HTMLElement;stat:HTMLElement;health:HTMLElement;healthFill:HTMLElement;armour:HTMLElement;armourFill:HTMLElement;breath:HTMLElement;breathFill:HTMLElement};
-  update(sim: Simulation, yaw: number, limits:{maxHealth:number;maxArmour:number}={maxHealth:100,maxArmour:100}) {
+  update(sim: Simulation, bars:{maxHealth:number;maxArmour:number;flashOff:number;frame:number}) {
+    const {flashOff,frame}=bars;
     const q=(selector:string)=>this.element.querySelector<HTMLElement>(selector)!;
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
       return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
@@ -514,17 +524,19 @@ export class Hud {
     if(this.whiteMiddleUntil&&now>this.whiteMiddleUntil)this.whiteMiddleMessage('');
     // CHud::RenderHealthBar: under 10 health the bar blinks with bit 3 of CTimer::m_FrameCounter, which counts the
     // game's 30 fps frames (and stops while paused).
-    const frame=Math.floor(now*30/1000)>>>0;
     this.put('health.now',String(Math.ceil(sim.player.health)),v=>e.health.setAttribute('aria-valuenow',v));
-    this.put('health.max',String(Math.ceil(limits.maxHealth)),v=>e.health.setAttribute('aria-valuemax',v));
-    this.put('health.width',`${healthBarWidth(limits.maxHealth)*78}px`,v=>{e.health.style.width=v;});
-    this.put('health.fill',`${barFill(sim.player.health,limits.maxHealth)}%`,v=>{e.healthFill.style.width=v;});
-    this.put('health.blink',healthBarHidden(sim.player.health,frame)?'hidden':'',v=>{e.healthFill.style.visibility=v;});
+    this.put('health.max',String(Math.ceil(bars.maxHealth)),v=>e.health.setAttribute('aria-valuemax',v));
+    this.put('health.width',`${healthBarWidth(bars.maxHealth)*78}px`,v=>{e.health.style.width=v;});
+    this.put('health.fill',`${barFill(sim.player.health,bars.maxHealth)}%`,v=>{e.healthFill.style.width=v;});
+    // Hide the whole bar without reflowing its neighbours or removing the accessible value.
+    this.put('health.blink',flashOff===HUD_ITEM.health||healthBarHidden(sim.player.health,frame)?'0':'',v=>{e.health.style.opacity=v;});
+    this.put('armour.blink',flashOff===HUD_ITEM.armour?'0':'',v=>{e.armour.style.opacity=v;});
+    this.put('breath.blink',flashOff===HUD_ITEM.breath?'0':'',v=>{e.breath.style.opacity=v;});
     // CHud::RenderArmorBar shows armour only above 1.
     this.put('armour.hidden',String(armourBarHidden(sim.player.armour)),v=>{e.armour.hidden=v==='true';});
     this.put('armour.now',String(Math.ceil(sim.player.armour)),v=>e.armour.setAttribute('aria-valuenow',v));
-    this.put('armour.max',String(Math.ceil(limits.maxArmour)),v=>e.armour.setAttribute('aria-valuemax',v));
-    this.put('armour.fill',`${barFill(sim.player.armour,limits.maxArmour)}%`,v=>{e.armourFill.style.width=v;});
+    this.put('armour.max',String(Math.ceil(bars.maxArmour)),v=>e.armour.setAttribute('aria-valuemax',v));
+    this.put('armour.fill',`${barFill(sim.player.armour,bars.maxArmour)}%`,v=>{e.armourFill.style.width=v;});
     // CHud::RenderBreathBar: light blue, the armour bar's width, breath over lung capacity. Its caller is unreversed; the bar
     // shows while CJ is under the water or short of air.
     const capacity=sim.playerLungCapacity(),under=sim.player.swimming&&(sim.player.swimState===3||sim.player.swimState===4);

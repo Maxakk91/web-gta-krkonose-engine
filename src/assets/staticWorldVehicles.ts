@@ -6,7 +6,7 @@ import {readVehicleIde} from './vehicleIde';
 import {readHandling} from './handling';
 import {readCarColors} from './carColors';
 import {readModel,ModelReadCache} from './readModel';
-import {boxCollisionFallback} from './col';
+import {boxCollisionFallback,type ColModel} from './col';
 import {readVehicleAnimGroups} from './vehicleAnimGroups';
 import {decodeNamedTextures,type ModelTexture} from './modelTextures';
 import {readTxd} from './txd';
@@ -114,19 +114,36 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
    remapsOf:(model:string)=>remaps.get(model.toLowerCase())??[]};
  })();
  const pendingVehicleModels=new Map<number,number>();
- const readVehicleModel=(vehicle:(typeof definitions)[number])=>{
+ const readVehicleModel=(vehicle:(typeof definitions)[number],geometryOnly=false)=>{
   const entry=entries.get(`${vehicle.model.toLowerCase()}.dff`),textureEntry=entries.get(`${vehicle.dictionary.toLowerCase()}.txd`);
   requireAsset(entry&&textureEntry,`Missing vehicle model or dictionary: ${vehicle.model}`);
   const id=vehicle.id;
   pendingVehicleModels.set(id,(pendingVehicleModels.get(id)??0)+1);
-  return readModel({file:source.file,entry,textureEntry,parents:[[vehicle.dictionary.toLowerCase(),'vehicle']]},cache).finally(()=>{
+  return readModel({file:source.file,entry,textureEntry:geometryOnly?undefined:textureEntry,parents:[[vehicle.dictionary.toLowerCase(),'vehicle']]},cache).finally(()=>{
    const left=(pendingVehicleModels.get(id)??1)-1;
    if(left)pendingVehicleModels.set(id,left);else pendingVehicleModels.delete(id);
   });
  };
+ // A traffic candidate only needs dimensions. Share in-flight geometry reads and
+ // keep just the small bounds record after the model has been inspected.
+ const boxes=new Map<number,Promise<ColModel['bounds']>>();
+ function vehicleCollision(name:string,asset:Awaited<ReturnType<typeof readVehicleModel>>){
+  if(asset.collision)return asset.collision;
+  const positions=asset.model.geometries.flatMap(g=>[...g.positions]);
+  return boxCollisionFallback(name,new Float32Array(positions));
+ }
  const retainedModels=new Map<number,ReturnType<typeof readVehicleModel>>();
  return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,plateBackground,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},
  pendingVehicleModels:()=>pendingVehicleModels.size,
+ collisionBounds(modelId:number){
+  const known=boxes.get(modelId);if(known)return known;
+  const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Unknown vehicle model.');
+  const task=(retainedModels.get(modelId)??readVehicleModel(vehicle,true))
+   .then(asset=>vehicleCollision(vehicle.model,asset).bounds);
+  boxes.set(modelId,task);
+  void task.catch(()=>{if(boxes.get(modelId)===task)boxes.delete(modelId);});
+  return task;
+ },
  retainModel(modelId:number){
   const cached=retainedModels.get(modelId);if(cached)return cached;
   const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Vehicle ID is missing.');
@@ -163,13 +180,9 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
   const records=handling.records.filter(record=>record.name===vehicle.handling);requireAsset(records.length===1,`Unresolved vehicle handling association: ${vehicle.handling}`);
   // Corrupt-depot repair: a vehicle whose COL entry was skipped gets a box
   // fallback from its (repaired) model geometry instead of failing the load.
-  let collision=asset.collision;
-  const repaired:string[]=[];
-  if(!collision){
-   const positions=asset.model.geometries.flatMap(g=>[...g.positions]);
-   collision=boxCollisionFallback(vehicle.model,new Float32Array(positions));
-   repaired.push(`Synthesized box collision for corrupt ${vehicle.model} collision data.`);
-  }
+  const collision=vehicleCollision(vehicle.model,asset);
+  if(!boxes.has(modelId))boxes.set(modelId,Promise.resolve(collision.bounds));
+  const repaired=asset.collision?[]:[`Synthesized box collision for corrupt ${vehicle.model} collision data.`];
   // CPlane::ProcessFlyingCarStuff flies the Hydra's hover on the Hunter's flying handling (iOS 0x100469e9c).
   const vtolFlyingHandling=modelId===520?flyingHandling.get('HUNTER'):undefined;
   return {...asset,plate,collision,repaired,vehicle,handling:records[0],flyingHandling:flight,vtolFlyingHandling,animGroup:readVehicleAnimGroups(handling.supplements).get(records[0].values.animationGroup),supplements:handling.supplements.filter(row=>row.tokens[0]===vehicle.handling),missingTextures};

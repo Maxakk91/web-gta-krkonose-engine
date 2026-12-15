@@ -92,3 +92,15 @@ describe('more vehicle commands',()=>{
   expect(game.carGenerators.at(0).playerHasAlreadyOwnedCar).toBe(true);
  });
 });
+
+test('CARMOD1 uses one-based paint channels and changes one channel per command',()=>{
+ const h=host(),game=new ScmGameState();
+ const writes:number[][]=[];
+ h.world.changeVehicleColour=(car,first,second)=>writes.push([car,first,second]);
+ game.menus.carColours=()=>Array.from({length:64},(_,i)=>i+20);
+ const id=game.menus.create(1,'CARM1',29,145,25.7,8,true,true,1);
+ for(const slot of [1,2]){
+  run(build(scmOpcode('CHANGE_CAR_COLOUR_FROM_MENU'),[int(id),int(10),int(slot),int(63)]),h.world,game);
+ }
+ expect(writes).toEqual([[10,83,7],[10,3,83]]);
+});

@@ -125,3 +125,36 @@ test('a scripted camera fade holds the area title opacity until the camera clear
  await expect(zone).toBeHidden({timeout:5000});
  expect(errors).toEqual([]);
 });
+
+test('a station queued in a widescreen car scene does not follow the player onto a BMX',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const ids=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.pedPosition(1);
+  return {car:m.vehicles.create(404,{...p,x:p.x+4},0),bike:m.vehicles.create(481,{...p,x:p.x+8},0)};
+ });
+ await page.waitForFunction(({car,bike})=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return g.state().audio.native&&!!m.vehicles.entity(car)&&!!m.vehicles.entity(bike);
+ },ids,{timeout:30000});
+ const station=page.locator('.radio-name');
+ const enter=(handle:number,widescreen:boolean)=>page.evaluate(({handle,widescreen})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  r.game.widescreenOn=widescreen;
+  r.world.warpPedIntoCar(1,handle);
+  return g.gameTimeMs();
+ },{handle,widescreen});
+ await enter(ids.car,true);
+ await expect(station).toHaveText(/K-Jah West/i);
+ await expect(station).toBeHidden();
+ const at=await enter(ids.bike,false);
+ await page.waitForFunction(({bike,at})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  return g.gameTimeMs()>at+300&&r.world.pedVehicle(1)===bike;
+ },{bike:ids.bike,at});
+ await expect(station).toBeHidden({timeout:300});
+ await enter(ids.car,false);
+ await expect(station).toBeVisible();
+});

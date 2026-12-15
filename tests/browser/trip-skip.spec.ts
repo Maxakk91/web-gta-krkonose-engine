@@ -187,6 +187,7 @@ test('SMOKE1 boards the last passenger before the mission fades in from its trip
  await endStoryMission(page);
  await page.evaluate(({missionId,retryFlag,x,y,z})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,w=r.world;
+  const supportBefore=g.state().following.supportOverrides;
   const setup=w.setUpSkipForVehicleFinishedByScript,waiting=w.isSkipWaitingForScriptToFadeIn;
   const warp=w.warpPedIntoCarAsPassenger,fade=w.fade;
   const events:{action:string;value?:number}[]=[];
@@ -208,7 +209,7 @@ test('SMOKE1 boards the last passenger before the mission fades in from its trip
    if(events.length&&direction===1)events.push({action:'fade',value:duration});
    return fade.call(this,duration,direction,...rest);
   };
-  g.scriptTripSkip=()=>({offered:car!==undefined,ready,events,visiblyPlaying:g.state().fadeAlpha===0&&m.playerControl,
+  g.scriptTripSkip=()=>({offered:car!==undefined,ready,events,overrides:g.state().following.supportOverrides-supportBefore,visiblyPlaying:g.state().fadeAlpha===0&&m.playerControl,
    passengerAboard:passenger!==undefined&&w.pedVehicle(passenger)===car&&w.pedVehicle(1)===car});
   r.globals.setInt32(retryFlag,2,true);r.loadAndLaunchMission(missionId);
  },{missionId,retryFlag:Number(retry.parameters[0].value),x,y,z});
@@ -220,7 +221,7 @@ test('SMOKE1 boards the last passenger before the mission fades in from its trip
  await expect(page.locator('.trip-skip')).toBeVisible();
  await page.keyboard.down('KeyY');await page.waitForTimeout(850);await page.keyboard.up('KeyY');
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.scriptTripSkip()),{timeout:30000})
-  .toEqual({offered:true,ready:true,events:[{action:'arrive',value:255},{action:'board'},{action:'fade',value:1000}],visiblyPlaying:true,passengerAboard:true});
+  .toEqual({offered:true,ready:true,overrides:0,events:[{action:'arrive',value:255},{action:'board'},{action:'fade',value:1000}],visiblyPlaying:true,passengerAboard:true});
  expect(errors).toEqual([]);
 });
 

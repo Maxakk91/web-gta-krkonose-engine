@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import {PED_MASS,PLAYER_CAR_DAMAGE,PLAYER_CAR_HURT_INTENSITY,PLAYER_CAR_PUSH_BACK,carHitsPed,playerVehicleCollision,type PlayerCarResponse} from '../combat/nativeCarPedHit';
+import {PED_MASS,PLAYER_CAR_DAMAGE,PLAYER_CAR_HURT_INTENSITY,PLAYER_CAR_PUSH_BACK,pedVehicleImpact,playerVehicleCollision,type PlayerCarResponse} from '../combat/nativeCarPedHit';
 import {WEAPON} from '../combat/nativeDamageAnim';
-import {VEHICLE_ELASTICITY} from './nativeObjectDamage';
+import {vehiclePedContact} from './vehiclePedContact';
 import type {Simulation} from './Simulation';
 import type {WorldCar} from './WorldCar';
 
@@ -11,8 +11,6 @@ import type {WorldCar} from './WorldCar';
  * meets the kinematic player as an immovable wall. The browser y-up frame maps native
  * (x, y, z) to (x, z, -y). */
 
-/** The pedestrian vehicle probe, a little wider than the player's capsule. */
-const PROBE=new RAPIER.Capsule(.6,.42);
 type V={x:number;y:number;z:number};
 const toNative=(v:V):V=>({x:v.x,y:-v.z,z:v.y}),fromNative=(v:V):V=>({x:v.x,y:v.z,z:-v.y});
 
@@ -34,29 +32,22 @@ export interface PlayerCarHit {car:Striker;response:PlayerCarResponse;hurt:boole
 export function carsStrikePlayer(sim:Simulation,cars:Iterable<Striker>,hooks:PlayerCarHitHooks){
  const hits:PlayerCarHit[]=[];
  if(!sim.playerBody.isEnabled()||!sim.playerCollider.isEnabled()||sim.player.health<=0||sim.player.swimming)return hits;
- const at=sim.playerBody.translation(),rotation=sim.playerBody.rotation();
+ const at=sim.playerBody.translation();
  for(const car of cars){
   const body=car.car.body;
   if(car===hooks.excluded||car.occupied||!body.isEnabled())continue;
   const c=body.translation(),reach=(car.boundRadius??Infinity)+1.2;if((c.x-at.x)**2+(c.z-at.z)**2>reach*reach)continue;
-  let touching=false;
-  for(let i=0;i<body.numColliders()&&!touching;i++){const c=body.collider(i);touching=!c.isSensor()&&c.isEnabled()&&c.intersectsShape(PROBE,at,rotation);}
-  if(!touching)continue;
   const hit=strike(sim,car,at,hooks);if(hit){hits.push(hit);sim.pushingBodies.add(body.handle);}
  }
  return hits;
 }
 
 function strike(sim:Simulation,car:Striker,at:V,hooks:PlayerCarHitHooks):PlayerCarHit|undefined{
- const body=car.car.body,com=body.worldCom(),linvel=body.linvel(),angvel=body.angvel(),physics=car.nativeBody;
- const flat={x:com.x-at.x,z:com.z-at.z},reach=Math.hypot(flat.x,flat.z);if(reach<1e-4)return undefined;
- // As for pedestrians: the normal runs from the player's centre to the car's centre of mass.
- const normal={x:flat.x/reach,y:0,z:flat.z/reach};
- const own=sim.lastMove.velocity,pedVelocity={x:own.x+sim.collisionPush.x,y:0,z:own.z+sim.collisionPush.z};
- const impact=carHitsPed({mass:physics.mass,turnMass:physics.turnMass,elasticity:VEHICLE_ELASTICITY,offset:toNative({x:at.x-com.x,y:at.y-com.y,z:at.z-com.z}),
-  moveSpeed:toNative({x:linvel.x/50,y:linvel.y/50,z:linvel.z/50}),turnSpeed:toNative({x:angvel.x/50,y:angvel.y/50,z:angvel.z/50})},
-  toNative({x:pedVelocity.x/50,y:0,z:pedVelocity.z/50}),toNative(normal));
- if(!impact)return undefined;
+ const body=car.car.body,physics=car.nativeBody,own=sim.lastMove.velocity;
+ const contact=vehiclePedContact(body,physics,at,sim.playerBody.rotation(),
+  {x:own.x+sim.collisionPush.x,y:0,z:own.z+sim.collisionPush.z});
+ if(!contact)return undefined;
+ const {impact,normal,linear:linvel}=contact;
  const addCarForce=(force:V)=>{const dv=fromNative(force),v=body.linvel();body.setLinvel({x:v.x+dv.x/physics.mass*50,y:v.y+dv.y/physics.mass*50,z:v.z+dv.z/physics.mass*50},true);};
  addCarForce(impact.vehicleForce);
  // The car's collision and the player's capsule share no solver, so nothing else separates them: the part of the
@@ -84,11 +75,12 @@ function strike(sim:Simulation,car:Striker,at:V,hooks:PlayerCarHitHooks):PlayerC
  // fallen player at 0.0224) runs KillPedWithCar with twice the intensity, whatever the ped response found.
  const trainMove={x:linvel.x/50,y:linvel.y/50,z:linvel.z/50},impactVelocity=fromNative({x:impact.pedForce.x/PED_MASS,y:impact.pedForce.y/PED_MASS,z:impact.pedForce.z/PED_MASS});
  const trainKills=isTrain(car)&&(trainMove.x*impactVelocity.x+trainMove.y*impactVelocity.y+trainMove.z*impactVelocity.z>.2||sim.knockdown>0&&trainMove.x**2+trainMove.y**2+trainMove.z**2>.0005);
- const hurt=(sim.knockdown===0||trainKills)&&(trainKills||Math.max(response.killWithCar??0,intensity)>PLAYER_CAR_HURT_INTENSITY);
+ const rammed=pedVehicleImpact(trainKills?2*impact.pedIntensity:response.killWithCar??0,-normal.y,true)==='rammed';
+ const hurt=(sim.knockdown===0||trainKills)&&(rammed||intensity>PLAYER_CAR_HURT_INTENSITY);
  if(hurt){
   const from={x:at.x-linvel.x,z:at.z-linvel.z};
-  sim.damagePlayer(PLAYER_CAR_DAMAGE,false,{weapon:WEAPON.rammedByCar,from,fall:true});
-  if(trainKills||response.killWithCar!==undefined&&response.killWithCar>PLAYER_CAR_HURT_INTENSITY){
+  sim.damagePlayer(rammed&&isTrain(car)?150:PLAYER_CAR_DAMAGE,false,{weapon:WEAPON.rammedByCar,from,fall:true});
+  if(rammed){
    // KillPedWithCar's non-lethal branch: the ped takes 0.75 of the car's speed unless it hit a
    // wall, and the car is pushed back along the line between them.
    if(!sim.playerStuck){sim.collisionPush.x=linvel.x*.75;sim.collisionPush.z=linvel.z*.75;}

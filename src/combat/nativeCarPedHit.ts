@@ -10,9 +10,8 @@ import {PED_PIECE,WEAPON} from './nativeDamageAnim';
  *   thrown onto the bonnet, the ped's new speed, the damage event and the push back on
  *   the car.
  *
- * CPed::KillPedWithCar (0x5F0360), which decides between that task and a lesser
- * response from the impact intensity, is still a retail stub upstream; see
- * PED_CAR_KILL_INTENSITY. Native units: mass, units per 1/50 s frame, Z up. */
+ * CPed::KillPedWithCar (PC 0x5F0360) is a stub in the PC reference. The
+ * impact thresholds below come from the mobile implementation. Native units: mass, units per 1/50 s frame, Z up. */
 
 type V3={x:number;y:number;z:number};
 const dot=(a:V3,b:V3)=>a.x*b.x+a.y*b.y+a.z*b.z;
@@ -24,14 +23,16 @@ const length=(v:V3)=>Math.hypot(v.x,v.y,v.z);
 export const PED_MASS=70,PED_ELASTICITY=.05;
 /** ApplyCollision's fThisMassFactor when the other entity has bDisableTurnForce. */
 export const VEHICLE_MASS_FACTOR_AGAINST_PED=10;
-/** Authored: the ped impact intensity (mass x units per frame) above which the
- * kill task runs. KillPedWithCar is a retail stub, so the retail gate is unknown.
- * 12 is about 8 m/s of closing speed on a 70 kg ped. */
 export const PED_CAR_KILL_INTENSITY=12;
-/** Authored: the gate for a two-wheeler. With the same 12 a BMX near its top speed (11 m/s) and a motorbike at 9 m/s
- * killed every ped they touched; SA's riders knock peds flat, and only a fast motorbike kills. Twice the car's gate,
- * about 17 m/s of closing speed: a BMX never reaches it. */
-export const PED_BIKE_KILL_INTENSITY=24;
+/** CPed::KillPedWithCar (iOS 0x100333064–0x100333128). Cars and bikes use
+ * the same gate. The signed normal is the one recorded on the pedestrian.
+ * The player never takes the high-damage branch. */
+export function pedVehicleImpact(intensity:number,normalZ:number,player=false){
+ const hit=Math.fround(intensity);
+ if(!player&&hit>PED_CAR_KILL_INTENSITY)return 'severe';
+ if(hit>(player?10:6)||hit>3&&Math.fround(normalZ)<Math.fround(-.8))return 'rammed';
+ return 'push';
+}
 
 export interface VehicleAtContact {mass:number;turnMass:number;elasticity:number;
  /** Contact point relative to the vehicle's centre of mass. */
@@ -132,8 +133,7 @@ export function killPedWithCarTask(o:KillPedWithCarInput):KillPedWithCarResult{
  * - otherwise, on the ground: a look at the car while moving or when it has no driver,
  *   else AnnoyPlayerPed and, holding a fist, knuckles, golf club or knife, a shaken fist;
  * - otherwise, in the air: CTaskComplexHitPedWithCar with the raw intensity.
- * Both KillPedWithCar (0x5F0360) and the hit task's CreateFirstSubTask and HitHurtsPed are
- * retail stubs; see PLAYER_CAR_HURT_INTENSITY for what the browser does with them. */
+ * The hit task's CreateFirstSubTask and HitHurtsPed are still stubs; see PLAYER_CAR_HURT_INTENSITY for what the browser does with them. */
 export interface PlayerCarCollision {
  /** Vehicle move speed squared, in units per frame. */
  carSpeedSq:number;
@@ -165,9 +165,7 @@ export function playerVehicleCollision(o:PlayerCarCollision):PlayerCarResponse{
  }else if(o.carSpeedSq>=.001*.001)out.event={kind:'hit',intensity:o.intensity};
  return out;
 }
-/** What the browser does for the retail stubs. From the Vice City ancestor of
- * CPed::KillPedWithCar (reVC, PedFight.cpp): a player takes the non-lethal branch above an
- * impulse of 10, falling with the high-impact animation away from the car and losing 30
- * health to WEAPON_RAMMEDBYCAR, while the car gets ApplyMoveForce(-60 x min(1, mass / 1400))
- * along the line to the player. The same outcome stands in for CTaskComplexHitPedWithCar. */
+// iOS 0x1003330e4–0x100333268 uses 30 for ordinary impacts and 150 for a player
+// hit by a train. The CTaskComplexHitPedWithCar fallback still uses 10 and 30.
+// The vehicle push back remains an approximation from the Vice City implementation.
 export const PLAYER_CAR_HURT_INTENSITY=10,PLAYER_CAR_DAMAGE=30,PLAYER_CAR_PUSH_BACK=60;

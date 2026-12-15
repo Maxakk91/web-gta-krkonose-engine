@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('scripted transfers preserve the authored height and release as soon as the destination collision is ready',async({page})=>{
  test.setTimeout(180000);
@@ -223,4 +223,184 @@ test('a mission car and bike settle on the actual terrain window after a remote 
   });
  },starts,{timeout:90000});
  expect(errors).toEqual([]);
+});
+
+test('the rooftop tag corner releases a placed player before the SWEET1 camera window loads',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[],warnings:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.text().includes('installed without support confirmation'))warnings.push(m.text());});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const target={x:2401.21,y:-1552.047,z:27.3};
+ await page.evaluate(({x,y,z})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.freezePedPosition(1,true);w.setPedCoordinatesDontWarpGang(1,x,y,z);
+ },target);
+ await page.waitForFunction(()=>!(window as any).__game.sceneForProfiling().terrainPause);
+ const sample=()=>page.evaluate(()=>{
+  const g=(window as any).__game,s=g.sim,p=s.player.position,c=s.playerCollider;
+  let depth=0;
+  for(const [id,src] of g.terrainForProfiling().sources){
+   if(src.modelName!=='blockk_lae2')continue;
+   const hit=s.world.getCollider(id).contactShape(c.shape,s.playerBody.translation(),c.rotation(),0);
+   if(hit)depth=Math.max(depth,-hit.distance);
+  }
+  return {x:p.x,y:-p.z,z:p.y,depth,grounded:s.player.grounded};
+ });
+ const frozen=await sample();
+ expect(frozen.x).toBeCloseTo(target.x,3);expect(frozen.y).toBeCloseTo(target.y,3);
+ expect(frozen.z).toBeCloseTo(target.z,3);expect(frozen.depth).toBeGreaterThan(.25);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.freezePedPosition(1,false));
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const clear=await sample();
+ expect(clear.depth).toBeLessThan(.02);expect(clear.z).toBeCloseTo(27,1);
+ expect(Math.hypot(clear.x-target.x,clear.y-target.y)).toBeLessThan(.6);
+ const loader=await page.evaluate(async()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const script=new Uint8Array(await (await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  r.world.setPlayerControl(0,false);
+  const code=Uint8Array.of(...script.subarray(506402,506424),1,0,1,0x60,0xea,0,0,0x4e,0);
+  return r.start(0,[],{space:code}).id;
+ });
+ await page.waitForFunction(id=>(window as any).__game.missionForProfiling().runtime.active.find((s:any)=>s.id===id)?.thread.ip>22,loader);
+ const after=await sample();
+ expect(after.depth).toBeLessThan(.02);
+ expect(Math.hypot(after.x-clear.x,after.y-clear.y,after.z-clear.z)).toBeLessThan(.05);
+ expect(warnings).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('a regular scripted pedestrian placement keeps body and collider together and exits the same corner',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2401.21,-1549.5,27.3));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !g.sceneForProfiling().terrainPause&&g.sim.player.grounded;
+ });
+ const ped=await page.evaluate(()=>(window as any).__game.missionForProfiling().peds.create(8,'FAM1',{x:2404,y:-1549.5,z:27.3}));
+ await page.waitForFunction(id=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(id);
+  return p&&!p.collisionWait;
+ },ped);
+ const held=await page.evaluate(id=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=m.peds.entity(id);
+  w.freezePedPosition(id,true);w.setPedCoordinates(id,2401.21,-1552.047,27.3);
+  return [p.body.translation(),p.body.nextTranslation(),p.collider.translation()].map(({x,y,z})=>[x,y,z]);
+ },ped);
+ expect(held[0][0]).toBeCloseTo(2401.21,3);
+ expect(held[0][2]).toBeCloseTo(1552.047,3);
+ expect(held[1]).toEqual(held[0]);expect(held[2]).toEqual(held[0]);
+ await page.evaluate(id=>(window as any).__game.missionForProfiling().runtime.world.freezePedPosition(id,false),ped);
+ await page.waitForFunction(id=>{
+  const g=(window as any).__game,p=g.missionForProfiling().peds.entity(id),c=p.collider;
+  const pos=p.body.translation();
+  if(Math.hypot(pos.x-2401.21,pos.z-1552.047)>.6||Math.abs(pos.y-27.925)>.08)return false;
+  for(const [h,src] of g.terrainForProfiling().sources){
+   if(src.modelName!=='blockk_lae2')continue;
+   if(g.sim.world.getCollider(h).contactShape(c.shape,pos,c.rotation(),0)?.distance<-.02)return false;
+  }
+  return true;
+ },ped,{timeout:8000});
+});
+
+test('a mission actor that opts out of loading collision stays put when the road unloads',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);await stageGroveStreet(page);
+ const handles=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return [2481,2485].map(x=>m.peds.create(4,'MALE01',{x,y:-1666,z:g.groundAt(x,1666,40)})) as number[];
+ });
+ await page.waitForFunction(h=>h.every(id=>{
+  const p=(window as any).__game.missionForProfiling().peds.entity(id);
+  return p&&!p.collisionWait&&p.actor.player.grounded;
+ }),handles);
+ const read=()=>page.evaluate(handles=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {time:g.gameTimeMs(),rows:handles.map(h=>{
+   const p=m.peds.entity(h),{x,y,z}=p.actor.player.position;
+   return {x,y,z,health:p.health,loaded:g.sim.collisionLoaded(x,z),waiting:!!p.collisionWait};
+  })};
+ },handles);
+ const before=await read();
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.setPedLoadsCollision(h,false);w.setPedCoordinates(1,321.52,2502.31,17.5);
+ },handles[0]);
+ await expect.poll(async()=>(await read()).rows[0].loaded,{timeout:30000}).toBe(false);
+ const unloaded=await read();
+ await expect.poll(async()=>(await read()).time,{timeout:20000}).toBeGreaterThan(unloaded.time+3000);
+ const after=await read();
+
+ for(let i=0;i<handles.length;i++){
+  expect(after.rows[i]).toEqual({...before.rows[i],waiting:true,loaded:false});
+ }
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2510,-1680,13.5));
+ await expect.poll(async()=>(await read()).rows.every(p=>p.loaded&&!p.waiting),{timeout:30000}).toBe(true);
+ const returned=await read();
+ for(let i=0;i<handles.length;i++){
+  expect(returned.rows[i].x).toBeCloseTo(before.rows[i].x,1);
+  expect(returned.rows[i].z).toBeCloseTo(before.rows[i].z,1);
+  expect(returned.rows[i].y).toBeCloseTo(before.rows[i].y,1);
+ }
+});
+
+test('the OG Loc street clears the scripted player and pedestrian from the pavement on release',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const target={x:Math.fround(2072.9),y:Math.fround(-1690.6),z:12.5};
+ await page.evaluate(async()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const file=new Uint8Array(await (await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  // TWAR7's SET_CHAR_COORDINATES, ending before the heading and walk task.
+  r.world.freezePedPosition(1,true);
+  r.start(0,[],{space:Uint8Array.of(...file.subarray(852802,852822),0x4e,0)});
+ });
+ await page.waitForFunction(({x,y})=>{
+  const g=(window as any).__game,s=g.state(),p=g.sim.player.position;
+  return !s.terrainHold&&s.following.pending===null&&Math.hypot(p.x-x,p.z+y)<.01;
+ },target,{timeout:30000});
+ const sample=async(id:number)=>page.evaluate(async id=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),ped=id===1?undefined:m.peds.entity(id);
+  const body=ped?.body??g.sim.playerBody,collider=ped?.collider??g.sim.playerCollider;
+  const at=body.translation(),floor=g.groundAt(at.x,at.z,at.y+.5);
+  m.runtime.world.freezePedPosition(id,false);
+  const start=g.gameTimeMs(),heights=[];
+  while(g.gameTimeMs()-start<500){
+   await new Promise(requestAnimationFrame);
+   if(g.gameTimeMs()>start)heights.push(body.translation().y-.9-floor);
+  }
+  return {authored:at.y-.9,floor,low:Math.min(...heights),high:Math.max(...heights),
+   colliderDelta:Math.abs(body.translation().y-collider.translation().y)};
+ },id);
+ const player=await sample(1);
+ const id=await page.evaluate(({x,y,z})=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.setPedCoordinates(1,x+4,y,z);
+  return m.peds.create(8,'FAM1',{x:x+2,y,z});
+ },target);
+ await page.waitForFunction(id=>{
+  const ped=(window as any).__game.missionForProfiling().peds.entity(id);
+  return ped&&!ped.collisionWait;
+ },id);
+ await page.evaluate(({id,target:{x,y,z}})=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.freezePedPosition(id,true);w.setPedCoordinates(id,x,y,z);
+ },{id,target});
+ const actor=await sample(id);
+ console.log('TWAR7 pavement',JSON.stringify({player,actor}));
+ for(const result of [player,actor]){
+  expect(result.authored).toBeCloseTo(target.z,3);
+  expect(result.floor-result.authored).toBeGreaterThan(.04);
+  expect(result.low).toBeGreaterThan(0);
+  expect(result.high).toBeLessThan(.08);
+  expect(result.colliderDelta).toBeLessThan(.001);
+ }
 });

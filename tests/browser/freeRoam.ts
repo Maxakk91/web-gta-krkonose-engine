@@ -34,3 +34,16 @@ export async function stageGroveStreet(page:Page){
  });
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
 }
+
+/** Keep the gym's normal spawn checks and give slot zero an eligible model.
+ * The street can otherwise supply a model excluded from indoor use. */
+export async function prepareGymVisitor(page:Page){
+ await page.evaluate(()=>{
+  const crowd=(window as any).__game.pedestrians(),refs=crowd.populationModelReferences();
+  // Hold one qualifying model in slot zero to isolate the gym transition from the exterior roster draw.
+  const model=['wmyjg','wmyst','bmyri'].find(name=>!refs.has(name));
+  if(!model)throw new Error('No unused gym fixture model');
+  crowd.roster.slots.fill(undefined);
+  crowd.roster.slots[0]=model;
+ });
+}

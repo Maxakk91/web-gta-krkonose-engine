@@ -2,7 +2,7 @@ import {describe,expect,test} from 'vitest';
 import {ScmPedPool,type ScmPedPoolHost} from '../src/simulation/ScmPedPool';
 
 /** A ped the fake browser holds, with everything the script can say about one. */
-interface FakePed {id:number;position:{x:number;y:number;z:number};heading:number;health:number;armour?:number;accuracy:number;shootingRate?:number;
+interface FakePed {area?:number;id:number;position:{x:number;y:number;z:number};heading:number;health:number;armour?:number;accuracy:number;shootingRate?:number;
  invulnerable:boolean;proofs:string[];alive:boolean;scripted:boolean;animGroup?:string;weapon?:{type:number;ammo:number};kept?:unknown}
 /** A host whose spawning finishes only when the test says so, which is what the browser's really does. */
 function pool(options:{fails?:boolean;scriptDriverChanged?:ScmPedPoolHost<FakePed>['scriptDriverChanged']}={}){
@@ -10,6 +10,7 @@ function pool(options:{fails?:boolean;scriptDriverChanged?:ScmPedPoolHost<FakePe
  const spawned:FakePed[]=[];
  const pending:(()=>void)[]=[];
  const host:ScmPedPoolHost<FakePed>={
+  areaOf:ped=>ped.area,setArea:(ped,area)=>{ped.area=area;},
   scriptDriverChanged:options.scriptDriverChanged,
   spawn:(_type,_model,position)=>new Promise(resolve=>{
    pending.push(()=>{
@@ -111,6 +112,14 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.entity(handle)?.kept).toBe(carried);
   expect(spawned.filter(ped=>ped.alive)).toEqual(arrivals);
   expect(peds.damageSourceHandle(original)).toBe(handle);
+ });
+ test('vehicle changes preserve implicit visibility and explicit area assignments separately',async()=>{
+  const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:1,y:2,z:3});
+  await settle();expect(peds.areaOf(h)).toBe(0);
+  peds.warpIntoCar(h,9,'driver');await settle();
+  expect(peds.entity(h)?.area).toBeUndefined();
+  peds.setArea(h,5);peds.detachFromCar(h,{x:3,y:2,z:1});expect(peds.areaOf(h)).toBe(5);
+  peds.setArea(h,0);await settle();expect(peds.entity(h)?.area).toBe(0);
  });
  test('armour assigned before loading reads live losses and survives both vehicle rebuilds',async()=>{
   const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:1,y:2,z:3});

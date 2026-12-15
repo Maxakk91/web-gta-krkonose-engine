@@ -50,7 +50,8 @@ test('script peds get into a script car as passenger and driver',async({page})=>
  expect(errors).toEqual([]);
 });
 
-for(const timed of [false,true])test(`script passenger ${timed?'warps on timeout despite':'waits at'} a busy door`,async({page})=>{
+for(const scenario of ['wait','timeout','unloaded'] as const)test(`script passenger at a busy door, ${scenario}`,async({page})=>{
+ const timed=scenario!=='wait';
  test.setTimeout(120000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -64,7 +65,7 @@ for(const timed of [false,true])test(`script passenger ${timed?'warps on timeout
   const m=(window as any).__game.missionForProfiling(),vehicle=m.vehicles.entity(car);
   return vehicle&&!vehicle.waitingForCollision&&m.peds.entity(rider)?.actor;
  },made,{timeout:45000});
- const result=await page.evaluate(async({car,rider,timed})=>{
+ const result=await page.evaluate(async({car,rider,timed,scenario})=>{
   const game=(window as any).__game,m=game.missionForProfiling(),crowd=game.pedestrians(),entry=game.carEntry();
   const vehicle=m.vehicles.entity(car),ped=m.peds.entity(rider),door=crowd.resolveScriptVehicle(car).doorPoint(0);
   if(!door)throw new Error('Could not resolve the front passenger door');
@@ -78,13 +79,20 @@ for(const timed of [false,true])test(`script passenger ${timed?'warps on timeout
    await Promise.resolve();
    const order=ped.order;
    const waits=order?.kind==='enterCar'&&order.waitingSeat===0&&!m.peds.rideOf(rider);
-   if(timed)order.remaining=.01;
+   if(scenario==='unloaded'){
+    // No geometry to walk on. A finite deadline must still fire exactly once.
+    ped.collisionWait={seconds:.5,reground:false};
+    order.remaining=.025;
+    crowd.beforeStep(1/60,[]);
+    await Promise.resolve();
+    if(m.peds.rideOf(rider))throw Error('Boarded before the deadline');
+   }else if(timed)order.remaining=.01;
    else{order.seek=.01;entry.side='left';}
    crowd.beforeStep(1/60,[]);
    await Promise.resolve();
    return {waits,ride:m.peds.rideOf(rider)};
   }finally{Object.assign(entry,saved);}
- },{...made,timed});
+ },{...made,timed,scenario});
  expect(result).toEqual({waits:true,ride:{vehicle:made.car,seat:0}});
 });
 

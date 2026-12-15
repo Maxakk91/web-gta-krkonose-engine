@@ -47,3 +47,20 @@ test('stance changes update the query collider before the next movement sweep',(
     advance(1/60);expect(sim.player.grounded).toBe(true);expect(Math.abs(sim.player.position.y-feet)).toBeLessThan(.001);
   }
 });
+
+test('placing a player updates the current stance, next physics pose and interpolation origin together', () => {
+  sim = new Simulation();
+  for (const crouched of [false, true]) {
+    if (crouched) expect(sim.setCrouched(true)).toBe(true);
+    const y = crouched ? 4 : 6;
+    sim.placePlayerFeet(12, y, -15);
+    expect(sim.player.position).toEqual({ x: 12, y, z: -15 });
+    expect(sim.player.previous).toEqual(sim.player.position);
+    expect(sim.player.previous).not.toBe(sim.player.position);
+    for (const p of [sim.playerBody.translation(), sim.playerBody.nextTranslation(), sim.playerCollider.translation()]) {
+      expect(p.x).toBe(12);
+      expect(p.y).toBeCloseTo(y + (crouched ? .65 : .9), 5);
+      expect(p.z).toBe(-15);
+    }
+  }
+});

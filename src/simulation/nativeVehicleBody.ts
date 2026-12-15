@@ -54,6 +54,13 @@ export function vehicleFitsStaticSpawn(world:RAPIER.World,model:ColModel,heading
   };
 }
 
+/** Body construction and rider weight transfer share the same native axes
+ * and inertia. A forward offset moves the centre of mass along browser -Z. */
+export function vehicleMassProperties(h:ReturnType<typeof prepareHandling>['values'],forwardOffset=0){
+  return [h.mass,{x:h.centerOfMassX,y:h.centerOfMassZ,z:-h.centerOfMassY-forwardOffset},
+    {x:h.turnMass,y:h.turnMass,z:h.turnMass},{x:0,y:0,z:0,w:1}] as const;
+}
+
 /** Dynamic COL adapter. Pose uses browser axes; source geometry/COM convert once.
  * Rapier contact friction/restitution are explicit approximations, not SURFINFO. */
 export function installNativeVehicleBody(world:RAPIER.World,model:ColModel,handling:ReturnType<typeof prepareHandling>,pose:{position:Vec3;rotation:RAPIER.Rotation},contact:{friction:number;restitution:number;
@@ -66,7 +73,7 @@ export function installNativeVehicleBody(world:RAPIER.World,model:ColModel,handl
   requireAsset(model.spheres.length+model.boxes.length<=4096&&model.mesh.indices.length<=1500000,'Vehicle collision geometry exceeds limits.');
   model=structuredClone(model);
   const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x,p.y,p.z).setRotation(q).setGravityScale(0).setLinearDamping(0).setAngularDamping(0).setCcdEnabled(true)
-    .setAdditionalMassProperties(h.mass,{x:h.centerOfMassX,y:h.centerOfMassZ,z:-h.centerOfMassY},{x:h.turnMass,y:h.turnMass,z:h.turnMass},{x:0,y:0,z:0,w:1}));
+    .setAdditionalMassProperties(...vehicleMassProperties(h)));
   const sources=new Map<number,NativeCollisionSource>();let disposed=false;
   const dispose=()=>{if(disposed)return;disposed=true;sources.clear();if(body.isValid())world.removeRigidBody(body);};
   const add=(desc:RAPIER.ColliderDesc,source:NativeCollisionSource)=>{if(contact.frictionCombineRule!==undefined)desc.setFrictionCombineRule(contact.frictionCombineRule);const collider=world.createCollider(desc.setDensity(0).setFriction(contact.friction).setRestitution(contact.restitution),body);sources.set(collider.handle,source);};

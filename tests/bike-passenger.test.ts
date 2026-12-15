@@ -3,6 +3,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {Simulation} from '../src/simulation/Simulation';
 import {WorldBike} from '../src/simulation/WorldBike';
 beforeAll(async()=>{await RAPIER.init();});
+test.each([
+ [481,'bmx',true,false],[509,'bmx',true,false],[510,'bmx',true,false],
+ [461,'bike',true,true],[471,'quad',false,true],
+] as const)('model %i separates vehicle class from motor controls',(modelId,type,isBike,motorbike)=>{
+ const bike=Object.assign(Object.create(WorldBike.prototype),{modelId,assets:{vehicle:{type}}}) as WorldBike;
+ expect(bike.isBike).toBe(isBike);
+ expect(bike.motorbike).toBe(motorbike);
+});
 function setup(quad=false){
  const sim=new Simulation(),body=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(10,20,30));body.setEnabled(false);
  const matrix=Array(16).fill(0);matrix[13]=-.5;matrix[14]=.6;

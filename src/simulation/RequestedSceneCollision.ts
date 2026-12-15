@@ -10,18 +10,25 @@ interface RequestState {
   key:string;
   point:CollisionRequestPoint;
   failures:number;
+  automatic:boolean;
   id?:number;
   timer?:ReturnType<typeof setTimeout>;
   window?:RequestedCollisionWindow;
 }
 type Scene=Pick<InstalledNativeScene,'area'|'datasetIdentity'|'sources'|'hasModelPlacement'>;
 type Attached={dispose:()=>void;records:Map<number,InstalledCollisionSource>};
-const MAX_WINDOWS=4,INSTALL_BUDGET_MS=4;
+const MAX_WINDOWS=4,MAX_MISSION_WINDOWS=2,INSTALL_BUDGET_MS=4;
+const contains=(point:CollisionRequestPoint,x:number,y:number)=>
+  Math.abs(x-point.x)<=REQUEST_COLLISION_REACH&&Math.abs(y-point.y)<=REQUEST_COLLISION_REACH;
+const serves=(point:CollisionRequestPoint,other:CollisionRequestPoint)=>
+  point.area===other.area&&contains(point,other.x,other.y);
+const keyFor=({area,x,y}:CollisionRequestPoint)=>JSON.stringify([area,x,y]);
 
 /** The script can ask for COL before anyone is at the point. Keep these placements independently of the camera
  * and let the regular scene take over their ownership when it streams in. */
 export class RequestedSceneCollision {
   private windows=new Map<string,RequestState>();
+  private failedMissionPoints=new Set<string>();
   private inFlight=new Map<number,RequestState>();
   private attached=new Map<string,Attached>();
   private scene?:Scene;
@@ -36,19 +43,50 @@ export class RequestedSceneCollision {
     private readonly refreshQueries:()=>void){}
 
   request(point:CollisionRequestPoint){
-    const key=JSON.stringify([point.area,point.x,point.y]);
-    const old=this.windows.get(key);
-    if(old){this.windows.delete(key);this.windows.set(key,old);return;}
-    if(this.windows.size===MAX_WINDOWS)this.drop(this.windows.values().next().value!);
-    const state:RequestState={key,point,failures:0};
+    const key=keyFor(point),old=this.windows.get(key);
+    if(old)this.windows.delete(key);
+    // Explicit REQUEST_COLLISION keeps its own LRU budget, even while mission actors are waiting.
+    const explicit=[...this.windows.values()].filter(state=>!state.automatic);
+    if(explicit.length>=MAX_WINDOWS)this.drop(explicit[0]);
+    this.failedMissionPoints.delete(key);
+    if(old){old.automatic=false;this.windows.set(key,old);}
+    else this.add(point,false);
+  }
+
+  /** Reconcile after a complete script pass so CREATE_CAR followed by an opt-out never starts a transfer.
+   * Share a square among nearby actors and vehicles, including during retries. Release it as soon as its last wait ends. */
+  setMissionWaits(points:readonly CollisionRequestPoint[]){
+    for(const key of this.failedMissionPoints){
+      if(!points.some(p=>keyFor(p)===key))this.failedMissionPoints.delete(key);
+    }
+    let active=0;
+    for(const state of this.windows.values())if(state.automatic){
+      if(points.some(p=>serves(state.point,p)))active++;
+      else this.drop(state);
+    }
+    nextPoint:for(const p of points){
+      if(active>=MAX_MISSION_WINDOWS)break;
+      for(const state of this.windows.values())if(serves(state.point,p))continue nextPoint;
+      if(this.failedMissionPoints.has(keyFor(p)))continue;
+      this.add(p,true);active++;
+    }
+  }
+
+  private add(point:CollisionRequestPoint,automatic:boolean){
+    const key=keyFor(point),state:RequestState={key,point,failures:0,automatic};
     this.windows.set(key,state);
     this.start(state);
+  }
+
+  private abandon(state:RequestState){
+    if(state.automatic)this.failedMissionPoints.add(state.key);
+    this.drop(state);
   }
 
   setScriptIpls(names:readonly string[]){
     if(names.length===this.scriptIpls.length&&names.every((name,i)=>name===this.scriptIpls[i]))return;
     for(const state of this.windows.values())this.drop(state);
-    this.scriptIpls=names;
+    this.failedMissionPoints.clear();this.scriptIpls=names;
   }
 
   private start(state:RequestState){
@@ -70,20 +108,21 @@ export class RequestedSceneCollision {
 
   accept(id:number,window:RequestedCollisionWindow){
     const state=this.inFlight.get(id);if(!state)return;
-    this.release(state);state.window=window;this.dirty=true;
+    this.release(state);
+    if(state.automatic&&!window.placements.length){this.abandon(state);return;}
+    state.window=window;this.dirty=true;
   }
 
   fail(id:number){
     const state=this.inFlight.get(id);if(!state)return false;
     this.release(state);
-    if(++state.failures>=REGION_FAILURE_LIMIT)this.drop(state);
+    if(++state.failures>=REGION_FAILURE_LIMIT)this.abandon(state);
     else state.timer=setTimeout(()=>this.start(state),REGION_RETRY_MS[state.failures-1]);
     return true;
   }
 
   covers(x:number,z:number,scene:Scene|undefined){
-    return scene!==undefined&&scene===this.scene&&this.coverage.some(({point})=>
-      Math.abs(x-point.x)<=REQUEST_COLLISION_REACH&&Math.abs(z+point.y)<=REQUEST_COLLISION_REACH);
+    return scene!==undefined&&scene===this.scene&&this.coverage.some(({point})=>contains(point,x,-z));
   }
 
   private matches(state:RequestState,scene:Scene|undefined){
@@ -121,7 +160,7 @@ export class RequestedSceneCollision {
         }
         this.attached.set(entry.key,{records,dispose:object.dispose});this.physicsChanged=true;
       }catch(error){
-        for(const state of this.windows.values())if(state.window?.placements.some(placement=>placement.key===entry.key))this.drop(state);
+        for(const state of this.windows.values())if(state.window?.placements.some(placement=>placement.key===entry.key))this.abandon(state);
         console.warn('Requested collision could not be installed.',error);
         return;
       }
@@ -138,6 +177,6 @@ export class RequestedSceneCollision {
       for(const handle of object.records.keys())this.scene?.sources.delete(handle);
       object.dispose();
     }
-    this.attached.clear();this.queue=[];this.scene=undefined;
+    this.failedMissionPoints.clear();this.attached.clear();this.queue=[];this.scene=undefined;
   }
 }

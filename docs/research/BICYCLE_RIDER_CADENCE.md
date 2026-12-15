@@ -57,11 +57,10 @@ traffic. A player coasting with zero coefficient/gas pauses the pedal clip.
 
 WorldBike supplies current post-physics forward speed, handling, gear, lean,
 resulting gas and captured player pedal coefficient. The native blocking
-association is BIKE_DRIVEBYLHS/RHS/FT (202–204). Current browser rider posing
-has no such association, so the host supplies false for its presence; the
-weapon trigger is not substituted for an animation association. The current
-host has no forward rider-lean controller,
-so it supplies zero for LeanFwd. The clip clock advances once before crank
+association is BIKE_DRIVEBYLHS/RHS/FT (202–204). The rider controller checks
+these associations directly. The [updated bicycle controls](gameplay-audit/mobile-clock-rechecks.md)
+supply filtered vertical input for LeanFwd. The earlier cadence measurements
+below used zero forward input. The clip clock advances once before crank
 sampling, not again when rendering or afterStep repeats without a physics
 step. Existing bunny-hop posing retains crank precedence; the host clock
 retains its previous playback decision under the hop.

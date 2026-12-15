@@ -1,6 +1,18 @@
 import {expect,test} from 'vitest';
 import {PerspectiveCamera,Vector3} from 'three';
-import {applyWindowedCameraProjection,windowedCameraProjection} from '../src/render/cameraProjection';
+import {applyWindowedCameraProjection,letterboxedCameraFov,windowedCameraProjection} from '../src/render/cameraProjection';
+
+test('letterboxed script shots preserve vertical coverage through zoom and rotation',()=>{
+  for(const fov of [35,70,100]){
+    const reference=windowedCameraProjection(5,4,fov);
+    for(const aspect of [5/4,4/3,16/9,844/390]){
+      const frame=windowedCameraProjection(aspect,1,letterboxedCameraFov(fov,aspect));
+      expect(frame.verticalFov).toBeCloseTo(reference.verticalFov,10);
+      expect(frame.viewWindowX).toBeGreaterThanOrEqual(reference.viewWindowX);
+    }
+    expect(letterboxedCameraFov(fov,390/844)).toBe(fov);
+  }
+});
 
 test('windowed source FOV reaches the larger-axis frustum edge across viewport shapes',()=>{
   for(const [width,height] of [[640,480],[1920,1080],[480,640],[500,500]]){

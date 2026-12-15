@@ -1,5 +1,5 @@
 import {requireAsset} from '../assets/binary';
-import {PICKUP_TYPE} from '../assets/pickupTypes';
+import {PICKUP_TYPE,clearedByArea} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
 /* The pickups a script places. `CPickups::GenerateNewOne` (0x456F20) is one of the routines the reference
  * still calls into the executable, so the slot allocation and merging behind it are not known; what is known,
@@ -13,8 +13,6 @@ export interface ScmPickup {
  moneyPerDay?:number;price?:number;text?:string;
  /** Taken for good: a one-time pickup the player has had. */
  collected:boolean;
- /** A place in CPickups::aPickUpsCollected, which HAS_PICKUP_BEEN_COLLECTED (IsPickUpPickedUp) reads and clears. */
- reported?:boolean;
 }
 /** PICKUP_ON_STREET and PICKUP_ON_STREET_SLOW come back after their regeneration time instead of going for good. */
 const regenerates=(type:number)=>type===PICKUP_TYPE.onStreet||type===PICKUP_TYPE.onStreetSlow;
@@ -69,15 +67,34 @@ export class ScmPickups {
  createSnapshotPickup(position:{x:number;y:number;z:number}){return this.create('camerapickup',PICKUP_TYPE.snapshot,position);}
  createHorseshoePickup(position:{x:number;y:number;z:number}){return this.create('cj_horse_Shoe',PICKUP_TYPE.once,position);}
  createOysterPickup(position:{x:number;y:number;z:number}){return this.create('CJ_OYSTER',PICKUP_TYPE.once,position);}
- /** HAS_PICKUP_BEEN_COLLECTED (handler unreversed; CPickups::IsPickUpPickedUp is its only reader): true once for each
-  * time the player took it, the entry cleared as it is read. A handle that names nothing has not been collected. */
- hasBeenCollected(handle:number){const pickup=this.pickups.get(handle);if(!pickup?.reported)return false;pickup.reported=false;return true;}
- /** What a host calls when the player takes one (CPickups::AddToCollectedPickupsArray). A street pickup stays to
-  * regenerate; any other is gone. */
+ // CPickups::AddToCollectedPickupsArray and IsPickUpPickedUp use a 20-entry
+ // circular buffer. Each query consumes one matching event, even for repeated handles.
+ private readonly reports=new Int32Array(20);
+ private nextReport=0;
+ hasBeenCollected(handle:number){
+  if(handle<=0)return false;
+  const slot=this.reports.indexOf(handle);
+  if(slot<0)return false;
+  this.reports[slot]=0;
+  return true;
+ }
+ /** Suppress a location already taken in a previous session without inventing a new report. */
+ restoreCollected(handle:number){
+  const pickup=this.pickups.get(handle);if(!pickup||pickup.collected)return;
+  pickup.collected=true;this.uncollected--;this.liveVersion++;
+ }
  collect(handle:number){
   const pickup=this.pickups.get(handle);if(!pickup||pickup.collected)return;
-  pickup.reported=true;
-  if(!regenerates(pickup.type)){pickup.collected=true;this.uncollected--;this.liveVersion++;}
+  this.reports[this.nextReport]=handle;
+  this.nextReport=(this.nextReport+1)%this.reports.length;
+  if(!regenerates(pickup.type))this.restoreCollected(handle);
+ }
+ /** Clear handles immediately, including items created earlier in this script tick
+  * that have not yet been published to the world. Removal never awards a collection. */
+ removeUnnecessary(at:{x:number;y:number;z:number},radius:number){
+  for(const {handle,type,position:p,collected} of this.pickups.values()){
+   if(!collected&&clearedByArea(type)&&Math.hypot(p.x-at.x,p.y-at.y,p.z-at.z)<=radius)this.remove(handle);
+  }
  }
  /** REMOVE_PICKUP: the record goes, and its handle stops naming anything. */
  remove(handle:number){

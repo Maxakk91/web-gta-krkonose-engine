@@ -4,6 +4,20 @@ import {WorldPedestrians} from '../src/simulation/WorldPedestrians';
 type Entry={position:{x:number;y:number;z:number};dead:boolean};
 const entry=(x:number,dead=false,y=0,z=0):Entry=>({position:{x,y,z},dead});
 
+test('closest uses live positions, ignores unavailable or deleted entries and preserves scan order',()=>{
+ const observer=entry(0),a=entry(1),b=entry(2),scanner=new NativePedScanner<Entry>();
+ scanner.tick(observer,true,false,15,[a,b],p=>p);
+ const closest=()=>scanner.closest(observer.position,p=>p.dead?undefined:p.position);
+ expect(closest()).toBe(a);
+ a.position.z=3;
+ expect(closest()).toBe(b);
+ expect(scanner.entities).toEqual([a,b]);
+ b.dead=true;
+ expect(closest()).toBe(a);
+ scanner.forget(a);
+ expect(closest()).toBeUndefined();
+});
+
 test('a scan retains sixteen nearest references, stable ties and a strict spherical sense boundary',()=>{
  const observer=entry(0),scanner=new NativePedScanner<Entry>(),peds=Array.from({length:25},(_,i)=>entry(25-i)),first=entry(1),second=entry(1),edge=entry(40),high=entry(0,false,0,41);
  scanner.tick(observer,true,false,40,[observer,first,second,...peds,edge,high],p=>p);expect(scanner.entities).toHaveLength(16);expect(scanner.entities.slice(0,3)).toEqual([first,second,peds[24]]);expect(scanner.entities).not.toContain(edge);expect(scanner.entities).not.toContain(high);expect(scanner.entities).not.toContain(observer);

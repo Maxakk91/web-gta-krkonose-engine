@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,stageGroveStreet} from './freeRoam';
 test('a script rider fires its Tec-9 at a car-relative point, spends its ammo, and ends the task outside abort range',async({page})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
@@ -230,4 +230,47 @@ test('a drive-by sequence waits for boarding and advances when the target leaves
  },made);
  expect(cancelled).toEqual({started:true,progress:-1,driveBy:false});
  expect(errors).toEqual([]);
+});
+
+for(const [model,expected] of [[481,1],[461,1],[471,3],[400,3]])test('incoming mission event uses the native vehicle class of a player riding '+model,async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const pair=await page.evaluate(model=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+  return {car:m.vehicles.create(492,{x:p.x-10,y:-p.z,z:-100},0),ride:m.vehicles.create(model,{x:p.x,y:-p.z,z:-100},0)};
+ },model);
+ await page.waitForFunction(({car,ride})=>{
+  const {vehicles}=(window as any).__game.missionForProfiling();
+  return [car,ride].every(h=>vehicles.entity(h)?.car.body.isEnabled()&&!vehicles.entity(h).waitingForCollision);
+ },pair,{timeout:20000});
+ const rider=await page.evaluate(({car,ride})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  w.warpPedIntoCar(1,ride);
+  return m.peds.createInCar(8,'MALE01',car,0);
+ },pair);
+ await page.waitForFunction(({rider,ride})=>{
+  const m=(window as any).__game.missionForProfiling();
+  return !!m.peds.entity(rider)&&m.runtime.world.pedVehicle(1)===ride;
+ },{rider,ride:pair.ride},{timeout:15000});
+ await page.evaluate(async({car,rider})=>{
+  const path='/src/weapons/weaponData.ts',{nativeWeaponInfo}=await import(path);
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,data=g.weapons();
+  const body=m.vehicles.entity(car).car.body,original=data.npcBulletLine;
+  const base=nativeWeaponInfo(data.native,32).weaponRange;
+  data.npcBulletLine=function(...args:any[]){
+   if(args[3]?.handle!==body.handle)return original.apply(this,args);
+   data.npcBulletLine=original;
+   g.__classMultiplier=args[2]/base;
+   return undefined;
+  };
+  w.givePedWeapon(rider,32,1);w.setPedAccuracy(rider,100);
+  w.givePedScriptedTask(rider,{kind:'driveBy',targetPed:1,targetVehicle:-1,x:0,y:0,z:0,radius:40,type:8,rightHandCarSeat:true,fireRate:100},0x0713);
+ },{car:pair.car,rider});
+ const actual=await (await page.waitForFunction(()=>(window as any).__game.__classMultiplier,undefined,{timeout:12000})).jsonValue();
+ expect(actual).toBeCloseTo(expected,4);
+ const bike=await page.evaluate(()=>!!(window as any).__game.pedestrians().playerRide()?.bike);
+ expect(bike).toBe(expected===1);
 });

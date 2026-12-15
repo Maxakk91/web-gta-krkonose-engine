@@ -184,3 +184,52 @@ test('a dropped gun over another loaded weapon of its slot waits for the collect
   expect(pickups.gateWeapon(24,other,notice)).toBe('wait');expect(granted[1]).toEqual([24,5]);expect(other).toMatchObject({ammo:0,empty:true});
  }finally{pickups.dispose();sim.dispose();}
 });
+
+for(const category of ['horseshoe','oyster'] as const)
+ test(category+' shares one saved location and reports the live handle only once',()=>{
+  const sim=new Simulation(),saved=new Set<string>(),reports:string[]=[];
+  const make=()=>new WorldPickups(sim,new Scene(),'collectibles:',{
+   weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>0,setArmour(){},
+   onCollect:item=>reports.push(item.id),
+  },saved);
+  const first=make(),loaded=make();
+  const site=gun({id:'first',category,type:3}),other=gun({id:'second',category,type:3,position:[40,20,5]});
+  const live={...site,section:'script',id:'script:12'};
+  try{
+   first.setPickups([site,other]);first.generate(live,Infinity);
+   expect(first.snapshot()).toMatchObject({active:2,scripted:[{id:live.id,drawn:false}]});
+   sim.player.position=at(site);first.step(1/60);first.step(1/60);
+   expect(sim.money).toBe(100);
+   expect(reports).toEqual([live.id]);expect([...saved]).toEqual(['first']);
+   first.removeGenerated(live.id);
+   loaded.setPickups([site,other]);
+   expect(loaded.generate({...live,id:'script:74'},Infinity)).toBe(false);
+   loaded.generate({...other,section:'script',id:'script:12'},Infinity);
+   loaded.step(1/60);
+   expect(sim.money).toBe(100);
+   sim.player.position=at(other);loaded.step(1/60);loaded.step(1/60);
+   expect(loaded.counts()[category]).toBe(2);expect(loaded.totals[category]).toBe(2);
+   expect(sim.money).toBe(100200);expect([...saved]).toEqual(['first','second']);
+   expect(reports).toEqual([live.id,'script:12']);
+  }finally{first.dispose();loaded.dispose();sim.dispose();}
+ });
+
+test('a scripted street location and its initial placement share one cooldown',()=>{
+ const sim=new Simulation(),reports:string[]=[];let armour=0;
+ const pickups=new WorldPickups(sim,new Scene(),'cooldown:',{
+  weaponForModel:()=>undefined,giveWeapon:()=>false,wantedLevel:()=>0,setWantedLevel(){},armour:()=>armour,setArmour(value){armour=value;},
+  onCollect:item=>reports.push(item.id),
+ });
+ try{
+  const site=gun({id:'street',modelId:1242,category:'armour',type:15});
+  pickups.setPickups([site]);pickups.generate({...site,id:'script:8',section:'script'},Infinity);
+  sim.player.position=at(site);pickups.step(1/60);expect(armour).toBe(100);
+  armour=0;sim.player.position={x:50,y:5,z:-20};pickups.step(2);
+  sim.player.position=at(site);pickups.step(1/60);
+  expect(armour).toBe(0);expect(reports).toEqual(['script:8']);
+  sim.player.position={x:50,y:5,z:-20};pickups.step(37);
+  sim.player.position=at(site);pickups.step(1/60);
+  expect(armour).toBe(100);expect(reports).toEqual(['script:8','script:8']);
+  expect(pickups.collected.size).toBe(0);
+ }finally{pickups.dispose();sim.dispose();}
+});

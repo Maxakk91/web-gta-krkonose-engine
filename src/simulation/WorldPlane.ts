@@ -1,3 +1,4 @@
+import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {aircraftGunDummy,planeGunPosition} from './nativePlaneGunPosition';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
@@ -84,6 +85,7 @@ export function aircraftWeaponDamageScale(modelId:number,weapon:number){
 }
 
 export class WorldPlane {
+ inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[]);
  private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
  get alpha(){return this.clumpAlpha.value;}
@@ -649,7 +651,7 @@ export class WorldPlane {
   const focus=this.sim.worldFocus,at=this.body.translation(),hasPlayer=this.playersVehicle;
   const frozen=syncFrozenVehicle(this.body,this.frozen),nearby=hasPlayer||this.controlled||Math.hypot(focus.x-at.x,focus.y-at.y,focus.z-at.z)<250;
   const enabled=recorded||!awaitingGround&&(nearby||piloted)&&(hasPlayer||this.controlled||!!this.autopilot||this.startedInAir||this.collisionLoaded(dt))&&this.remoteGroundLoaded();
-  this.body.setEnabled(enabled);this.root.visible=nearby||recorded;if(!enabled)return;
+  this.body.setEnabled(enabled);setVehicleRenderRange(this,nearby||recorded);if(!enabled)return;
   this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};this.stepDt=dt;
   const attached=this.body.bodyType()===RAPIER.RigidBodyType.KinematicPositionBased;
   // The player's exit and parachute need the aircraft's height during recordings and scripted holds too.

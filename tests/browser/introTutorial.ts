@@ -8,7 +8,13 @@ export async function skipPrologueScene(page:Page,scene:'PROLOG1'|'PROLOG3'){
  await page.keyboard.press('Space',{delay:150});
 }
 
-export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:number;y:number}){
+type TutorialTouch={
+ drive(keys:string[],mounted:boolean):Promise<unknown>;
+ tap(name:string):Promise<unknown>;
+ sampleTutorial?(sample:{ms:number;leg:number;x:number;y:number;speed:number;riding:boolean;contacts:string[]}):Promise<void>;
+};
+export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:number;y:number},touch?:TutorialTouch){
+ const enter=async()=>touch?touch.tap('Enter'):page.keyboard.press('KeyF',{delay:150});
  const walk=async(to:{x:number;y:number},radius:number)=>{
   const deadline=Date.now()+20000;
   let last:unknown;
@@ -28,7 +34,14 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
   }
   throw new Error(`CJ did not walk within ${radius} units of (${to.x}, ${to.y}): ${JSON.stringify(last)}`);
  };
- const hold=async(keys:string[],ms:number)=>{
+ const hold=async(keys:string[],ms:number,mounted=false)=>{
+  if(touch){
+   try{
+    await touch.drive(keys,mounted);
+    await page.waitForTimeout(ms);
+   }finally{await touch.drive([],mounted);}
+   return;
+  }
   try{
    for(const key of keys)await page.keyboard.down(key);
    await page.waitForTimeout(ms);
@@ -37,7 +50,7 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
   }
  };
  const mount=async()=>{
-  await page.keyboard.press('KeyF',{delay:150});
+  await enter();
   await page.waitForFunction(handle=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    return r.world.pedVehicle(1)===handle&&!r.playerOnAMission()&&!r.game.alreadyRunningAMissionScript;
@@ -45,8 +58,10 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
  };
  await walk(at,1.7);
  await mount();
+ if(touch)await touch.tap('Arrows');
  // Turns from the connected nodes23/nodes15 surface route, ending on the cul-de-sac road.
- const route=[[2270.75,-1260],[2270.75,-1384.125],[2342.375,-1384.25],[2342.625,-1658.875],
+ // Turn into the southbound lane before accelerating away from the alley.
+ const route=[[2267.75,-1260],[2268.75,-1384.125],[2342.375,-1384.25],[2342.625,-1658.875],
   [2473.5,-1658.75],[2475.625,-1671.25],[2483.625,-1677]];
  let leg=0,remounts=0,arrived=false;
  const recent:unknown[]=[];
@@ -66,9 +81,10 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
      contacts.add(sources?.get(other.handle)?.modelName??(car?`vehicle ${car.modelId}`:`collider ${other.handle}`));
     });
    }
-   return {x:p.x,y:-p.z,fx:-2*(q.x*q.z+q.w*q.y),fy:1-2*(q.x*q.x+q.y*q.y),yawRate:b.body.angvel().y,speed:Math.hypot(v.x,v.z),
+   return {ms:g.gameTimeMs(),x:p.x,y:-p.z,fx:-2*(q.x*q.z+q.w*q.y),fy:1-2*(q.x*q.x+q.y*q.y),yawRate:b.body.angvel().y,speed:Math.hypot(v.x,v.z),
     riding:m.runtime.world.pedVehicle(1)===handle&&b.occupied,contacts:[...contacts]};
   },bike);
+  await touch?.sampleTutorial?.({...p,leg});
   recent.push({leg,x:p.x,y:p.y,speed:p.speed,riding:p.riding,contacts:p.contacts});
   if(recent.length>8)recent.shift();
   if(!p.riding){
@@ -85,18 +101,28 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
   const dx=route[leg][0]-p.x,dy=route[leg][1]-p.y,distance=Math.hypot(dx,dy);
   if(leg===route.length-1&&distance<3){
    if(p.speed<1){arrived=true;break;}
-   await hold(['Space'],140);
+   await hold(['Space'],140,true);
    continue;
   }
-  const angle=Math.atan2(p.fx*dy-p.fy*dx,p.fx*dx+p.fy*dy),steer=angle-p.yawRate*.1;
+  // Aim a short distance along the lane. Aiming at the far junction lets the
+  // steering dead zone hide an entire lane of sideways drift on long streets.
+  let aimX=dx,aimY=dy;
+  if(leg>0&&distance>18){
+   const sx=route[leg][0]-route[leg-1][0],sy=route[leg][1]-route[leg-1][1];
+   const length=Math.hypot(sx,sy);
+   const back=Math.max(0,(dx*sx+dy*sy)/length-18);
+   aimX-=back*sx/length;
+   aimY-=back*sy/length;
+  }
+  const angle=Math.atan2(p.fx*aimY-p.fy*aimX,p.fx*aimX+p.fy*aimY),steer=angle-p.yawRate*.1;
   const pace=distance<8||Math.abs(angle)>.6?3.5:Math.abs(angle)>.3||distance<18?6:9;
   const keys=steer>.1?['ArrowLeft']:steer<-.1?['ArrowRight']:[];
   if(p.speed<pace)keys.push('KeyW');
   else if(p.speed>pace+2)keys.push('Space');
-  await hold(keys,135);
+  await hold(keys,135,true);
  }
  if(!arrived)throw new Error(`Tutorial BMX did not reach Grove Street: ${JSON.stringify(recent)}`);
- await page.keyboard.press('KeyF',{delay:150});
+ await enter();
  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)==null);
  const {contact,exit,bikeAt}=await page.evaluate(handle=>{
   const r=(window as any).__game.missionForProfiling().runtime;

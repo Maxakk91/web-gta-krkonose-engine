@@ -41,6 +41,12 @@ HEIST1 creates GEN_DOORINT01 at 2281943, sets rotation to 90 degrees and locks a
 Its response is 6. Because it has not moved and has no start angle, locking preserves that
 rotation rather than snapping it to zero.
 
+## Placed interior doors
+
+The [Cleaning the Hood follow-up](gameplay-audit/hood-rechecks.md#o19-and-the-solid-door)
+extends the hinge to interior response 6 map placements. The sections below describe
+the earlier script object implementation.
+
 ## Browser implementation and limits
 
 ScmObjects keeps door-open, moving, locked and initial-angle state and performs explicit

@@ -1,3 +1,5 @@
+import {inArea} from '../engine/areaCode';
+import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Group,Matrix4,Quaternion,Vector3,type Scene} from 'three';
 import {installNativeCollisionMatrix} from './nativeCollision';
@@ -82,7 +84,6 @@ export class ScriptObjectViews{
   anim?:{name:string;binding?:ReturnType<typeof bindObjectAnimation>;time:number};
   /** While the object is a moving CPhysical: what was last written into its record from the body (to tell the
    * script's own writes apart) and CObject::ProcessControl's settling state. */
-  /** CEntity::m_bIsStaticWaitingForCollision: the moving body is held, the world's collision not in where it is. */
   waiting?:boolean;
   dyn?:{pos:{x:number;y:number;z:number};vel:{x:number;y:number;z:number};turn:{x:number;y:number;z:number};heading:number;rot:{x:number;y:number;z:number};
    force:{x:number;y:number;z:number};torque:{x:number;y:number;z:number};still:number;clock:number;isStatic:boolean;staticRevision?:number;
@@ -103,11 +104,9 @@ export class ScriptObjectViews{
    this.poolCollision(view,object.poolBall.applyGravity);
    this.updateCollision(object,view);
    const moving=ScriptObjectViews.moves(object);
-   if(!moving){if(view.dyn)this.stopMoving(object,view);continue;}
+   if(!moving){if(view.dyn)this.stopMoving(object,view);this.syncBodyArea(object,view);continue;}
    if(!view.dyn)this.startMoving(object,view);
-   const waiting=!!this.collisionLoaded&&!this.collisionLoaded(object.position.x,-object.position.y);
-   if(waiting!==!!view.waiting){view.waiting=waiting;view.physical.body.setEnabled(!waiting);}
-   if(waiting)continue;
+   if(!this.syncBodyArea(object,view))continue;
    this.syncMoving(object,view,0);
    const body=view.physical.body,p=body.translation();
    body.setGravityScale(object.poolBall.applyGravity?1:0,false);
@@ -227,7 +226,7 @@ export class ScriptObjectViews{
  *roadblockObjectOrigins(objects:readonly ScmObject[]){
   const area=this.visibleArea?.()??0;
   for(const object of objects){
-   if(object.worldPlacement||object.areaCode!==area&&object.areaCode!==13)continue;
+   if(object.worldPlacement||!inArea(object.areaCode,area))continue;
    const view=this.views.get(object.handle);
    if(view?.object!==object||view.model!==object.model||!view.col)continue;
    const body=view.physical?.body,p=object.position;
@@ -287,7 +286,7 @@ export class ScriptObjectViews{
  appendRoadBarriers(objects:readonly ScmObject[],candidates:RoadBarrier[]){
   const offset=new Vector3(),rotation=new Quaternion();
   for(const object of objects){
-   if(object.worldPlacement||object.broken)continue;
+   if(object.worldPlacement||object.broken||!inArea(object.areaCode,this.visibleArea?.()??0))continue;
    const view=this.views.get(object.handle),bounds=view?.col?.bounds,record=this.association(object.model);
    if(!bounds||view.model!==object.model||!record||!isRoadBarrierModel(record.model))continue;
    const {position:p}=object,body=view.physical?.body;
@@ -302,7 +301,7 @@ export class ScriptObjectViews{
  appendAttractors(objects:readonly ScmObject[],x:number,y:number,radius:number,candidates:WorldAttractor[],ownerHeight?:number){
   const radiusSq=radius*radius,area=this.visibleArea?.()??0,rotation=new Quaternion(),offset=new Vector3();
   for(const object of objects){
-   if(object.worldPlacement||object.broken||object.areaCode!==area&&object.areaCode!==13)continue;
+   if(object.worldPlacement||object.broken||!inArea(object.areaCode,area))continue;
    const view=this.views.get(object.handle);
    if(view?.object!==object||view.model!==object.model)continue;
    const p=object.position;
@@ -459,14 +458,7 @@ export class ScriptObjectViews{
      const wanted=ScriptObjectViews.moves(object);
      if(wanted&&!view.dyn)this.startMoving(object,view);
      else if(!wanted&&view.dyn)this.stopMoving(object,view);
-     if(view.dyn){
-      // A moving object where the world's collision is not in yet holds still until it is (CEntity::
-      // m_bIsStaticWaitingForCollision), as the script's cars and peds do, rather than fall through the unloaded ground.
-      const waiting=!!this.collisionLoaded&&!this.collisionLoaded(object.position.x,-object.position.y);
-      if(waiting!==!!view.waiting){view.waiting=waiting;view.physical.body.setEnabled(!waiting);}
-      if(!waiting)this.syncMoving(object,view,seconds);
-     }
-     else if(view.waiting){view.waiting=false;view.physical.body.setEnabled(true);}
+     if(this.syncBodyArea(object,view)&&view.dyn)this.syncMoving(object,view,seconds);
     }
     // Most of a script's objects never move again after it puts them down, so the transform is rebuilt only
     // when the record says something about it has changed.
@@ -535,7 +527,9 @@ export class ScriptObjectViews{
    const group=new Group();group.add(built.root);
    this.place(group,object);this.scene.add(group);
    const applied=new Float64Array(TRANSFORM_FIELDS);ScriptObjectViews.record(object,applied);
-   this.views.set(object.handle,{group,dispose:()=>built.dispose(),model:object.model,object,applied,shown:this.shows(object),physical,collision,col,asset,root:built.root,materials:built.materialBindings.map(b=>b.material),ambient});
+   const waiting=!!physical&&!inArea(object.areaCode,this.visibleArea?.()??0);
+   if(waiting)physical!.body.setEnabled(false);
+   this.views.set(object.handle,{group,waiting,dispose:()=>built.dispose(),model:object.model,object,applied,shown:this.shows(object),physical,collision,col,asset,root:built.root,materials:built.materialBindings.map(b=>b.material),ambient});
   });
  }
  /** The association's pose on the clump's frames: each track drives the frame of its name (an object's clump has no
@@ -611,28 +605,13 @@ export class ScriptObjectViews{
   const w=object.turnSpeed;if(w.x!==d.turn.x||w.y!==d.turn.y||w.z!==d.turn.z)body.setAngvel({x:w.x*50,y:w.z*50,z:-w.y*50},true);
   if(object.door){
    const door=object.door;
-   if(!body.isSleeping()){
-    if(door.startAngle < -1000)door.startAngle=d.heading;
-    object.isStatic=false;
-    const q=body.rotation(),forward=NORTH.clone().negate().applyQuaternion(POSE.set(q.x,q.y,q.z,q.w));
-    let heading=Math.atan2(-forward.x,-forward.z);
-    if(door.startAngle+Math.PI<heading)heading-=Math.PI*2;else if(door.startAngle-Math.PI>heading)heading+=Math.PI*2;
-    const av=body.angvel();let speed=av.y/50;
-    // CPhysical::ApplySpeed limits the hinge to ±108 degrees and rebounds with one fifth speed.
-    // Rapier integrates contacts first; this corrects the resulting pose rather than splitting native time steps.
-    const limit=Math.PI*.6,offset=heading-door.startAngle;
-    if(Math.abs(offset)>limit){heading=door.startAngle+Math.sign(offset)*limit;body.setRotation({x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)},true);if(speed*offset>0)speed*=-.2;}
-    let previous=d.heading;while(previous-door.startAngle>Math.PI)previous-=Math.PI*2;while(previous-door.startAngle < -Math.PI)previous+=Math.PI*2;
-    if(door.moving&&Math.abs(previous-door.startAngle)>=.001&&Math.abs(heading-door.startAngle)>=.001&&(previous-door.startAngle)*(heading-door.startAngle)<0)speed=0;
-    let diff=door.startAngle-heading;if(Math.abs(diff)>Math.PI/6)door.open=true;diff=Math.max(-.3,Math.min(.3,diff));
-    if(diff!==0&&door.moving&&seconds>0)this.onDoorMovement?.(object.position);
-    if(diff>0&&speed<.02||diff<0&&speed>-.02)speed+=seconds*50*.002*diff;
-    body.setAngvel({x:0,y:speed*50,z:0},true);
-    if(Math.abs(diff)<.01&&(door.moving||Math.abs(speed)<.01)){
-     object.isStatic=true;body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();
-     if(door.moving&&door.open){door.open=false;object.doorLocked=true;object.heading=door.startAngle;object.matrix=undefined;ScriptObjectViews.pose(body,object,true);}
-    }
-   }else object.isStatic=true;
+   const awake=!body.isSleeping();
+   stepDoorHinge(body,door,d.heading,seconds,()=>this.onDoorMovement?.(object.position));
+   object.isStatic=body.isSleeping();
+   if(awake&&object.isStatic&&door.moving&&door.open){
+    door.open=false;object.doorLocked=true;object.heading=door.startAngle;object.matrix=undefined;
+    ScriptObjectViews.pose(body,object,true);
+   }
   }
   if(object.poolBall)object.isStatic=body.isSleeping();
   d.clock+=object.door||object.poolBall?0:seconds;
@@ -659,7 +638,14 @@ export class ScriptObjectViews{
  /* Native axes to the renderer's: x stays, the script's z is up here and its y runs the other way. CEntity's
   * heading turns about the up axis, and SET_OBJECT_ROTATION's three angles turn about each of them in turn. */
  /** Whether the object should be drawn at all: CEntity::bIsVisible, and the area it belongs to. */
- private shows(object:ScmObject){return object.visible&&(object.areaCode===0||object.areaCode===this.visibleArea?.());}
+ private shows(object:ScmObject){return object.visible&&inArea(object.areaCode,this.visibleArea?.()??0);}
+ /** An inactive area pauses even static bodies. An active area's moving bodies also need terrain. */
+ private syncBodyArea(object:ScmObject,view:NonNullable<ReturnType<ScriptObjectViews['views']['get']>>){
+  const waiting=!inArea(object.areaCode,this.visibleArea?.()??0)||
+   (!!view.dyn&&!!this.collisionLoaded&&!this.collisionLoaded(object.position.x,-object.position.y));
+  if(waiting!==!!view.waiting){view.waiting=waiting;view.physical!.body.setEnabled(!waiting);}
+  return !waiting;
+ }
  /** Remember the values, including which source supplied the orientation. A script can replace or clear a matrix
   * without changing any of the Euler angles, and stationary attachments can supply a fresh matrix each frame. */
  private static record(object:ScmObject,into:Float64Array){

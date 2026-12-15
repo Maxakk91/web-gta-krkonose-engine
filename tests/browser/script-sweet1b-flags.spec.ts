@@ -1,5 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import {checkFenceApproach} from './fenceApproach';
 /** SWEET1B's and INTRO2's switches: LISTEN_TO_PLAYER_GROUP_COMMANDS keeps a follower through the player's dismissal,
  * ENABLE_ENTRY_EXIT_PLAYER_GROUP_WARPING sets ACCEPT_NPC_GROUP on the entrances near a point, ATTACH_FX_SYSTEM_TO_CHAR_BONE
  * hangs a system from the player's hand, and the say, signal, head and interior-ped commands answer. */
@@ -153,8 +154,14 @@ for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${sk
    await page.waitForFunction(()=>{
     const m=(window as any).__game.missionForProfiling(),r=m.runtime;
     const t=r.active.find(({thread}:any)=>thread.name==='SWEET1B')?.thread;
-    return t?.locals.getInt32(102*4,true)===2&&m.playerControl;
+    // The dealer scene itself sets 47 at 518346. Wait for the script to
+    // finish its initial regroup before testing whether travel triggers another.
+    return t?.locals.getInt32(102*4,true)===2&&m.playerControl&&t.locals.getInt32(47*4,true)===0
+     &&m.groups.get(0)?.isFollower(r.globals.getInt32(132*4,true));
    },undefined,{timeout:90000});
+   await test.step('the follow order keeps Ryder with CJ past the fence after the meeting',async()=>{
+    await checkFenceApproach(page);
+   });
    await page.evaluate(()=>{
     const r=(window as any).__game.missionForProfiling().runtime;
     r.world.setPedCoordinates(1,2171.781,-1676.78,-100);
@@ -172,12 +179,18 @@ for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${sk
    if(!door||Math.hypot(door.x-p.x,door.y-p.y)>15)throw new Error('SWEET1B den door is not available.');
    r.world.setPedCoordinates(1,door.x,door.y,door.z);
   });
-  await test.step('the den uses its own area, actors, and return objective',async()=>{
+  const denActors=await test.step('the den uses its own area, actors, and return objective',async()=>{
    await useDenDoor();
-   await page.waitForFunction(()=>{
+   // Track the same nine script actors through release, even after their handles disappear.
+   const actors=await page.waitForFunction(()=>{
     const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
-    const t=g.sweet1bAttempt;
-    return r.game.currentArea===5&&m.playerControl&&[37,62,64].every(i=>r.world.pedExists(t.locals.getInt32(i*4,true)));
+    if(r.game.currentArea!==5||!m.playerControl)return false;
+    const actors=[61,36,54,49,62,64,65,59,37].map(i=>{
+     const handle=g.sweet1bAttempt.locals.getInt32(i*4,true);
+     return {handle,ped:m.peds.entity(handle)};
+    });
+    return new Set(actors.map(a=>a.handle)).size===9&&actors.every(({ped})=>
+     ped?.areaCode===5&&ped.body.isEnabled()&&ped.view.root.visible)&&actors;
    },undefined,{timeout:90000});
    expect((await rewardState()).passes).toBe(before.passes);
    await page.evaluate(()=>{
@@ -188,11 +201,18 @@ for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${sk
     const g=(window as any).__game;
     return g.sweet1bAttempt.locals.getInt32(102*4,true)===4&&g.missionForProfiling().playerControl;
    },undefined,{timeout:25000});
+   return actors;
   });
   await test.step('returning outside with Ryder registers the script pass and rewards',async()=>{
    await useDenDoor();
    await page.waitForFunction(()=>{const g=(window as any).__game;return g.missionForProfiling().runtime.game.currentArea===0&&g.state().fadeAlpha===0;},
     undefined,{timeout:35000});
+   await expect.poll(()=>denActors.evaluate(actors=>{
+    const m=(window as any).__game.missionForProfiling();
+    const ryder=m.peds.entity(m.runtime.globals.getInt32(132*4,true));
+    return actors&&ryder?.areaCode===0&&ryder.body.isEnabled()&&actors.every(({handle,ped})=>
+     m.peds.entity(handle)===ped&&!ped.body.isEnabled()&&!ped.view.root.visible);
+   })).toBe(true);
    await page.evaluate(()=>{
     const r=(window as any).__game.missionForProfiling().runtime;
     r.world.setPedCoordinates(1,2513.3,-1671.9,-100);
@@ -204,6 +224,11 @@ for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${sk
    },undefined,{timeout:50000});
    expect(await page.evaluate(()=>(window as any).__game.sweet1bAttempt.registeredMissionPass)).toBe('SWEET1B');
    expect(await rewardState()).toEqual({cash:before.cash,passes:before.passes+1,respect:before.respect+3,stage:before.stage+1,area:0,control:true,running:false});
+   await expect.poll(()=>denActors.evaluate(actors=>{
+    const g=(window as any).__game,m=g.missionForProfiling();
+    return actors&&actors.every(({handle,ped})=>!m.peds.exists(handle)&&!g.pedestrians().people.includes(ped)&&!ped.body.isValid());
+   }),{timeout:15000}).toBe(true);
+   await denActors.dispose();
   });
  }
  expect(errors).toEqual([]);

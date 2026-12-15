@@ -32,6 +32,26 @@ describe('pain cries from the PAIN_A pack',()=>{
    const mp3=scriptSpeechMp3(bytes,0)!;expect(mp3[0]).toBe(0xff);
   }
  });
+ test('stopping a pending voice allows immediate slot reuse without cancelling the other speakers',async()=>{
+  const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
+  const ready:Array<()=>void>=[];
+  loader.otherSound=async()=>{
+   await new Promise<void>(resolve=>ready.push(resolve));
+   return {samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1};
+  };
+  const engine=new NativeAudioEngine(loader,undefined,()=>0),a={},b={},c={};
+  const say=(ped:object,voice:number)=>engine.pedSpeech(ped,{x:0,y:0,z:0},'pain',0,{voice,context:'high'});
+  say(a,PAIN_VOICE_MALE);say(b,PAIN_VOICE_FEMALE);
+  expect(engine.pedSpeechPlaying(a)).toBe(false);
+  engine.stopPedSpeech(a);say(c,PAIN_VOICE_MALE);
+  expect(ready).toHaveLength(3);
+  for(const load of ready.reverse())load();
+  await new Promise(r=>setTimeout(r,0));
+  expect(engine.painCries).toBe(2);
+  expect([a,b,c].map(p=>engine.pedSpeechPlaying(p))).toEqual([false,true,true]);
+  engine.stopPedSpeech(b);
+  expect([a,b,c].map(p=>engine.pedSpeechPlaying(p))).toEqual([false,false,true]);
+ });
  test('a ped’s first cry plays when its single requested clip reaches the speech slot',async()=>{
   const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
   const asked:number[][]=[];

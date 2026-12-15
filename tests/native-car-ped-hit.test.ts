@@ -1,11 +1,32 @@
 import {describe,expect,it} from 'vitest';
-import {PED_CAR_KILL_INTENSITY,carHitsPed,killPedWithCarTask,playerVehicleCollision,type KillPedWithCarInput,type PlayerCarCollision} from '../src/combat/nativeCarPedHit';
+import {PED_CAR_KILL_INTENSITY,pedVehicleImpact,carHitsPed,killPedWithCarTask,playerVehicleCollision,type KillPedWithCarInput,type PlayerCarCollision} from '../src/combat/nativeCarPedHit';
 import {PED_PIECE,WEAPON} from '../src/combat/nativeDamageAnim';
 
 const zero={x:0,y:0,z:0};
 /** A 1500 kg car driving along +y into a ped standing ahead of its centre of mass. */
 const car=(speed:number)=>({mass:1500,turnMass:4000,elasticity:.05,offset:{x:0,y:2,z:0},moveSpeed:{x:0,y:speed,z:0},turnSpeed:zero});
 const towardCar={x:0,y:-1,z:0};
+
+describe('CPed::KillPedWithCar intensity thresholds',()=>{
+ it('uses the same strict limits for a car or a two-wheeler',()=>{
+  expect(pedVehicleImpact(6,0)).toBe('push');
+  expect(pedVehicleImpact(6.01,0)).toBe('rammed');
+  expect(pedVehicleImpact(12,0)).toBe('rammed');
+  expect(pedVehicleImpact(12.01,0)).toBe('severe');
+ });
+ it('uses the lower threshold only for a downward impact on the pedestrian',()=>{
+  expect(pedVehicleImpact(3,-1)).toBe('push');
+  expect(pedVehicleImpact(3.01,-.8)).toBe('push');
+  expect(pedVehicleImpact(3.01,-.81)).toBe('rammed');
+  expect(pedVehicleImpact(4,.9)).toBe('push');
+ });
+ it('keeps the player on the lower damage branch even for a severe hit',()=>{
+  expect(pedVehicleImpact(10,0,true)).toBe('push');
+  expect(pedVehicleImpact(10.01,0,true)).toBe('rammed');
+  expect(pedVehicleImpact(25,0,true)).toBe('rammed');
+  expect(pedVehicleImpact(4,-1,true)).toBe('rammed');
+ });
+});
 
 describe('CPhysical::ApplyCollision against a ped',()=>{
  it('counts the car ten times heavier, so the ped takes the impact',()=>{

@@ -18,6 +18,15 @@ test('a phone takes a trip skip by pressing its icon',async({page,context})=>{
  const target=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position,w=g.missionForProfiling().runtime.world;
   const node=w.nthClosestVehicleNode(p.x-250,-p.z,p.y,1);w.setUpSkip(node.x,node.y,node.z,90);return node;});
  const icon=page.getByRole('button',{name:'Trip skip',exact:true});await expect(icon).toBeVisible({timeout:10000});
+ // The offer may still be live when a script takes the camera or hides the radar.
+ const overlay=(wide:boolean,radar:boolean)=>page.evaluate(async({wide,radar})=>{
+  const game=(window as any).__game.missionForProfiling().runtime.game;
+  game.widescreenOn=wide;game.displayRadar=radar;
+  for(let i=0;i<4;i++)await new Promise(requestAnimationFrame);
+ },{wide,radar});
+ await overlay(true,true);await expect(icon).toBeHidden({timeout:1500});
+ await overlay(false,false);await expect(icon).toBeHidden({timeout:1500});
+ await overlay(false,true);await expect(icon).toBeVisible();
  // A finger on the icon, held a while (the headless page runs few frames a second), then lifted.
  const b=(await icon.boundingBox())!,cdp=await context.newCDPSession(page);
  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2,id:1}]});

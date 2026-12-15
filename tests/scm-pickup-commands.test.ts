@@ -108,3 +108,41 @@ test('the uncollected count follows creation, collection and removal without wal
  expect(pickups.uncollectedCount).toBe(pickups.all.filter(p=>!p.collected).length);
  pickups.collect(c);expect(pickups.uncollectedCount).toBe(0);
 });
+
+test('pickup history wraps after 20 reports, consumes repeated handles and ignores restored locations',()=>{
+ const pool=new ScmGameState().pickups;
+ const handles=Array.from({length:21},(_,x)=>pool.createPickup(1242,PICKUP_TYPE.onStreetSlow,{x,y:0,z:0}));
+ for(const handle of handles)pool.collect(handle);
+ expect(pool.hasBeenCollected(handles[0])).toBe(false);
+ expect(pool.hasBeenCollected(handles[1])).toBe(true);
+ pool.collect(handles[0]);pool.collect(handles[0]);
+ expect([0,0,0].map(()=>pool.hasBeenCollected(handles[0]))).toEqual([true,true,false]);
+ const saved=pool.createSnapshotPickup({x:0,y:1,z:0});
+ pool.restoreCollected(saved);
+ expect(pool.at(saved)?.collected).toBe(true);
+ expect(pool.hasBeenCollected(saved)).toBe(false);
+ expect(pool.hasBeenCollected(0)).toBe(false);
+});
+
+test('area cleanup removes only temporary items, including pending handles at the boundary',()=>{
+ const {pickups}=new ScmGameState();
+ const at={x:10,y:-15,z:2};
+ const cash=pickups.createMoneyPickup({...at,z:6},37);
+ const pending=pickups.createPickup('health',PICKUP_TYPE.onceTimeout,at);
+ const keep=[
+  pickups.createMoneyPickup({...at,z:6.125},15),
+  ...[PICKUP_TYPE.moneyDoesntDisappear,PICKUP_TYPE.onceForMission,PICKUP_TYPE.onceTimeoutSlow,
+   PICKUP_TYPE.onStreet,PICKUP_TYPE.once].map(type=>pickups.createPickup('health',type,at)),
+ ];
+ const revision=pickups.liveRevision;
+ pickups.removeUnnecessary(at,4);
+ expect(pickups.liveRevision).toBe(revision+2);
+ expect(pickups.uncollectedCount).toBe(keep.length);
+ for(const handle of keep)expect(pickups.exists(handle)).toBe(true);
+ for(const handle of [cash,pending]){
+  expect(pickups.exists(handle)).toBe(false);
+  expect(pickups.hasBeenCollected(handle)).toBe(false);
+ }
+ pickups.removeUnnecessary(at,4);
+ expect(pickups.liveRevision).toBe(revision+2);
+});

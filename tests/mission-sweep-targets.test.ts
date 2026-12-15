@@ -284,3 +284,23 @@ test('a stalled crew approach leaves the driving task intact, then chooses a dif
   expect(drive.mock.calls[1]?.[1]).toMatchObject({x:110,y:80,driveStyle:2});
  }finally{vi.unstubAllGlobals();}
 });
+
+test('an outdoor objective routes through the interior exit without walking into empty space',()=>{
+ const radar=new ScmRadar();
+ radar.setCoordBlip(BLIP_COORD,{x:2513,y:-1672,z:12.5},BLIP_DISPLAY_BOTH);
+ const me={x:311.5,y:1119.8,z:1083.9},exit={x:318.56,y:1115.21,z:1083.98};
+ const move=vi.fn(),plan=vi.fn(()=>({
+  points:[{x:310.9,y:1083.9,z:-1121.6},{x:318.56,y:1083.98,z:-1115.21}],resumeAt:0,
+ }));
+ const world={pedPosition:()=>me,pedVehicle:()=>0,groundZFor3DCoord:()=>1082.9,setPedCoordinatesDontWarpGang:move};
+ const mission={runtime:{active:[],world,game:{radar,currentArea:5}},vehicles:{}};
+ const game={missionForProfiling:()=>mission,interiorExitNear:()=>exit,pedestrians:()=>({planNodeRouteFrom:plan,people:[]})};
+ vi.stubGlobal('window',{__game:game,__missionBot:{idleIndoors:19.5}});
+ try{
+  missionBotTick(.5);
+  expect(move).not.toHaveBeenCalled();
+  expect(missionBotTick(.5)).toMatchObject({action:'leave interior'});
+  expect(plan).toHaveBeenCalledWith({x:311.5,y:1082.9,z:-1119.8},{x:318.56,y:1083.98,z:-1115.21},{},5);
+  expect(move).toHaveBeenCalledExactlyOnceWith(1,310.9,1121.6,1082.9);
+ }finally{vi.unstubAllGlobals();}
+});

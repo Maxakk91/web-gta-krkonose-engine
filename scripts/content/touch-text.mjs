@@ -52,7 +52,10 @@ const out={};let kept=0,left=0;
 for(const [name,table] of port)for(const [hash,text] of table){
  const original=pc.get(name)?.get(hash),w=widgets(text);
  if(original===undefined||!w.length||text===original)continue;
- if(PORT_GESTURES.test(text)){left++;continue;}
+ // The same two widgets can refer to different steps. BARB_H2 in the
+ // mobile table describes browsing, but the installed script charges for
+ // a haircut on this step. Keep the script's Buy warning in that case.
+ if(PORT_GESTURES.test(text)||(/\bbuy\b/i.test(original)&&!(/\bbuy\b/i.test(text)))){left++;continue;}
  const a=actions(original);
  let chosen=w.length===a.length?w.map((widget,i)=>pairings(widget,a[i])>0?a[i]:undefined):[];
  if(w.length===a.length&&chosen.includes(undefined)){const rest=[...a];chosen=w.map(widget=>{

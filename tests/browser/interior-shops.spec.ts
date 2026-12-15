@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,prepareGymVisitor} from './freeRoam';
 
 /** The shops run from script.img's streamed scripts inside interiors, so they need MODELS\GTA_INT.IMG published. */
 const interiorsPublished=(JSON.parse(readFileSync('public/play/world/manifest.json','utf8')).archives??[]).some((a:{name:string})=>a.name==='gta_int.img');
@@ -17,8 +17,12 @@ async function inside(page:Page,door:string){
  await endStoryMission(page);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
  await page.evaluate(()=>{(window as any).__game.sim.money=5000;});
- const at=await page.evaluate(name=>{const e=(window as any).__game.entryExits().pool.find((p:any)=>p.name===name&&p.area===0);return {x:(e.rect[0]+e.rect[2])/2,y:(e.rect[1]+e.rect[3])/2,z:e.entranceZ};},door);
- await page.evaluate(p=>(window as any).__game.placePlayer(p.x,p.z-1,-p.y),at);
+ if(door==='GYM1')await prepareGymVisitor(page);
+ // Let the normal script placement resolve the step or wall at the door.
+ await page.evaluate(name=>{
+  const g=(window as any).__game,e=g.entryExits().pool.find((p:any)=>p.name===name&&p.area===0);
+  g.missionForProfiling().runtime.world.setPedCoordinates(1,(e.rect[0]+e.rect[2])/2,(e.rect[1]+e.rect[3])/2,e.entranceZ-1);
+ },door);
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:120000}).not.toBe(0);
  await expect.poll(async()=>(await state(page)).entryExits.loading,{timeout:60000}).toBe(false);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:30000}).toBe(true);
@@ -99,6 +103,77 @@ test('CJ buys a meal at Cluckin\' Bell',async({page})=>{
  expect((await shop(page)).money).toBeLessThan(5000);
  await page.screenshot({path:'artifacts/interior-shops-food.png'});
  expect((await shop(page)).gaveUp).toEqual([]);
+ expect(errors).toEqual([]);
+});
+
+test('pizza at the counter raises earned health capacity and the HUD keeps it after reload',async({page})=>{
+ test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');
+ test.setTimeout(150000);
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ const warnings:string[]=[];
+ page.on('console',msg=>{if(msg.text().includes('Terrain window installed without support confirmation'))warnings.push(msg.text());});
+ await inside(page,'FDPIZA');
+ await expect.poll(async()=>(await shop(page)).threads,{timeout:30000}).toContain('JFUD');
+ await standAt(page,374,-119.64);
+ await expect.poll(async()=>(await shop(page)).menu,{timeout:40000}).toBe(true);
+ // Feed the same stat as healthy meals up to exactly the threshold, without
+ // bypassing the real restaurant for the purchase that tips it over.
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{stats,playerInfo}=g.missionForProfiling().runtime.game;
+  return {health:g.sim.player.health,max:playerInfo.maxHealth,stat:stats.get(24),hours:stats.player.hunger.hoursDidntEat,
+   credit:stats.foodHealthCredit,fat:stats.get(21),cash:g.sim.money};
+ });
+ await page.evaluate(()=>{
+  const g=(window as any).__game,{stats}=g.missionForProfiling().runtime.game;
+  for(let i=0;i<25;i++){g.sim.player.health=50;stats.increment(335,40);}
+  g.sim.player.health=50;stats.player.hunger.hoursDidntEat=47;
+ });
+ expect(await read()).toMatchObject({stat:569,credit:1000,hours:47,max:100,health:50,cash:5000});
+ for(let tries=0;tries<4&&(await shop(page)).money===5000;tries++){await tap(page,'ShiftLeft');await page.waitForTimeout(2200);}
+ await expect.poll(read).toMatchObject({stat:589,credit:0,hours:36,max:103,health:70,cash:4998,fat:200});
+ const bar=page.getByRole('progressbar',{name:'Health',exact:true});
+ await tap(page,'KeyF');
+ await expect.poll(async()=>(await shop(page)).menu).toBe(false);
+ await expect(bar).toHaveAttribute('aria-valuemax','103');
+ // Reproduce INTRO2's scripted exit from this interior before saving.
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().playerControl);
+ await page.evaluate(()=>{
+  const {game,world}=(window as any).__game.missionForProfiling().runtime;
+  game.currentArea=0;
+  world.setPedCoordinates(1,2102.21,-1806.65,12.4);
+  world.setCharHeading(1,75);
+  world.setPedAreaVisible(1,0);
+ });
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.lighting.area===0&&!s.entryExits.loading&&s.player.grounded;
+ });
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.loadSceneInDirection(2102.21,-1806.65,12.4,75));
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return !s.terrainHold&&s.following?.pending===null&&s.player.grounded;
+ });
+ // A grounded flag can be set while the placement is still resolving.
+ const sample=()=>page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return {...p,ms:g.gameTimeMs(),floor:g.groundAt(p.x,p.z,p.y+1),grounded:g.sim.player.grounded};
+ });
+ const arrival=await sample();
+ await page.waitForFunction(ms=>(window as any).__game.gameTimeMs()>=ms+1800,arrival.ms);
+ const out=await sample();
+ console.log('Pizza exit',JSON.stringify({arrival,out}));
+ expect(Math.hypot(out.x-2102.21,out.z-1806.65)).toBeLessThan(1);
+ for(const point of [arrival,out]){
+  expect(point.grounded).toBe(true);
+  expect(point.y).toBeCloseTo(12.58,1);
+  expect(point.y-point.floor).toBeCloseTo(.025,2);
+ }
+ expect(warnings).toEqual([]);
+ await page.reload();
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await expect.poll(read).toMatchObject({stat:589,max:103,credit:0});
+ await expect(bar).toHaveAttribute('aria-valuemax','103');
  expect(errors).toEqual([]);
 });
 

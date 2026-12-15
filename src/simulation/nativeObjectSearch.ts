@@ -6,6 +6,8 @@ export interface ObjectSearchPlacement {
   kind: 'building' | 'object' | 'dummy' | 'lod';
   position: Point;
   bounds?: ObjectSectorBounds;
+  /** Only IDE tag buildings have a record in the persistent paint table. */
+  tagKey?: string;
 }
 
 const f = Math.fround;
@@ -62,25 +64,32 @@ export function repeatSectorSearch(rect:ObjectSectorBounds,last=false){
 /** FindObjectsInRange for population: ordinary buildings and repeat-sector objects,
  * inclusive in 3D, with non-attractor entities consuming the same 512 slots. */
 export function populationAttractorOwners(placements: Iterable<ObjectSearchPlacement>, point: Point, radius: number) {
+  return objectsInRange(placements, point, radius, 512, true).map(p => p.key);
+}
+
+/** CWorld::FindObjectsInRange. Visit each placement in its first intersecting sector,
+ * newest first within a list. Apply the result limit before any caller-specific filtering. */
+export function objectsInRange(placements: Iterable<ObjectSearchPlacement>, point: Point, radius: number, limit: number, includeObjects: boolean) {
   const r = f(radius);
   const minX = worldSector(f(f(point.x) - r)), maxX = worldSector(f(f(point.x) + r));
   const minY = worldSector(f(f(point.y) - r)), maxY = worldSector(f(f(point.y) + r));
-  const objectSector = repeatObjectSectorSearch(point, r);
-  const matches: { key: string; x: number; y: number; kind: number; order: number }[] = [];
+  const objectSector = includeObjects ? repeatObjectSectorSearch(point, r) : undefined;
+  const matches: { placement: ObjectSearchPlacement; x: number; y: number; kind: number; order: number }[] = [];
   let order = 0;
-  for (const { key, kind, position, bounds } of placements) {
-    if (kind !== 'building' && kind !== 'object') continue;
+  for (const placement of placements) {
+    const { kind, position, bounds } = placement;
+    if (kind !== 'building' && !(includeObjects && kind === 'object')) continue;
     if (!nativeWithinObjectRange(position, point, r)) continue;
-    const sector = kind === 'object' ? objectSector(position, bounds) : {
+    const sector = kind === 'object' ? objectSector?.(position, bounds) : {
       x: Math.max(minX, worldSector(f(bounds?.minX ?? position.x))),
       y: Math.max(minY, worldSector(f(bounds?.minY ?? position.y))),
     };
     if (!sector || sector.x > maxX || sector.y > maxY || kind === 'building' &&
       (worldSector(f(bounds?.maxX ?? position.x)) < minX || worldSector(f(bounds?.maxY ?? position.y)) < minY)) continue;
-    matches.push({ key, ...sector, kind: listOrder[kind], order: order++ });
+    matches.push({ placement, ...sector, kind: listOrder[kind], order: order++ });
   }
   matches.sort((a, b) => a.y - b.y || a.x - b.x || a.kind - b.kind || b.order - a.order);
-  return matches.slice(0, 512).map(match => match.key);
+  return matches.slice(0, limit).map(match => match.placement);
 }
 
 /** The command reads the first 16 matching entities collected in planar range, then

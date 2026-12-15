@@ -10,3 +10,8 @@ export function hudMoney(money:number){const whole=Math.trunc(money);return whol
  * over CPlayerInfo::m_nMaxArmour. */
 export function healthBarWidth(maxHealth:number){return 109*maxHealth/176/62;}
 export function barFill(value:number,max:number){return Math.max(0,Math.min(100,value/Math.max(max,1)*100));}
+/** CHud::m_ItemToFlash (eHudItem). EachFrames(8) skips drawing while bit 3 is clear. */
+export const HUD_ITEM={none:-1,armour:3,health:4,radar:8,breath:10} as const;
+export function hudFlashOff(item:number|undefined,frame:number){
+ return (frame&8)===0?item??HUD_ITEM.none:HUD_ITEM.none;
+}

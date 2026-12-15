@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import {checkFenceApproach} from './fenceApproach';
 /** A script ped the script puts in the player's group (SWEET1's Sweet, later the Grove crews) follows the player on
  * foot, as CTaskComplexFollowLeaderInFormation, whenever the script has no task of its own on it; out of the group,
  * or with the group's default task set to stand still, it stays. */
@@ -64,4 +65,26 @@ test('a mission follower routes around the barrier on the SWEET1B dealer approac
   });
   return Math.hypot(a.x-b.x,a.y-b.y)<5?'near':JSON.stringify({a,b,route:p.seekRoute?.points,collisions});
  },ped),{timeout:45000}).toBe('near');
+});
+
+test('the always-follow order routes around the fence after the dealer meeting',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const ped=await page.evaluate(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  m.runtime.world.setPedCoordinatesDontWarpGang(1,2284.47,-1645.9,-100);
+  return m.peds.create(8,'RYDER',{x:2283.27,y:-1645.8,z:-100});
+ });
+ await page.waitForFunction(h=>{
+  const g=(window as any).__game,p=g.missionForProfiling().peds.entity(h);
+  return p&&!p.collisionWait&&g.sim.player.grounded;
+ },ped);
+ await page.evaluate(h=>{
+  const w=(window as any).__game.missionForProfiling().runtime.world;
+  w.forcePlayerGroupToAlwaysFollow(0,true);
+  w.setGroupMember(w.getPlayerGroup(),h);
+ },ped);
+ await checkFenceApproach(page,ped);
 });

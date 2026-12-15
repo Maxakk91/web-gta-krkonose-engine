@@ -54,10 +54,11 @@ export class ScmPlayerInfo {
   requireAsset(Number.isInteger(amount),'Invalid armour increase.');
   this.maxArmour=(this.maxArmour+amount)&0xff;return this.maxArmour;
  }
- /** SET_PLAYER_DRUNKENNESS: the intensity is a byte, and the fade starts again from nothing. A host clears the
-  * drunk blur when the script asks for none. */
- setDrunkenness(intensity:number){
+ /** SET_PLAYER_DRUNKENNESS: the intensity is a byte, and the fade restarts. Clearing it also runs
+  * CMBlur::ClearDrunkBlur, which resets CTimer even if the old intensity was already zero. */
+ setDrunkenness(intensity:number,clock?:{setTimeScale?(scale:number):void}){
   requireAsset(Number.isInteger(intensity),'Invalid drunkenness.');
   this.drunkenness=intensity&0xff;this.fadeDrunkenness=0;
+  if(!this.drunkenness)clock?.setTimeScale?.(1);
  }
 }

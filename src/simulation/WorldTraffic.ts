@@ -1,3 +1,5 @@
+import {roadVehicleView,roadVehicles,type RoadVehicle} from './roadTraffic';
+import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {canSeeGunshot,GUN_SHOT_SENSE_RANGE,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
 import {nativePedType} from '../ped/nativeAcquaintance';
@@ -13,8 +15,8 @@ import {pathDirection} from '../assets/pathDirection';
 import {nativeShouldStopForBridge,nativeShouldStopForLight} from '../world/nativeSignalStop';
 import {findTrafficRoute,joinCarWithRoadSystem,trafficJunctionLinks,trafficLinks,trafficSignalApproach,travelLink,type TrafficLink} from './trafficRoute';
 import {generateCarCreationCoors2,newCarCreationCache} from './nativeCarCreationCoors';
-import {approachesPlayer,clampCreationT,laneCountAllows,nodeSpeedCode,randomCarCreationBearing,speedMultiplierFromNodes,stepRoadSpeedMultiplier,randomCarCruiseSpeed,spawnProbabilityPasses} from '../vehicle/nativeRandomCarSpawn';
-import {BMX_MODELS,GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,carAIJam,forcedCarRouteRandom,initialLaneChangeCountdown,laneChangeCountdown,lanePoint,makeWayForCarWithSiren,nextLaneOnLink,pickNextNodeRandomly,
+import {approachesPlayer,trafficPlacement,laneCountAllows,nodeSpeedCode,randomCarCreationBearing,speedMultiplierFromNodes,stepRoadSpeedMultiplier,spawnProbabilityPasses} from '../vehicle/nativeRandomCarSpawn';
+import {GAME_SPEED_TO_CARAI_SPEED,DISTANCE_TO_SCAN_FOR_DANGER,SWIRVE_STOP_WAIT_MS,TRY_NOT_TO_TURN_MODELS,carAIJam,forcedCarRouteRandom,initialLaneChangeCountdown,laneChangeCountdown,lanePoint,makeWayForCarWithSiren,nextLaneOnLink,pickNextNodeRandomly,
  RoadTrafficStandoff,blendTrafficSpeedLimit,newCarAIJamState,physicsLanePoint,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForPeds,steerFollowPath,steerHeadingForTarget,tempActionPedals,weaveForTraffic,type CarAIJamState,type FollowPathCar,type TrafficDangerView,type NextCandidate,type RoadTrafficHazards,type TempAction,type WeaveTraffic} from '../vehicle/nativeCarCtrl';
 import type {Simulation} from './Simulation';
 import type {WorldFleet} from './WorldFleet';
@@ -42,10 +44,10 @@ const CHASE_SECONDS=30,CHASE_GIVE_UP_DISTANCE=120;
  * a hidden circle of 75 (the far edge of the band the port made cars in before) standing in, every other try, for the
  * executable's in-view one (160 × the generation multiplier, kept to 150 to 170 on screen), which is beyond the
  * browser's traffic budget; the tries a check; and the length it clamps by before the model is in. */
-const RANDOM_CAR_OUT_OF_VIEW=38,RANDOM_CAR_FAR_HIDDEN=75,RANDOM_CAR_CLEARANCE=8,RANDOM_CAR_TRIES=32,ASSUMED_CAR_LENGTH=5;
+const RANDOM_CAR_OUT_OF_VIEW=38,RANDOM_CAR_FAR_HIDDEN=75,RANDOM_CAR_CLEARANCE=8,RANDOM_CAR_TRIES=32;
 interface RoadDriver {
  current:TrafficLink;next?:TrafficLink;previous?:TrafficLink;currentLane:number;nextLane:number;cruiseSpeed:number;
- temp?:{action:TempAction;until:number;from:'siren'|'ped'|'jam'|'death'|'flipped'|'node'};
+ temp?:{action:TempAction;until:number;from:'siren'|'ped'|'jam'|'death'|'flipped'|'node'|'impact'};
  /** CAutoPilot's speed code (field_41) from the last node reached, and m_SpeedMult, which glides to its multiplier. */
  speedCode:number;speedMult:number;
  /** CAutoPilot's lane-change countdown (field_50). */
@@ -55,8 +57,8 @@ interface RoadDriver {
 interface MotorcycleDriver extends RoadDriver {bike:WorldBike;vitals:ScriptRiderDamageState;deathAccounted?:boolean;
  pursuit?:PoliceBikePursuit;route?:{goal:V3;at:number;links:TrafficLink[]};mountedShots?:number;fleeScene?:boolean}
 interface Driver extends RoadDriver,CarAIJamState {/** The chase CTaskComplexCarDriveMissionKillPed runs after the player. */chase?:{until:number};/** Road rage waiting for the car to slow before he gets out. */rageWait?:boolean;car:WorldCar;
- /** CVehicle::m_nRandomSeed, CAutoPilot's jam timers, and DRIVINGSTYLE_AVOID_CARS once a jam has turned the car. */
- seed:number;avoidCars:boolean;
+ /** DRIVINGSTYLE_AVOID_CARS once a jam has turned the car. */
+ avoidCars:boolean;
  /** CAutoPilot::m_fMaxTrafficSpeed, the limit a car on rails eases towards, refreshed every 4th frame. */
  railsLimit?:number;gone?:boolean;fired?:boolean;raged?:boolean;fleeScene?:boolean;fled?:boolean;
  /** CPed health (100) under the player's bullets; CTaskComplexDieInCar's 2000 ms coast after the fatal one, then dead out of the door or in the seat. */
@@ -78,12 +80,6 @@ const travel=travelLink;
 const lanes=(link:TrafficLink)=>pathDirection(link.from.address,link.to.address,link.navigation);
 const sameNode=(a:TrafficLink['to'],b:TrafficLink['to'])=>a.address.area===b.address.area&&a.address.node===b.address.node;
 const STOP_PARKING={steering:0,throttle:0,brake:1,handbrake:true,native:{steerAngle:0,gas:0,brake:1,handbrake:true}};
-function motorcycleDangerView(bike:WorldBike){
- const body=bike.body,q=new Quaternion().copy(body.rotation()),t=body.translation(),v=body.linvel(),b=bike.nativeBody,c=bike.assets.collision.bounds.center;
- const position=toNative(t),forward=toNative(new Vector3(0,0,-1).applyQuaternion(q)),right=toNative(new Vector3(1,0,0).applyQuaternion(q));
- const centre=toNative(new Vector3(c[0],c[2],-c[1]).applyQuaternion(q).add(t));
- return {vehicle:bike,position,forward,right,centre,moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},front:b.boundsMax.y,back:-b.boundsMin.y,halfWidth:b.boundsMax.x,partOfConvoy:bike.partOfConvoy};
-}
 /** Traffic recovery (authored): terminal stops clear the car so a fresh one spawns
  * elsewhere. Lights and brief obstacle waits never recover; dead ends clear after
  * 8 s. Obstacle retirement allows the native jam actions to run first. */
@@ -128,8 +124,8 @@ export class WorldTraffic {
   private elapsed=0;
   /** CCarCtrl::GenerateCarCreationCoors2's statics, and the tries' stand-in for CTimer::m_FrameCounter. */
   private readonly creation=newCarCreationCache();private frameCounter=0;
-  /** CTimer::m_FrameCounter for the traffic: one a step. */
-  private steps=0;
+  /** The road speed cap is sampled on game frames, independently of the physics substeps. */
+  private lastTrafficFrame?:number;
   /** What GenerateOneRandomCar's bearing reads: TheCamera's forward height and its front across the ground (native),
    * and the player's vehicle's speed across the ground (units a frame) when he drives. */
   creationView:()=>{cameraForwardZ:number;cameraFront:{x:number;y:number};vehicleVelocity?:{x:number;y:number}}=()=>({cameraForwardZ:0,cameraFront:{x:0,y:1}});
@@ -226,7 +222,7 @@ export class WorldTraffic {
    const speedCode=nodeSpeedCode(link.to.flags),now=Math.floor(this.elapsed*1000)>>>0;
    const driver:Driver={...newCarAIJamState(now),car,current:link,currentLane:0,nextLane:0,speedCode,speedMult:1,
     cruiseSpeed:FLEE_SCENE_CRUISE_SPEED,stopped:null,distance:0,last:{x:p.x,z:p.z},health:ped.health,armour:ped.armour,
-    seed:Math.floor(this.random()*65536),avoidCars:true,laneCountdown:initialLaneChangeCountdown(()=>Math.floor(this.random()*32768)),
+    avoidCars:true,laneCountdown:initialLaneChangeCountdown(()=>Math.floor(this.random()*32768)),
     fleeScene:true,escapeDriver:ped};
    this.pickNext(driver,link);
    if(!driver.next)return false;
@@ -240,6 +236,10 @@ export class WorldTraffic {
   private connectDriver(driver:Driver){
    const car=driver.car;
    car.onCollisionDamage=(raw,byPlayer)=>this.collisionEvent(driver,raw,byPlayer);
+   car.onHeadOnCollision=()=>{
+    if(driver.dead||driver.dying||driver.rails||driver.occupantDriving)return;
+    driver.temp={action:'headOn',from:'impact',until:this.elapsed*1000+4000};
+   };
    car.onTyreShot=shooter=>this.tyreShot(driver,shooter);car.onWeaponDamage=car.onTyreShot;
    car.onBlowUp=()=>this.driverVehicleDied(driver);
   }
@@ -362,6 +362,7 @@ export class WorldTraffic {
   /** A cruising patrol car for the police system to own (CCarAI MISSION_CRUISE law enforcer); undefined when none spawned. */
    spawnPatrol?:(position:V3,heading:number,speedCode:number,canPublish:()=>boolean)=>Promise<WorldCar|undefined>;
    patrolMotorcycle?:()=>number|undefined;
+   patrolCarModel?:()=>number|undefined;
  private readonly railGround:RailGroundQuery;
  private readonly railMatrix=new Matrix4();
  private readonly railRotation=new Quaternion();
@@ -418,31 +419,36 @@ export class WorldTraffic {
     const link=trafficLinks(paths.areas,hit.node1).find(l=>l.to===hit.node2);if(!link)continue;
     const pick=this.fleet.trafficPick(),laneCount=lanes(link).lanes;
     if(pick.modelId===undefined)continue;
-    if(!laneCountAllows(laneCount,pick.modelId,BMX_MODELS.has(pick.modelId)))continue;
+    const patrolDue=!!this.spawnPatrol&&this.fleet.patrolCarDue();
+    const patrolBike=patrolDue?this.patrolMotorcycle?.():undefined;
+    const patrolCar=patrolDue&&patrolBike===undefined?this.patrolCarModel?.():undefined;
+    const modelId=patrolBike??patrolCar??pick.modelId,isBike=this.fleet.isTrafficMotorcycle(modelId);
+    if(!laneCountAllows(laneCount,modelId,BMX_MODELS.has(modelId)))continue;
+    // Read only geometry on a cold lookup. The same model and cruise draw must
+    // be used for the approach test, the lane inset and the published driver.
+    const bounds=await this.fleet.trafficCarBounds(modelId);
+    if(this.disposed||!this.fleet.outside()||this.noSpawn())return;
     const lane=rand()%laneCount,from=hit.node1.position,to=hit.node2.position,nodeDistance=Math.hypot(to[0]-from[0],to[1]-from[1]);
-    // The executable clamps by the model's own length; the browser has not loaded it yet, so a car of 5 stands in.
-    const t=clampCreationT(hit.t,ASSUMED_CAR_LENGTH,nodeDistance),route=travel(link);
+    const {t,cruise}=trafficPlacement(modelId,bounds,hit.t,nodeDistance,rand()),route=travel(link);
     const along=lanePoint({...route,position:{x:from[0]+(to[0]-from[0])*t,y:from[1]+(to[1]-from[1])*t}},lane),x=along.x,z=-along.y;
     const way=unit({x:to[0]-from[0],y:to[1]-from[1]}),heading=Math.atan2(-way.x,way.y);
     // The car must be closing on the player: its speed (the cruise a car of its kind is given, by the next node's
     // speed code) less his.
     const speedCode=nodeSpeedCode(hit.node2.flags,false),speedMult=speedMultiplierFromNodes(speedCode);
-    const cruise=randomCarCruiseSpeed(rand(),ASSUMED_CAR_LENGTH,pick.modelId,BMX_MODELS.has(pick.modelId)),speed=cruise*speedMult/GAME_SPEED_TO_CARAI_SPEED;
+    const speed=cruise*speedMult/GAME_SPEED_TO_CARAI_SPEED;
     const mine=this.playerVelocity();
     if(!approachesPlayer({x:way.x*speed,y:way.y*speed},mine,{x,y:-z},centre))continue;
     if(!this.fleet.canChangePopulation({x,y:link.from.position[2]+1,z},6))continue;
     const top=from[2]+(to[2]-from[2])*t+3,hit2=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x,y:top,z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
     if(!hit2||hit2.normal.y<.8)continue;
-    const foot=top-hit2.timeOfImpact,rotation={x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)};
-    if(this.sim.world.intersectionWithShape({x,y:foot+1,z},rotation,new RAPIER.Cuboid(1,.8,2.5)))continue;
-    const patrolDue=!!this.spawnPatrol&&this.fleet.patrolCarDue();
-    const patrolBike=patrolDue?this.patrolMotorcycle?.():undefined;
+    const foot=top-hit2.timeOfImpact,position={x,y:foot,z};
+    if(this.fleet.trafficSpaceBlocked(position,heading,bounds))continue;
     const canPublish=()=>!this.disposed&&this.fleet.outside()&&!this.noSpawn()&&this.fleet.canChangePopulation({x,y:foot+1,z},6)&&Math.hypot(x-this.sim.worldFocus.x,z-this.sim.worldFocus.z)<=100;
     if(patrolDue&&patrolBike===undefined){
-     const patrol=await this.spawnPatrol?.({x,y:foot,z},heading,speedCode,canPublish);
+     const patrol=await this.spawnPatrol?.(position,heading,speedCode,()=>canPublish()&&this.patrolCarModel?.()===patrolCar);
      if(patrol){this.serial++;break;}
+     if(patrolCar!==undefined)continue;
     }
-    const modelId=patrolBike??pick.modelId,isBike=this.fleet.isTrafficMotorcycle(modelId),position={x,y:foot,z};
     const routeDriver={current:link,currentLane:lane,nextLane:lane,speedCode,speedMult,cruiseSpeed:cruise,stopped:null,distance:0,last:{x,z}};
     if(isBike){
      const bike=await this.fleet.spawnTrafficMotorcycle(modelId,position,heading,
@@ -451,13 +457,11 @@ export class WorldTraffic {
      bike.onAmbientRiderLeave=()=>this.onMotorcyclistLeaves?.(bike,{...driver.vitals,deathAccounted:driver.deathAccounted},driver.vitals);
      bike.autopilot=STOP_PARKING;this.motorcycleDrivers.push(driver);this.error=undefined;this.serial++;break;
     }
-    const car=await this.fleet.spawnTrafficCar(pick.modelId,position,heading,canPublish);if(!car)continue;
+    const car=await this.fleet.spawnTrafficCar(modelId,position,heading,canPublish);if(!car)continue;
     car.gang=pick.gang;
     const focus=this.sim.worldFocus;if(this.disposed||Math.hypot(x-focus.x,z-focus.z)>100){this.fleet.removeTrafficCar(car);return;}
     this.error=undefined;car.autopilot={throttle:0,brake:0,steering:0,handbrake:true};car.activeRadius=this.physicsRadius;
-    const b=car.nativeBody,length=b.boundsMax.y-b.boundsMin.y;
-    const driver:Driver={...routeDriver,...newCarAIJamState(Math.floor(this.elapsed*1000)>>>0),car,health:100,seed:Math.floor(Math.random()*65536),avoidCars:false,laneCountdown:initialLaneChangeCountdown(rand),
-     cruiseSpeed:length<=10?cruise:randomCarCruiseSpeed(rand(),length,pick.modelId,BMX_MODELS.has(pick.modelId))};
+    const driver:Driver={...routeDriver,...newCarAIJamState(Math.floor(this.elapsed*1000)>>>0),car,health:100,avoidCars:false,laneCountdown:initialLaneChangeCountdown(rand)};
     this.connectDriver(driver);
     // GenerateOneRandomCar's speed code is the node ahead's, without the behaviour-type case.
     this.pickNext(driver,link);driver.speedCode=speedCode;this.drivers.push(driver);this.serial++;break;
@@ -646,7 +650,7 @@ export class WorldTraffic {
   const kind=parkingKind(d.next.to.behaviour);
   if(kind&&carDriver&&pick.choice?.parking?.available)this.beginParking(carDriver,kind,now);
  }
- private driveMotorcycle(d:MotorcycleDriver,own:ReturnType<typeof motorcycleDangerView>,others:Iterable<TrafficDangerView>,dt:number,now:number,signalMs:number){
+ private driveMotorcycle(d:MotorcycleDriver,own:ReturnType<typeof roadVehicleView>,others:Iterable<TrafficDangerView>,dt:number,now:number,signalMs:number){
   const {bike}=d,{position,forward,right,moveSpeed}=own;
   const speed=Math.hypot(moveSpeed.x,moveSpeed.y)*50;
   if(bike.wrecked||bike.onFire&&speed<2){bike.releaseAmbientRider();return;}
@@ -726,29 +730,29 @@ export class WorldTraffic {
   }else d.stalledReason=undefined;
   bike.autopilot={steering:0,throttle:0,brake:0,handbrake:false,native:{steerAngle:pedals.swerve,gas:pedals.accel,brake:pedals.brake,handbrake:pedals.handbrake}};
  }
- beforeStep(dt:number,gameTimeMs?:number){
-  this.steps++;const previousNow=this.elapsed*1000;this.elapsed+=dt;const now=this.elapsed*1000,sirens=this.sirens?.()??[];
+ beforeStep(dt:number,gameTimeMs?:number,gameFrame?:number){
+  const previousNow=this.elapsed*1000;this.elapsed+=dt;const now=this.elapsed*1000,sirens=this.sirens?.()??[];
   const signalMs=(gameTimeMs??Math.floor(now))>>>0,localMs=now>>>0;
+  const frame=gameFrame??Math.floor(this.elapsed*30+1e-8),newFrame=frame!==this.lastTrafficFrame;
+  this.lastTrafficFrame=frame;
   // Scan the fleet's live set, never a copy: a stalled driver removed below frees its body, and a copy would hand
   // that freed body to the next driver's danger scan (a Rapier panic that then failed every frame).
-  const cars=this.fleet.cars;
+  const fleet=this.fleet;
   // Each vehicle's danger view, taken once a frame when first asked for (a car removed below is skipped as disposed).
   let drivers:Map<WorldCar,Driver>|undefined;const driverOf=()=>drivers??=new Map(this.drivers.map(d=>[d.car,d]));
-  const views=new Map<WorldCar,TrafficDangerView&{vehicle:WorldCar}>();
-  const view=(c:WorldCar)=>{
-   let v=views.get(c);
+  const views=new Map<RoadVehicle,ReturnType<typeof roadVehicleView>>();
+  const view=(vehicle:RoadVehicle)=>{
+   let v=views.get(vehicle);
    if(!v){
-    v={...c.dangerView(),vehicle:c};views.set(c,v);
-    const driver=driverOf().get(c);
+    v=roadVehicleView(vehicle);views.set(vehicle,v);
+    const driver='motorbike' in vehicle?undefined:driverOf().get(vehicle);
     const clock=driver?(signalMs-((localMs-driver.timeSwitchedToRealPhysics)>>>0))>>>0:undefined;
-    this.roadStandoff.observe(c,v.moveSpeed,signalMs,clock);
+    this.roadStandoff.observe(vehicle,v.moveSpeed,signalMs,clock);
    }
    return v;
   };
-  const bikes=this.fleet.bikes,bikeViews=new Map<WorldBike,ReturnType<typeof motorcycleDangerView>>();
-  const bikeView=(bike:WorldBike)=>{let v=bikeViews.get(bike);if(!v){v=motorcycleDangerView(bike);bikeViews.set(bike,v);}return v;};
-  const others=function*(){for(const c of cars)if(!c.disposed)yield view(c);for(const bike of bikes)if(!bike.disposed&&bike.body.isEnabled())yield bikeView(bike);};
-  for(const d of this.motorcycleDrivers)if(!d.bike.disposed&&d.bike.ambientRider)this.driveMotorcycle(d,bikeView(d.bike),others(),dt,now,signalMs);
+  const others=function*(){for(const vehicle of roadVehicles(fleet))yield view(vehicle);};
+  for(const d of this.motorcycleDrivers)if(!d.bike.disposed&&d.bike.ambientRider)this.driveMotorcycle(d,view(d.bike),others(),dt,now,signalMs);
   for(const driver of this.drivers){
    const car=driver.car;if(car.disposed){driver.gone=true;continue;}car.honkAtCar=car.honkAtPed=false;car.pedDangerScan=undefined;
    if(car.wrecked){
@@ -799,6 +803,13 @@ export class WorldTraffic {
    const state={position,forward,moveSpeed:move,forward3:f3,bicycle:BMX_MODELS.has(car.modelId)};
    // UpdateCarAI runs before the steering code records the speed code of a reached node.
    driver.speedMult=stepRoadSpeedMultiplier(driver.speedMult,driver.chase?undefined:driver.speedCode,dt);
+   if(driver.temp?.action==='headOn'){
+    const remaining=driver.temp.until-now;
+    const pedals=tempActionPedals('headOn',remaining,{angle:car.steerAngle,dt});
+    if(remaining<0)driver.temp=undefined;
+    car.autopilot={steering:0,throttle:0,brake:0,handbrake:false,native:{steerAngle:pedals.swerve,gas:0,brake:pedals.brake,handbrake:false}};
+    driver.stopped='obstacle';continue;
+   }
    if(driver.chase){
     const target=toNative(this.sim.player.position);
     if(this.elapsed>driver.chase.until||this.sim.player.health<=0||Math.hypot(target.x-position.x,target.y-position.y)>CHASE_GIVE_UP_DISTANCE){driver.chase=undefined;driver.fleeScene=true;driver.cruiseSpeed=FLEE_SCENE_CRUISE_SPEED;}
@@ -833,7 +844,7 @@ export class WorldTraffic {
    // FindMaximumSpeedForThisCarInTraffic applies the lowest cap from vehicles, pedestrians and barriers.
    // SlowCarOnRailsDownForTrafficAndLights refreshes a car on rails' limit only on frames where (frame + seed) & 3 is 0;
    // on the others ScanForPedDanger's ±11 ped check runs alone, for its temporary actions.
-   const cur=Math.fround(driver.cruiseSpeed*driver.speedMult),b=car.nativeBody,scanFrame=!onRails||driver.railsLimit===undefined||((this.steps+driver.seed)&3)===0;
+   const cur=Math.fround(driver.cruiseSpeed*driver.speedMult),b=car.nativeBody,scanFrame=!onRails||driver.railsLimit===undefined||(newFrame&&((frame+car.randomSeed)&3)===0);
    const signals=()=>{
     const areas=this.paths?.areas,current=trafficSignalApproach(areas,driver.current),next=trafficSignalApproach(areas,driver.next);
     const atSignal=(onRails||!driver.avoidCars)&&nativeShouldStopForLight({position:[position.x,position.y],appearance:'car',physicsStatus:!onRails,
@@ -876,7 +887,7 @@ export class WorldTraffic {
    // and waits (TEMPACT_WAIT) for 1000 ms, refreshed (iOS 0x10018a620; gta-reversed reads a reverse).
    const flipped=toNative(new Vector3(0,1,0).applyQuaternion(q)).z<-.7;
    const jam=carAIJam(driver,{now:localMs,previousNow:previousNow>>>0,moveSpeed:move,collisionAgeMs:car.collisionAge*1000,
-    seed:driver.seed,style:driver.avoidCars?2:0,createdBy:1,shortRecoveryAllowed:driver.cruiseSpeed>0,cruising:true,
+    seed:car.randomSeed,style:driver.avoidCars?2:0,createdBy:1,shortRecoveryAllowed:driver.cruiseSpeed>0,cruising:true,
     bridgeStop:signal?.atBridge??nativeShouldStopForBridge(driver.current.navigation,driver.next?.navigation),tempAction:flipped||!!driver.temp});
    if(jam){driver.temp={action:jam.action,until:now+jam.ms,from:'jam'};driver.avoidCars||=jam.avoidCars;if(jam.horn)playCarHorn(car);}
    if(flipped)driver.temp={action:'wait',until:now+1000,from:'flipped'};

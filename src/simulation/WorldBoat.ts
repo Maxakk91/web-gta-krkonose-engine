@@ -1,3 +1,4 @@
+import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
@@ -47,6 +48,7 @@ type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles
  * seated driver pose, engine audio speed and swim-push boarding follow the
  * reversed boat sources; entry clips arrive with the animation set. */
 export class WorldBoat {
+ inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[],material=>this.components?.opacity(material));
  private components?:ReturnType<typeof bindNativeBoatComponents>;
  private waterDepth?:ReturnType<typeof attachBoatWaterDepth>;
@@ -269,7 +271,7 @@ export class WorldBoat {
   const leavingRange=!steps&&!awaitingGround&&!frozen&&this.body.isEnabled();
   this.body.setEnabled(steps);
   const cameraNearby=this.missionCar&&camera&&Math.hypot(at.x-camera.x,at.y-camera.y,at.z-camera.z)<BOAT_STREAM_RANGE;
-  this.root.visible=nearby||recorded||!!cameraNearby;
+  setVehicleRenderRange(this,nearby||recorded||!!cameraNearby);
   if(!steps&&!leavingRange)return;
   this.previous={...at};this.previousRotation={...this.body.rotation()};
   if(frozen){this.processFire(dt,camera);return;}

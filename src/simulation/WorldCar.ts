@@ -21,7 +21,7 @@ import {nativeCoastBrake} from './nativeWheelResponse';
 import {playCarHorn} from './nativeCarHorn';
 /** cHandlingDataMgr::Initialise's fWheelFriction: with no gas and no brake, ProcessWheel brakes each wheel by it over the
  * mass every step, so a car let off the throttle slows and stops. MODEL_RCBANDIT brakes at a fifth. */
-const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441;
+const WHEEL_FRICTION=.9,MODEL_RC_BANDIT=441,MODEL_TAXI=420,MODEL_CABBIE=438;
 import {NATIVE_WHEELBASE_SURFACE} from '../assets/surfaceIds';
 import {LAW_ENFORCEMENT_MODELS} from './nativeWanted';
 import {CHEATS} from './nativeCheats';
@@ -44,7 +44,7 @@ import {BAGGAGE_TRAILERS,stepTrailerLegGrip,stepTrailerSupport,stepTrailerSuppor
 import type {WheelSurfaceInput} from './nativeWheelParameters';
 import {MODEL as TOW_MODEL,TOW_LINK_SCAN_RANGE,TOWED_MOVING_SPEED_SQ,towBarPoint,towBarReachesHitch,towHitchPoint,towLinkHolds,tractorLinkImpulse,trailerLegReach,trailerLinkImpulse,type TowBody,type TowLinkPair,type TowModel} from './nativeTowLink';
 import type {Simulation} from './Simulation';
-import {vehicleSolverGroups} from './solverGroups';
+import {configureVehicleCollider} from './solverGroups';
 import {burstCompressionRandomUpper} from './nativeGroundCompression';
 import {railTrackResistance,softGroundResistance} from './nativeSoftGround';
 import {hoverWheelContact,hoverActive,type HoverWheelLine} from './nativeHoverSuspension';
@@ -175,7 +175,7 @@ export class WorldCar {
  /** vehicleFlags.bTyresDontBurst, which SET_CAR_CAN_BURST_TYRES clears: a shot wheel keeps its air. */
  tyresDontBurst=false;
  /** CAutoPilot fields written by script commands. */
- autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;loadsCollision?:number;cantGoAgainstTraffic?:number;stayInSlowLane?:number;stayInFastLane?:number;avoidLevelTransitions?:number};
+ autopilotFields?:{cruiseSpeed?:number;drivingStyle?:number;cantGoAgainstTraffic?:number;stayInSlowLane?:number;stayInFastLane?:number;avoidLevelTransitions?:number};
  /** CAutoPilot::m_ObstructingEntity: the last vehicle accepted by the current traffic scan. */
  obstructingEntity?:object;
  /** physicalFlags.bInvulnerable on a car, which SET_CAR_ONLY_DAMAGED_BY_PLAYER sets: a blow from anyone but
@@ -221,8 +221,6 @@ export class WorldCar {
  paintjob=-1;
  /** vehicleFlags.bEngineBroken (SET_CAR_ENGINE_BROKEN): the engine stays off and the car will not drive. */
  engineBroken=false;
- /** vehicleFlags.bIsCarParkVehicle: made by a car park's script (CREATE_RANDOM_CAR_FOR_CAR_PARK). */
- carParkVehicle=false;
  /** vehicleFlags.bImpounded: put back by a police impound. */
  impounded=false;
  /** m_nBombOnBoard (eBombState) and m_wBombTimer (ms), which a bomb shop fits and sets. */
@@ -387,13 +385,6 @@ export class WorldCar {
   const q=this.car.body.rotation(),upY=1-2*(q.x*q.x+q.z*q.z);
   return upY<.3&&this.wheelGround.filter(Boolean).length<4||upY<0;
  }
- /** CEntity::m_nAreaCode, which SET_VEHICLE_AREA_VISIBLE sets: 0 is the outside world, any other an interior. */
- areaCode=0;
- /** SET_CAR_VISIBLE's own say, which the area check keeps. */
- scriptVisible=true;
- /** Drawn when the script has not hidden it and it is in the outside world or the area being shown, as a script
-  * object is. */
- showForArea(area:number){this.car.root.visible=this.scriptVisible&&(this.areaCode===0||this.areaCode===area);}
  /** CVehicle::m_pLastDamageEntity: whoever last hurt the car, which CLEAR_CAR_LAST_DAMAGE_ENTITY forgets. */
  lastDamagedBy?:CarDamager;
  /** CVehicle::m_nLastWeaponDamageType: the eWeaponType that last hurt the car, -1 until one has. */
@@ -401,6 +392,7 @@ export class WorldCar {
   /** CAutomobile::VehicleDamage's collision: the health loss before divisors and whether the player's car did it
    * (CEventVehicleDamageCollision needs over 5 from a driven car). */
   onCollisionDamage?:(rawLoss:number,byPlayer:boolean)=>void;
+  onHeadOnCollision?:()=>void;
   triggerArmedAlarm(){
    if(this.alarmArmed){this.alarmArmed=false;this.alarm=ALARM_TRIGGER_SECONDS;}
   }
@@ -961,6 +953,8 @@ export class WorldCar {
  }
  movingComponentOffset(){const spec=movingComponentSpec(this.modelId);return this.movingComponent.offset(!!spec&&!!movingComponentPivot(this.assets.model,spec.frame));}
   beforeStep(seconds:number,axes:{x:number;y:number;forward?:boolean;back?:boolean},handbrake:boolean,sources?:ReadonlyMap<number,{source:NativeCollisionSource}>){
+   // Both participants need the incoming motion until the last car has processed contacts.
+   this.stepVelocity=this.stepTurn=undefined;
    const settlingGround=this.settleSpawnGround;
    const awaitingGround=settlingGround?.()===false;
    this.controlMovingComponent(-1,seconds*50);
@@ -977,7 +971,6 @@ export class WorldCar {
    // FREEZE_CAR_POSITION holds motion while keeping the collision body in the world.
    const body=this.car.body,frozen=syncFrozenVehicle(body,this.frozen);
    const nearby=this.inActiveRange();
-   this.car.root.visible=true;
    if(usesRecordingMotion(body,this.recordingSlot)){
     // CVehicleRecording owns the pose and pedals, even when a mission's camera is far from CJ.
     this.wasNearby=nearby;
@@ -1060,14 +1053,16 @@ export class WorldCar {
    const v=this.car.body.linvel(),speed=Math.hypot(v.x,v.y,v.z)/50;
    if(speed>=.28){const k=.28/speed;this.car.body.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},true);}
   }
+  // The taxi reward applies only while the player drives a Taxi or Cabbie (STATUS_PLAYER).
+  const taxiBoost=driving&&this.occupied&&(this.modelId===MODEL_TAXI||this.modelId===MODEL_CABBIE)&&!!this.sim.taxiBoost?.();
   // ProcessControl's default branch: hydraulics take the horn and the stick, and otherwise the boost jump may.
   if(ghostRoad===undefined){
-   if(this.hydraulics){this.hydraulicSettle(seconds);this.hydraulicControl(seconds);}else this.boostJumpControl();
+   if(this.hydraulics){this.hydraulicSettle(seconds);this.hydraulicControl(seconds);}else this.boostJumpControl(taxiBoost);
    if(!this.hovercraftDrive)this.airControl(seconds,axes.x,handbrake);
   }
   // CAutomobile::ProcessControl: the all-cars-nitro cheat fits every car with endless nitro each step, and a car
   // with nitro runs NitrousControl (STATUS_PHYSICS, a car the game drives, fires it without a pad).
-  if(CHEATS.isActive('allCarsNitro'))this.car.fitEndlessNitro();
+  if(taxiBoost||CHEATS.isActive('allCarsNitro'))this.car.fitEndlessNitro();
   if(this.car.nitro.installed)this.car.nitrousControl(0,seconds*50,this.gasPedal,this.occupied?{fire:this.pad.carGun,looking:this.pad.looking}:undefined,!this.occupied&&!!this.autopilot);
   // SkipPhysics stops only the physics: damage, fire and the controls above still run.
   // A kinematic attachment takes its pose from the entity carrying it.
@@ -1253,12 +1248,11 @@ export class WorldCar {
   const b=this.car.hydraulicBasis();
   for(const wheel of NATIVE_CAR_WHEELS){const l=out.lines[wheel];this.car.setSuspensionLine(wheel,b.wheelZ[wheel]+l.upper,l.spring,l.spring+b.frontRadius);}
  }
- /** CAutomobile::BoostJumpControl (0x6A3A60) under the perfect-handling cheat, for the player's moving car (squared
+ /** CAutomobile::BoostJumpControl (0x6A3A60) with perfect handling or the taxi reward, for the player's moving car (squared
   * speed over 0.04 units a frame): a fresh horn press with the front left wheel down lifts it by 0.15 of its mass and
-  * pitches its nose up by a hundredth of its turn mass at a unit ahead. Hydraulics, which would take the horn, are
-  * not fitted in the port. */
- private boostJumpControl(){
-  if(!this.occupied||!CHEATS.isActive('perfectHandling')||!this.pad.hornJustDown)return;
+  * pitches its nose up by a hundredth of its turn mass at a unit ahead. Hydraulics take priority. */
+ private boostJumpControl(taxiBoost:boolean){
+  if(!this.occupied||(!taxiBoost&&!CHEATS.isActive('perfectHandling'))||!this.pad.hornJustDown)return;
   const v=this.car.body.linvel();if((v.x*v.x+v.y*v.y+v.z*v.z)/2500<=.04)return;
   if(!((this.lastCompression?.frontLeft??1)<1))return;
   const r=this.car.body.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w),forward=new Vector3(0,0,-1).applyQuaternion(q),up=new Vector3(0,1,0).applyQuaternion(q);
@@ -1393,7 +1387,9 @@ export class WorldCar {
   private wasNearby=true;
   /** The player's physics range with 5 units of hysteresis, or a train's loaded collision neighbourhood. */
   inActiveRange(){
-   const p=this.sim.worldFocus,b=this.car.body.translation(),d=Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);
+   const p=this.sim.worldFocus,b=this.car.body.translation();
+   if(this.sim.playerHeld&&this.sim.holdVehicleForScene?.(b,this.playersVehicle))return false;
+   const d=Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z);
    if(this.beyondRange){if(d<this.activeRadius-5)this.beyondRange=false;}else if(d>=this.activeRadius)this.beyondRange=true;
    return this.controlled||!this.beyondRange||(this.parkingManeuver&&(this.sim.collisionLoaded?.(b.x,b.z)??true))||this.trainCollisionActive?.(this,b)===true;
   }
@@ -1490,7 +1486,6 @@ export class WorldCar {
  driverOut=false;
  /** CAutomobile::VehicleDamage reads the strongest contact's record, including its source, point and COL piece. */
  private collisionDamage(impact:VehicleContactImpact|undefined){
-  this.stepVelocity=undefined;
   this.damageIntensity=impact?.intensity??0;
   if(!impact)return;
   // CAutomobile::VehicleDamage returns at once for a car that cannot be damaged, and a collision-proof one takes
@@ -1509,6 +1504,13 @@ export class WorldCar {
   const player=this.playerVehicle?.(),playerBike=this.playerBikeBody?.();
   const damager=handle===undefined?undefined:this.otherCar?.(handle)??this.otherTrain?.(handle);
   const rammedByPlayer=handle!==undefined&&(player!==this&&handle===player?.car.body.handle||handle===playerBike);
+  // VehicleDamage (iOS 0x10043f9f0–0x10043fa74) checks the incoming
+  // normal even for a wall. Only a non-mission physics driver responds.
+  if(this.onHeadOnCollision&&!this.missionCar&&!this.controlled&&!this.driverOut&&this.autopilot&&
+   Math.fround(intensity/this.mass)>Math.fround(.1)){
+   const forward=rotate(q,{x:0,y:0,z:-1});
+   if(Math.fround(forward.dot(direction))<Math.fround(-.4))this.onHeadOnCollision();
+  }
   // A crash with another vehicle leaves it as the damager, by WEAPON_RAMMEDBYCAR (49).
   const rammer=damager??(rammedByPlayer?player:undefined);
   if(rammer){this.lastWeaponDamage=49;this.lastDamagedBy={car:rammer};}
@@ -1823,20 +1825,13 @@ export class WorldCar {
  private groupedColliders=0;
  private groupColliders(){
   const body=this.car.body,n=body.numColliders();if(n===this.groupedColliders)return;
-  for(let i=0;i<n;i++){const c=body.collider(i);c.setSolverGroups(vehicleSolverGroups(c));}
+  for(let i=0;i<n;i++){const c=body.collider(i);configureVehicleCollider(c);}
   this.groupedColliders=n;
  }
  /** Handling mass and turn mass with the collision model's bounds (native units). */
  private nativeBodyCache?:{mass:number;turnMass:number;boundsMin:{x:number;y:number;z:number};boundsMax:{x:number;y:number;z:number}};
  /** Mass, turn mass and the collision model's bounds, built once: hot per-ped checks read it every step. */
  get nativeBody(){if(!this.nativeBodyCache){const b=this.movingBounds??this.assets.collision.bounds;this.nativeBodyCache={mass:this.mass,turnMass:this.turnMass,boundsMin:{x:b.min[0],y:b.min[1],z:b.min[2]},boundsMax:{x:b.max[0],y:b.max[1],z:b.max[2]}};}return this.nativeBodyCache;}
- /** The car as CCarCtrl's danger scans read it (native coordinates): position, the matrix's forward, the collision
-  * model's bound centre in the world (CEntity::GetBoundCentre), its box and the move speed per frame. */
- dangerView(){
-  const t=this.car.body.translation(),r=this.car.body.rotation(),q=new Quaternion(r.x,r.y,r.z,r.w),v=this.car.body.linvel(),b=this.nativeBody,c=this.assets.collision.bounds.center;
-  const f=new Vector3(0,0,-1).applyQuaternion(q),o=new Vector3(c[0],c[2],-c[1]).applyQuaternion(q);
-  return {position:{x:t.x,y:-t.z,z:t.y},forward:{x:f.x,y:-f.z,z:f.y},centre:{x:t.x+o.x,y:-(t.z+o.z),z:t.y+o.y},moveSpeed:{x:v.x/50,y:-v.z/50},front:b.boundsMax.y,back:-b.boundsMin.y,halfWidth:b.boundsMax.x,partOfConvoy:this.partOfConvoy};
- }
  /** Distance from the car's origin to the farthest corner of its collision bounds, for cheap range culls. */
  get boundRadius(){const b=this.assets.collision.bounds;return Math.hypot(Math.max(-b.min[0],b.max[0]),Math.max(-b.min[1],b.max[1]),Math.max(-b.min[2],b.max[2]));}
  /** CPhysical::ApplyCollision's static-object branch for the props this car touched (vehiclePropContacts). */
@@ -1847,8 +1842,17 @@ export class WorldCar {
   this.propsSmashed+=out.smashed;this.propsUprooted+=out.uprooted;
   return out.impactOverrides;
  }
+ /** CPhysical::ApplyCollision uses each car's incoming velocity at the common contact point.
+  * World axes are sufficient here since both motions and the normal use the same basis. */
+ private impactMotion(center:V3,move:V3,turn:V3){
+  const perFrame=(v:V3)=>({x:v.x/50,y:v.y/50,z:v.z/50});
+  const moveSpeed=perFrame(move),turnSpeed=perFrame(turn);
+  return (p:V3)=>({mass:this.mass,turnMass:this.turnMass,elasticity:VEHICLE_ELASTICITY,
+   offset:{x:p.x-center.x,y:p.y-center.y,z:p.z-center.z},moveSpeed,turnSpeed});
+ }
  /** SetDamagedPieceRecord (0x5428C0): a strictly larger impact replaces the entire previous record.
-  * Fixed contacts use the incoming point speed from ApplyCollisionAlt. Moving bodies still use the solver's impulses. */
+  * Fixed contacts use ApplyCollisionAlt. Ordinary car pairs share a point and use ApplyCollision.
+  * Other dynamic bodies retain solver impulses unless the prop pass supplied a replacement. */
  private collisions(overrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
   this.stepBodyContacts.clear();
   const body=this.car.body;if(!body.isEnabled()){this.entitiesCollided=0;return;}
@@ -1897,8 +1901,19 @@ export class WorldCar {
     const intensity=best/50;
     if(forDamage&&!fixed){
      // Alarms belong to the touching cars, independently of another contact winning the damage record.
-     if(owner!==undefined){const hit=this.otherCar?.(owner);if(hit&&hit!==this&&(this.alarmArmed||hit.alarmArmed))this.recordVehicleCollision(hit);}
-     if(intensity>(strongest?.intensity??0)){
+     const hit=owner!==undefined?this.otherCar?.(owner):undefined;
+     if(hit&&hit!==this&&(this.alarmArmed||hit.alarmArmed))this.recordVehicleCollision(hit);
+     // The solver distributes its impulse across a manifold. Its largest individual
+     // impulse can vary with contact count and includes overlap correction.
+     if(hit?.stepVelocity&&hit.stepTurn&&pre&&preTurn&&body.isDynamic()&&otherBody?.isDynamic()&&!this.towedVehicle&&!hit.towedVehicle){
+      const a=this.impactMotion(body.worldCom(),pre,preTurn);
+      const b=hit.impactMotion(otherBody.worldCom(),hit.stepVelocity,hit.stepTurn);
+      for(let i=0;i<manifold.numSolverContacts();i++){
+       const point=manifold.solverContactPoint(i);if(!point)continue;
+       const pair=twoBodyCollision(a(point),b(point),normal);
+       if(pair&&pair.intensityA>(strongest?.intensity??0))strongest={collider,other,point,normal,intensity:pair.intensityA};
+      }
+     }else if(intensity>(strongest?.intensity??0)){
       const local=flipped?manifold.localContactPoint2(index):manifold.localContactPoint1(index);
       if(local){
        const point=rotate(collider.rotation(),local).add(collider.translation());

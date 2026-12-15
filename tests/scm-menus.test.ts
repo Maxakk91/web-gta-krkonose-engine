@@ -72,3 +72,27 @@ describe('CMenuSystem',()=>{
   expect(menus.getCarColourFromGrid(id,5)).toBe(105);
  });
 });
+
+test('closed and covered frames track releases and consume no menu actions',()=>{
+ const menus=new ScmMenus();
+ const open=()=>{
+  const id=menus.create(0,'T',0,0,120,1,true,true,1);
+  menus.insertMenu(id,0,undefined,['A','B','C']);
+  return id;
+ };
+ const held=pad({cross:255,triangle:255,leftStickY:100,dpadDown:255});
+ const sounds:string[]=[];menus.onSound=s=>sounds.push(s);
+ menus.process(held);
+ const id=open();
+ menus.process(held);
+ expect([menus.checkForSelected(id),menus.checkForAccept(id),sounds]).toEqual([0,MENU_UNDEFINED,[]]);
+ menus.process(pad());
+ menus.process(held,false,true);
+ menus.process(held);
+ expect([menus.checkForSelected(id),menus.checkForAccept(id),sounds]).toEqual([0,MENU_UNDEFINED,[]]);
+ menus.switchOff(id);
+ menus.process(pad());
+ const next=open();
+ menus.process(pad({cross:255}));
+ expect([menus.checkForAccept(next),sounds]).toEqual([0,['select']]);
+});

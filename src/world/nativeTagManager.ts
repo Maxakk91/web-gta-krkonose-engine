@@ -1,3 +1,5 @@
+import {nativeWithinObjectRange,objectsInRange,type ObjectSearchPlacement} from '../simulation/nativeObjectSearch';
+
 /** CTagManager::ALPHA_TAGGED: a tag counts as the player's above this alpha. */
 export const ALPHA_TAGGED=228;
 /** SPRAY_ALPHA_CHANGE (0x8CDEF0): alpha a spray-can shot adds to each tag it reaches. */
@@ -37,14 +39,18 @@ export class NativeTagManager {
  updateNumTagged(){this.numTagged=this.tags.filter(t=>t.alpha>ALPHA_TAGGED).length;}
  /** CTagManager::GetPercentageTagged (0x49CDA0). */
  percentageTagged(){return this.numTags?Math.trunc(Math.fround(Math.fround(this.numTagged/this.numTags)*100)):0;}
- /** CWorld::SprayPaintWorld (0x565B70) for the tags within `radius` (3D, from each tag's origin) of a spray-can shot:
-  * each gains 8 alpha, capped at 255. `painted` when one reached 255 this time. The original takes the first 15
-  * buildings CWorld::FindObjectsInRange returns, tag or not; only tags are considered here. */
- sprayPaint(point:readonly [number,number,number],radius:number,onChange:(key:string,alpha:number,message:ReturnType<NativeTagManager['setAlpha']>)=>void):SprayPaintState{
-  let found=false,painted=false,count=0;
-  for(const tag of this.tags){
-   if(Math.hypot(tag.position[0]-point[0],tag.position[1]-point[1],tag.position[2]-point[2])>=radius)continue;
-   if(++count>15)break;
+ /** CWorld::SprayPaintWorld (0x565B70). The world table stores progress independently
+  * of streaming. Only regular buildings in the current scene can receive paint. */
+ sprayPaint(point:readonly [number,number,number],radius:number,placements:Iterable<ObjectSearchPlacement>,
+  onChange:(key:string,alpha:number,message:ReturnType<NativeTagManager['setAlpha']>)=>void):SprayPaintState{
+  const center={x:point[0],y:point[1],z:point[2]};
+  // Most moving spray samples are in empty space. Keep the scene generator lazy on misses.
+  if(!this.tags.some(({position:[x,y,z]})=>nativeWithinObjectRange({x,y,z},center,radius)))return 'notFound';
+  let found=false,painted=false;
+  for(const building of objectsInRange(placements,center,radius,15,false)){
+   if(!building.tagKey)continue;
+   const index=this.byKey.get(building.tagKey);if(index===undefined)continue;
+   const tag=this.tags[index];
    found=true;this.sprayDirection=tag.forward;
    const next=Math.min(tag.alpha+SPRAY_ALPHA_CHANGE,255);
    if(tag.alpha!==255&&next===255)painted=true;

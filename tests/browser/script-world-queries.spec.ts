@@ -85,13 +85,15 @@ test('a script reads a passenger seat, a line of sight, a group, a car engine, c
  expect(await w('getVehicleClass',made.car)).toBe(-1);
  // IS_CAR_DEAD: whole, the car lives; blown up (STATUS_WRECKED), it is dead though it is still there.
  expect(await w('vehicleIsDeadForScript',made.car)).toBe(false);
- // IS_CHAR_GETTING_IN_TO_A_CAR: a ped sent to the car is getting in until it sits; the idle player is not.
+ // Mobile excludes the walk to the door from boarding. The passenger still has an entry target.
  expect(await w('pedIsGettingIntoCar',1)).toBe(false);
  const walker=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+2,y:-p.z+6,z:p.y});});
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),walker,{timeout:60000});
  expect(await w('pedIsGettingIntoCar',walker)).toBe(false);
  await w('givePedScriptedTask',walker,{kind:'enterCarAsPassenger',vehicle:made.car,time:20000,seat:1,moveState:4},0x05ca);
- await expect.poll(()=>w('pedIsGettingIntoCar',walker),{timeout:10000}).toBe(true);
+ await expect.poll(()=>w('pedCarInUse',walker),{timeout:10000}).toBe(made.car);
+ expect(await w('pedIsGettingIntoCar',walker)).toBe(false);
+ expect(await w('pedVehicle',walker)).toBeUndefined();
  // The lake at 40.6 north of the desert, without the swell; dry land writes -1000 (the iOS handler, 0x1002022a0).
  expect(await w('waterHeightAtCoords',-1170,2680,false)).toBeCloseTo(40.6,3);
  expect(await w('waterHeightAtCoords',2495,-1680,false)).toBe(-1000);

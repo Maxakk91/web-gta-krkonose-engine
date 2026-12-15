@@ -1129,7 +1129,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  setNamedEntryExitFlag?(name:string,flag:number,on:boolean):void;
  /** CWorld::ClearExcitingStuffFromArea (0x56A0D0): the peds, cars and objects in a radius that may be
   * deleted, leaving the player and their group alone. The flag also takes the projectiles and shadows. */
- clearExcitingStuffFromArea?(point:{x:number;y:number;z:number},radius:number,removeProjectilesAndShadows:boolean,fromMission?:boolean):void;
+ clearExcitingStuffFromArea?(point:{x:number;y:number;z:number},radius:number,removeProjectilesAndShadows:boolean):void;
  /** A vehicle's matrix rows, right, forward, up and position, for the object-space transform. */
  vehicleMatrix?(handle:number):{right:{x:number;y:number;z:number};forward:{x:number;y:number;z:number};up:{x:number;y:number;z:number};position:{x:number;y:number;z:number}};
  /** CPedScriptedTaskRecord::GetStatus(ped, opcode): the status the record holds for that command, or none. */
@@ -1214,6 +1214,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  loadAllModelsNow?():void;
 }
 export interface ScmThreadHost {
+ beforeCommands?(thread:ScmThread):void;
  startScript(entry:number,argumentBits:readonly number[]):void;
  /** Asked when a command meets a world member the host lacks: true skips the command (its outputs written as
   * nothing found, a condition answered false) and the thread runs on; false or no answer gives the thread up. */
@@ -1234,10 +1235,16 @@ export interface ScmThreadHost {
  * explicitly. This is not a campaign-complete VM. */
 /** The cut commands that are questions (IS_PLAYER_IN_SHORTCUT_TAXI, HAS_IMPORT_GARAGE_SLOT_BEEN_FILLED, ...). */
 const NOP_QUESTION=/^(IS|HAS|DOES|ARE|CAN|WAS)_|_ARE_/;
+function combineCondition(logical:number,previous:boolean,value:boolean){
+ return logical===0?value:logical<=8?previous&&value:previous||value;
+}
 export class ScmThread {
  ip:number;name='noname';condition=false;logical=0;wakeTime=0;terminated=false;
  /** m_SceneSkipIP: SKIP_CUTSCENE_START's label, which the thread jumps to when the skip button is pressed. */
  sceneSkipIp?:number;
+ private skipPolled=false;
+ private conditionWithOppositeSkip?:boolean;
+ get offersSceneSkip(){return !!this.sceneSkipIp||this.skipPolled;}
  /** CRunningScript::Init defaults for the streamed-script fields: an ordinary thread is not external and has no
   * external type, which is what decides whether its objects are OBJECT_MISSION or OBJECT_MISSION2. */
  isExternal=false;externalType=-1;
@@ -1330,11 +1337,22 @@ export class ScmThread {
  }
  /** CRunningScript::UpdateCompareFlag (0x4859D0) with the opcode NOT bit. */
  updateCompareFlag(value:boolean,negated:boolean){this.compare(value,negated);}
- private compare(value:boolean,negated:boolean){
+ compareSceneSkip(pressed:boolean,negated:boolean){this.compare(pressed,negated,true);}
+ private compare(value:boolean,negated:boolean,skip=false){
   if(negated)value=!value;
-  if(this.logical===0)this.condition=value;
-  else if(this.logical>=1&&this.logical<=8){this.condition=this.condition&&value;this.logical=this.logical===1?0:this.logical-1;}
-  else if(this.logical>=21&&this.logical<=28){this.condition=this.condition||value;this.logical=this.logical===21?0:this.logical-1;}
+  const logical=this.logical;
+  // Some missions poll the pad directly. Only offer the touch button when
+  // changing that input could change the whole IF, including any later guards.
+  if(skip||this.conditionWithOppositeSkip!==undefined){
+   const previous=this.conditionWithOppositeSkip??this.condition;
+   this.conditionWithOppositeSkip=combineCondition(logical,previous,skip?!value:value);
+  }
+  this.condition=combineCondition(logical,this.condition,value);
+  if(logical)this.logical=logical===1||logical===21?0:logical-1;
+  if(!this.logical&&this.conditionWithOppositeSkip!==undefined){
+   if(this.conditionWithOppositeSkip!==this.condition)this.skipPolled=true;
+   this.conditionWithOppositeSkip=undefined;
+  }
  }
  /** CRunningScript::ResetIP: unwind to the outermost GOSUB return address.
   * The pinned transcription post-decrements past the top entry and is marked
@@ -1357,10 +1375,12 @@ export class ScmThread {
   if(this.terminated)return 'terminated';
   // CRunningScript::Process: with a scene-skip label set, the skip button sends the thread there at once, waking it,
   // and blanks the big message (CHud::m_BigMessage[1]).
-  if(this.sceneSkipIp!==undefined&&this.host?.world?.isCutsceneSkipButtonBeingPressed?.()){
+  this.skipPolled=false;
+  if(this.sceneSkipIp&&this.host?.world?.isCutsceneSkipButtonBeingPressed?.()){
    this.host.game?.messages.onClearBigMessage?.(1);
    this.ip=this.target(this.sceneSkipIp);this.sceneSkipIp=undefined;this.wakeTime=0;
   }
+  this.host?.beforeCommands?.(this);
   if(nowMs<this.wakeTime)return 'waiting';
   for(let count=0;count<budget;count++){
    const bytes=this.executingMain?this.globalSpace:this.scriptSpace;

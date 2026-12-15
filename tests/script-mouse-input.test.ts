@@ -6,6 +6,22 @@ function setup(locked=true){
  Object.assign(target,{closest:()=>null});
  const move=(x:number,y:number)=>{const event=Object.assign(new Event('mousemove'),{movementX:x,movementY:y});target.dispatchEvent(event);};return{input,move,target,canvas};
 }
+test.each(['Space','Enter','NumpadEnter'])('%s queues one scene press independent of gameplay and key repeat',code=>{
+ const {input,target}=setup(false);
+ const key=(type:string,repeat=false)=>target.dispatchEvent(Object.assign(new Event(type),{code,repeat}));
+ try{
+  key('keydown');key('keyup');
+  expect(input.consume(code)).toBe(true);
+  expect(input.consume('SceneSkip')).toBe(true);
+  expect(input.consume('SceneSkip')).toBe(false);
+  key('keydown');input.dropPresses();
+  key('keydown',true);
+  expect(input.consume('SceneSkip')).toBe(false);
+  input.clear();key('keydown',true);
+  expect(input.consume('SceneSkip')).toBe(false);
+ }finally{input.dispose();}
+});
+
 test('script mouse deltas accumulate independently of the camera and drain once per frame',()=>{
  const {input,move}=setup();try{move(4,-8);move(-1,2);expect(input.lookX).toBe(3);expect(input.lookY).toBe(-6);input.lookX=input.lookY=0;expect(input.takeScriptMouseMovement()).toEqual({x:3,y:-6});expect(input.takeScriptMouseMovement()).toEqual({x:0,y:0});}finally{input.dispose();}
 });
@@ -46,5 +62,25 @@ test('a canceled touch does not release a separate aim or keyboard input',()=>{
   target.dispatchEvent(new Event('blur'));
   expect(input.down('KeyW')).toBe(false);
   expect(input.down('ShiftLeft')).toBe(false);
+ }finally{input.dispose();}
+});
+
+test('a queued canvas click and vehicle entry retain the order of the latest taps',()=>{
+ const {input,canvas,target}=setup(false);
+ const click=()=>{
+  canvas.dispatchEvent(Object.assign(new Event('mousedown'),{button:0}));
+  target.dispatchEvent(Object.assign(new Event('mouseup'),{button:0}));
+ };
+ try{
+  click();
+  expect(input.pressedBefore('MouseClick','KeyF')).toBe(false);
+  input.tap('KeyF');
+  expect(input.pressedBefore('MouseClick','KeyF')).toBe(true);
+  click();
+  expect(input.pressedBefore('MouseClick','KeyF')).toBe(false);
+  expect(input.pressedBefore('KeyF','MouseClick')).toBe(true);
+  expect(input.consume('KeyF')).toBe(true);
+  expect(input.consume('MouseClick')).toBe(true);
+  expect(input.consume('MouseClick')).toBe(false);
  }finally{input.dispose();}
 });

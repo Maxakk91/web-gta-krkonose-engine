@@ -28,7 +28,10 @@ export function bikeWheelSupports(model:Pick<DffModel,'frames'>,frames:BikeWheel
 }
 /** Native Z-up height of the lowest tyre or hull point for the initial spawn pose. */
 export function bikeRestBottom(model:Pick<DffModel,'frames'>,frames:BikeWheelFrames,boundsMinZ:number,frontSize?:number,rearSize?:number){
+ return bikeSupportBottom(bikeWheelSupports(model,frames,frontSize,rearSize),boundsMinZ);
+}
+export function bikeSupportBottom(wheels:readonly BikeWheelSupport[],boundsMinZ:number){
  let lowest=boundsMinZ;
- for(const w of bikeWheelSupports(model,frames,frontSize,rearSize))lowest=Math.min(lowest,w.center.z-w.radius);
+ for(const w of wheels)lowest=Math.min(lowest,w.center.z-w.radius);
  return lowest;
 }

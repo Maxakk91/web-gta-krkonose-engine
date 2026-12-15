@@ -32,3 +32,12 @@ test('a touch screen reads the reworded help while the HUD names the touch butto
  setControlNaming({keys:true});expect(text.get(key)).toBe(original);setControlNaming({keys:false});
  setControlNaming({pad:'xbox'});expect(text.get(key)).toBe(original);
 });
+
+test('the haircut preview tells the player that Select will spend money',()=>{
+ const text=new NativeText(pc);
+ setTouchText(TOUCH_GXT_TEXT);useTouchControlNames(true);setControlNaming({menu:true});
+ const preview=gxtHudText(text.get('BARB_H2'));
+ expect(preview).toMatch(/SELECT.*Buy/i);
+ expect(preview).toMatch(/BACK.*Back/);
+ expect(preview).not.toMatch(/preview/i);
+});

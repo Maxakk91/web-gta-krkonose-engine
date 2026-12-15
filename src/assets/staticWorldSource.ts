@@ -4,7 +4,7 @@ import {readWorldIplLoadList} from './worldLoadList';
 import {readInitialZonePopulation} from './scmZonePopulation';
 import {readInitialPickups} from './scmPickups';
 import {readInitialStuntJumps} from './scmStuntJumps';
-import {readInitialSavePoints} from './scmSavePoints';
+import {readSavePoints} from './scmSavePoints';
 import {readFlightSchoolLayout} from './scmFlightSchool';
 import {readInitialRadarBlips} from './scmRadarBlips';
 import {readInitialRestartPoints} from './scmRestartPoints';
@@ -58,7 +58,7 @@ export async function openStaticWorldSource(base:string){
  const scriptBytes=new Uint8Array(await script.arrayBuffer()),zoneInitialization=readInitialZonePopulation(scriptBytes,worldZones);worldZones.population=zoneInitialization.population;
  const defaultIde=files.find(f=>f.path.toLowerCase()==='depot/data/default.ide')?.file;
  const ideRecords=[...(defaultIde?readIdeAssociations(await defaultIde.text()):[]),...planner.ideRecords];
- const pickups=readInitialPickups(scriptBytes,ideRecords).pickups,stuntJumps=readInitialStuntJumps(scriptBytes),savePoints=readInitialSavePoints(scriptBytes),radarBlips=readInitialRadarBlips(scriptBytes),restartPoints=readInitialRestartPoints(scriptBytes);
+ const pickups=readInitialPickups(scriptBytes,ideRecords).pickups,stuntJumps=readInitialStuntJumps(scriptBytes),savePoints=readSavePoints(scriptBytes),radarBlips=readInitialRadarBlips(scriptBytes),restartPoints=readInitialRestartPoints(scriptBytes);
  const flightSchool=readFlightSchoolLayout(scriptBytes);
  const iplBytes=new Map(await Promise.all(activeFiles.filter(f=>f.path.toLowerCase().endsWith('.ipl')).map(async f=>[f.path.slice(6).toLowerCase(),new Uint8Array(await f.file.arrayBuffer())] as const)));
  const entryExits={rows:readWorldEntryExits(iplLoadList,iplBytes),script:readInitialEntryExitSwitches(scriptBytes),properties:readPropertyAccess(scriptBytes)};

@@ -319,3 +319,42 @@ test('an active patrol car, but not one forced to stop, hears an alarm while CJ 
   expect(result.fastPass.wait).toBeCloseTo(3);
   expect(result.restartDelay).toBeCloseTo(3);
  });
+
+test('INTRO1 can suspend ambient NPC pursuits and allow them again at cleanup',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ const result=await page.evaluate(async()=>{
+  const path='/src/engine/scmOpcodes.ts',{scmOpcode}=await import(/* @vite-ignore */ path);
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,crowd=g.pedestrians();
+  const toggle=(enabled:boolean)=>{
+   const code=new Uint8Array(6),view=new DataView(code.buffer);
+   view.setUint16(0,scmOpcode('ENABLE_AMBIENT_CRIME'),true);
+   code[2]=4;code[3]=Number(enabled);
+   view.setUint16(4,scmOpcode('TERMINATE_THIS_SCRIPT'),true);
+   r.start(0,[],{space:code}).thread.run(g.gameTimeMs(),100,1);
+  };
+  // Exercise the actual crowd task with a temporary target, without waiting
+  // for random traffic or changing the player's wanted level.
+  const target={health:100};
+  const cop={criminalTarget:target,cullExtraFarAway:true,removalDistanceMultiplier:.3};
+  const before=g.police().law.level;
+  crowd.people.push(target);
+  try{
+   crowd.stepCopCriminalTask(cop);
+   const active=cop.criminalTarget===target;
+   toggle(false);
+   crowd.stepCopCriminalTask(cop);
+   const stopped=!cop.criminalTarget&&!cop.cullExtraFarAway&&cop.removalDistanceMultiplier===undefined;
+   toggle(true);
+   cop.criminalTarget=target;
+   crowd.stepCopCriminalTask(cop);
+   return {active,stopped,resumed:cop.criminalTarget===target,sameLevel:before===g.police().law.level};
+  }finally{
+   crowd.people.pop();
+   if(!r.game.enableAmbientCrime)toggle(true);
+  }
+ });
+ expect(result).toEqual({active:true,stopped:true,resumed:true,sameLevel:true});
+});

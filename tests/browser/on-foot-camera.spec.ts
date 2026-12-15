@@ -68,28 +68,35 @@ test('a wall-compressed follow camera clears the player from the view until it c
   await loadStreet(page);
   await page.evaluate(()=>{
     const game=(window as any).__game,view=game.render();
-    const probe={blocked:false,distance:0,drawn:false};
+    const probe={limit:Infinity,distance:0,drawn:false,opacity:1};
     Object.assign(window,{testCloseCamera:probe});
-    game.sim.cameraDistance=(_origin:unknown,_direction:unknown,distance:number)=>probe.blocked ? .45 : distance;
+    game.sim.cameraDistance=(_origin:unknown,_direction:unknown,distance:number)=>Math.min(probe.limit,distance);
     const draw=view.renderer.render.bind(view.renderer);
     view.renderer.render=(scene:unknown,camera:unknown)=>{
       if(scene===view.scene&&camera===view.camera){
         probe.distance=view.followDistance;
         probe.drawn=view.nativeCharacter.root.visible;
+        probe.opacity=view.nativeCharacter.alpha;
       }
       draw(scene,camera);
     };
   });
-  const probe=()=>page.evaluate(()=>(window as any).testCloseCamera as {distance:number;drawn:boolean});
+  const probe=()=>page.evaluate(()=>(window as any).testCloseCamera as {distance:number;drawn:boolean;opacity:number});
   await expect.poll(async()=>(await probe()).drawn).toBe(true);
-  await page.evaluate(()=>{(window as any).testCloseCamera.blocked=true;});
+  // At the Johnson house exit the wall allows about 0.93 m of camera travel.
+  await page.evaluate(()=>{(window as any).testCloseCamera.limit=.93;});
+  await expect.poll(async()=>(await probe()).distance).toBeCloseTo(.93);
+  await expect.poll(async()=>(await probe()).opacity).toBeLessThan(.4);
+  expect((await probe()).opacity).toBeGreaterThan(0);
+  await page.evaluate(()=>{(window as any).testCloseCamera.limit=.45;});
   await expect.poll(async()=>(await probe()).distance).toBeCloseTo(.45);
   await expect.poll(async()=>(await probe()).drawn).toBe(false);
   expect(await page.evaluate(()=>(window as any).__game.render().nativeCharacter.root.visible)).toBe(true);
   await page.screenshot({path:info.outputPath('close-camera-clear.png')});
 
-  await page.evaluate(()=>{(window as any).testCloseCamera.blocked=false;});
+  await page.evaluate(()=>{(window as any).testCloseCamera.limit=Infinity;});
   await expect.poll(async()=>(await probe()).distance).toBeGreaterThan(1.5);
   expect((await probe()).drawn).toBe(true);
+  expect((await probe()).opacity).toBe(1);
   await page.screenshot({path:info.outputPath('normal-camera-player.png')});
 });

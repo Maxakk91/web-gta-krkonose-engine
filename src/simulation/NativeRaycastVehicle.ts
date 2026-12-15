@@ -1,3 +1,4 @@
+import {VEHICLE_COLLISION_GROUPS} from './solverGroups';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type {Vec3} from '../core/math';
 import {requireAsset} from '../assets/binary';
@@ -72,7 +73,7 @@ export class NativeRaycastVehicle {
     requireAsset(Number.isFinite(seconds)&&seconds>0&&seconds<=.06&&Math.abs(seconds-this.world.timestep)<1e-8,'Native vehicle timestep must match the world and be within 60 ms.');
     const timeStep=Math.fround(seconds*50),c=this.rays.controller;
     const ghostRoad=options.ghostRoadHeight;
-    if(ghostRoad===undefined)c.updateVehicle(seconds,undefined,undefined,collider=>collider.parent()?.handle!==this.body.handle&&(options.filter?.(collider)??true));
+    if(ghostRoad===undefined)c.updateVehicle(seconds,undefined,VEHICLE_COLLISION_GROUPS,collider=>collider.parent()?.handle!==this.body.handle&&(options.filter?.(collider)??true));
     const hover=ghostRoad===undefined?options.hover:undefined;
     const planeChassis=hover||ghostRoad!==undefined?sampleNativeChassis(this.body):undefined;
     const forwardSpeed=planeChassis?.forwardSpeed??sampleNativeForwardSpeed(this.body);

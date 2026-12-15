@@ -37,3 +37,59 @@ test('a bike ridden into a ped knocks him down and rides on through him',async({
  expect(result.speedAt).toBeGreaterThan(5);
  expect(errors).toEqual([]);
 });
+
+test('BMX contact uses the pedestrian impact before reporting a crime or charging armour',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{WorldPedestrians},
+   {WantedSystem},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/WorldPedestrians.ts','/src/simulation/WantedSystem.ts',
+   '/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const assets=await loadFixedWorldBike(catalog,{modelId:481,primaryColor:-1,secondaryColor:-1});
+  async function ride(speed:number,proof=false,onlyDamagedByPlayer=false,player=true){
+   const sim=new Simulation(),scene=new THREE.Scene(),law=new WantedSystem();
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(40,.5,40).setTranslation(2490,12,1680));
+   sim.respawn={x:2491.5,y:12.55,z:1702};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
+   const crowd=new WorldPedestrians(sim,scene,base,()=>undefined,law);
+   const bike=new WorldBike(sim,scene,assets,{x:2490,y:13.5,z:1700},0);
+   crowd.bikes=()=>[bike];
+   try{
+    const p=await crowd.spawnScripted('MALE01',{x:2490,y:12.55,z:1697},0);
+    Object.assign(p,{collisionWait:undefined,health:100,defendMult:1,armour:8,pedType:'COP',onlyDamagedByPlayer,proofs:{collision:proof}});
+    for(let i=0;i<60;i++){bike.beforeStep(1/60);sim.world.step();bike.afterStep();}
+    if(player)bike.finishEnter();
+    const origin=bike.body.translation();
+    bike.body.setLinvel({x:0,y:0,z:-speed},true);
+    // Approach the pedestrian in short steps. Stop at the first actual contact.
+    let contacts=0;
+    const probe=new RAPIER.Capsule(.6,.42);
+    for(let i=0;i<80&&!contacts;i++){
+     bike.body.setTranslation({...origin,z:origin.z-.04*i},true);
+     sim.world.propagateModifiedBodyPositionsToColliders();
+     for(let j=0;j<bike.body.numColliders();j++){
+      const c=bike.body.collider(j);
+      if(!c.isSensor()&&c.intersectsShape(probe,p.body.translation(),p.body.rotation())){contacts++;break;}
+     }
+     crowd.beforeStep(1/60,[]);
+    }
+    const crimes=law.native.crimes.filter(Boolean).map((crime:{type:number})=>crime.type);
+    law.tick(2);
+    return {contacts,down:p.down>0,health:p.health,armour:p.armour,crimes,stars:law.level};
+   }finally{crowd.dispose();bike.dispose();sim.dispose();}
+  }
+  return {light:await ride(3),firm:await ride(6.5),protected:await ride(6.5,true),fast:await ride(17),
+   playerHit:await ride(6.5,false,true),emptyHit:await ride(6.5,false,true,false)};
+ });
+ console.log('pedestrian impact',JSON.stringify(result));
+ expect(result.light).toEqual({contacts:1,down:false,health:100,armour:8,crimes:[],stars:0});
+ expect(result.firm).toEqual({contacts:1,down:true,health:78,armour:0,crimes:[11],stars:1});
+ expect(result.protected).toEqual(result.light);
+ expect(result.emptyHit).toEqual(result.light);
+ expect(result.playerHit).toEqual(result.firm);
+ expect(result.fast).toMatchObject({health:0,armour:0,crimes:[11],stars:1});
+});

@@ -1,10 +1,12 @@
 import {expect,test} from 'vitest';
-import {motorcycleWheelBasis,stepMotorcycleTyre} from '../src/simulation/nativeMotorcycleTires';
+import slipReference from './fixtures/bike-slip.json';
+import reference from './fixtures/bike-brake.json';
+import {bikeWheelForces,motorcycleWheelBasis,stepMotorcycleTyre} from '../src/simulation/nativeMotorcycleTires';
 
 const vec=(x:number,y:number,z:number)=>({x,y,z});
 const flat={right:vec(1,0,0),forward:vec(0,1,0)};
 const ordinary={
- chassis:flat,rear:false,gas:0,thrust:0,brake:0,coastBrake:Math.fround(.9/500),sideGrip:1,
+ chassis:flat,rear:false,gas:0,thrust:0,brake:0,sideGrip:1,
  timeStep:.25,previousState:0 as const,skidding:false,mode:0 as const,mass:500,turnMass:160,
 };
 
@@ -41,4 +43,43 @@ test('rear thrust and sideways slip feed the native motion without the front axl
   linear:vec(-.007264875806868076,.1870248168706894,-.06694410741329193),
   angular:vec(-.020359966903924942,.012773919850587845,-.013214346021413803),
  }});
+});
+
+test('bicycle and motorcycle braking uses native vehicle type, pressure, speed and mass',()=>{
+ for(const {input,impulse,state} of reference.frames){
+  const {gas,brake,limit,mass,bicycle,speed,accelerate,driver}=input;
+  const result=bikeWheelForces({gas,brake,mass,bicycle,accelerating:driver&&accelerate>0,thrust:0,
+   tractionLoss:Math.fround(.9),sideGrip:1},Math.fround(speed),0,Math.fround(limit),false);
+  expect(result.forward,JSON.stringify(input)).toBeCloseTo(impulse,9);
+  expect(result.state).toBe(state);
+ }
+});
+
+test.each([true,false])('two half frames share the coasting impulse only (bicycle %s)',bicycle=>{
+ const input={...ordinary,bicycle,tractionLoss:.9,mass:bicycle?100:500};
+ const frame=bikeWheelForces(input,.2,0,.05,false);
+ const half=bikeWheelForces({...input,coastScale:.5},.2,0,.05,false);
+ expect(2*half.forward).toBe(frame.forward);
+ const braking=bikeWheelForces({...input,brake:.01,coastScale:.5},.2,0,.05,false);
+ expect(braking.forward).toBeCloseTo(-.01,7);
+});
+
+test('a residual wheel impulse whose squared length underflows cannot corrupt a stopped bike',()=>{
+ const motion={linear:vec(0,-1e-22,0),angular:vec(0,0,0)};
+ const result=stepMotorcycleTyre({...ordinary,...flat,motion,point:vec(0,-.72,-.5),centerOfMass:vec(0,.05,-.09),
+  bicycle:true,relativeSpeed:motion.linear,adhesion:.0075,tractionLoss:.9,coastScale:.5});
+ expect(result.motion).toEqual(motion);
+ expect(result.state).toBe(0);
+});
+
+test('combined bicycle side slip, braking and drive share the mobile contact limit',()=>{
+ for(const {input,impulse,side,state} of slipReference.frames){
+  const {gas,brake,limit,mass,bicycle,speed,sideSpeed,thrust,skidding}=input;
+  const f=Math.fround;
+  const result=bikeWheelForces({gas,brake:f(brake),mass,bicycle,thrust:f(thrust),tractionLoss:f(.9),sideGrip:1},
+   f(speed),f(-sideSpeed/2),f(limit),skidding);
+  expect(result.forward,JSON.stringify(input)).toBeCloseTo(impulse,9);
+  expect(result.side,JSON.stringify(input)).toBeCloseTo(side,9);
+  expect(result.state,JSON.stringify(input)).toBe(state);
+ }
 });

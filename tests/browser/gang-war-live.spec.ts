@@ -8,6 +8,7 @@ test('provoking a war in Ballas turf starts the waves: attackers arrive, and cle
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
  await expect.poll(async()=>(await state()).pedestrians?.ready,{timeout:30000}).toBe(true);
  await expect.poll(async()=>(await state()).gangWars!=null,{timeout:30000}).toBe(true);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setGangWarsActive(true));
  // East Los Santos (ELS4), Ballas turf north of Grove Street (native x 2527, y -1541): held at 120 up while the
  // terrain window streams in under him, then set on the ground, since the whole drop would kill him and the war's
  // zone would be the one around County General's door.

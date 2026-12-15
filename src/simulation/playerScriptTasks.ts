@@ -25,6 +25,7 @@ type Running=
  |{kind:'chat';partner:number;task:PartnerChatState}
  |{kind:'jetpack'}
  |{kind:'standStill';remaining:number}
+ |{kind:'duckFor';remaining:number}
  |{kind:'dive';phase:'loading'|'turning'|'diving'|'done';yaw:number;lie:number}
  |{kind:'fall';task:PlayerFall}
  |{kind:'jump';forceClimb:boolean;started:boolean}
@@ -157,12 +158,19 @@ export class PlayerScriptTasks{
  private generation=0;
  constructor(private world:PlayerTaskWorld){}
  /** The kinds the player can carry out; anything else the thread gives up on. */
- static runs(order:ScriptedPedOrder){return order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='slideToCoord'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'&&order.seconds===undefined||
+ static runs(order:ScriptedPedOrder){return order.kind==='pickUpObject'||order.kind==='jetpack'||order.kind==='standStill'||order.kind==='achieveHeading'||order.kind==='slideToCoord'||order.kind==='goToPoint'||order.kind==='playAnim'||order.kind==='lookAt'||order.kind==='clearLookAt'||order.kind==='followRoute'||order.kind==='duck'||
   order.kind==='enterCar'||order.kind==='leaveCar'||order.kind==='carTempAction'||order.kind==='carDriveToCoord'||
   order.kind==='lookAtPoint'||order.kind==='die'||order.kind==='diveAndGetUp'||order.kind==='fallAndGetUp'||order.kind==='jump'||order.kind==='mobilePhone'||order.kind==='followNodeRoute'||order.kind==='gotoPed'||order.kind==='chat'||order.kind==='stayInSamePlace'||order.kind==='gunAt'&&(!!order.point||order.target!==undefined);}
+ /** Only the task being executed, never a later step of the sequence. */
+ get entryVehicle(){
+  const order=this.running;
+  return order?.kind==='enterPassenger'||order?.kind==='enterCar'?order.vehicle:undefined;
+ }
  get chat(){return this.running?.kind==='chat'?this.running:undefined;}
  /** Whether a task of the script's runs on the player (GET_SCRIPT_TASK_STATUS). */
  get active(){return !!(this.running||this.sequence);}
+ /** CanPlayerStartMission permits the simple driving task while a scripted primary task would block it. */
+ get nonDrivePrimary(){return this.active&&this.running?.kind!=='carTask';}
  /** The named association the script owns, including a pose held after its task ends. */
  get animation(){return this.running?.kind==='playAnim'?this.running.clip:this.held??this.finishedAnimation;}
  releaseFinishedAnimation(view:PlayerTaskBody['view']){
@@ -195,6 +203,7 @@ export class PlayerScriptTasks{
  get progress(){const s=this.sequence;return s?.sequence?s.at-1:-1;}
  /** CLEAR_CHAR_TASKS (and its immediate form) on the player: the task and any clip it ran go at once. */
  clear(body:PlayerTaskBody){
+  if(this.running?.kind==='duckFor')this.world.duck?.(false);
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   if(this.running?.kind==='gunAt')this.world.aimAt?.(undefined);
   this.releaseFinishedAnimation(body.view);
@@ -223,6 +232,7 @@ export class PlayerScriptTasks{
  private endCarTask(){if(this.running?.kind==='carTask'&&this.running.started)this.world.endCarTask?.();}
  private endJetpackTask(all=false){if(this.running?.kind==='jetpack'||all&&this.world.jetpackRunning?.())this.world.endJetpack?.();}
  private apply(order:ScriptedPedOrder,body:PlayerTaskBody){
+  if(this.running?.kind==='duckFor')this.world.duck?.(false);
   if(this.running?.kind==='chat'&&body.view?.reactionName==='idle_chat')body.view.clearReaction();
   this.endCarTask();
   this.endJetpackTask(true);
@@ -242,6 +252,7 @@ export class PlayerScriptTasks{
    case 'jetpack':if(this.world.startJetpack?.())this.running={kind:'jetpack'};break;
    case 'jump':if(body.onFoot)this.running={kind:'jump',forceClimb:order.forceClimb,started:false};break;
    case 'standStill':this.running={kind:'standStill',remaining:order.seconds};break;
+   case 'pickUpObject':order.take();break;
    case 'stayInSamePlace':this.stayInSamePlace=order.state;break;
    // The script's degrees clockwise from north are the renderer's yaw plus half a turn.
    case 'achieveHeading':this.running={kind:'achieveHeading',heading:order.degrees*Math.PI/180+Math.PI};break;
@@ -274,7 +285,10 @@ export class PlayerScriptTasks{
     break;
    }
    case 'followRoute':this.running={kind:'followRoute',points:order.points.map(q=>({x:q.x,y:q.z,z:-q.y})),at:0,mode:order.mode,traversals:0,moveState:order.moveState};break;
-   case 'duck':this.world.duck?.(order.crouch);break;
+   case 'duck':
+    this.world.duck?.(order.crouch);
+    if(order.seconds!==undefined)this.running={kind:'duckFor',remaining:order.seconds};
+    break;
    case 'enterCar':
     // TASK_ENTER_CAR_AS_PASSENGER (WUZI5 walks CJ round to Woozie's passenger door): the walk to the seat's door and
     // the set-in, as a script ped boards. Resolve a free passenger seat before starting the approach.
@@ -355,6 +369,12 @@ export class PlayerScriptTasks{
     if((this.world.carState?.()??'none')==='none')this.next(body);
     return undefined;
    }
+   case 'duckFor':
+    o.remaining-=dt;
+    if(o.remaining<=0){
+     this.world.duck?.(false);this.running=undefined;this.next(body);
+    }
+    return {kind:'hold'};
    case 'standStill':
     o.remaining-=dt;if(o.remaining<=0)this.next(body);
     return {kind:'hold'};

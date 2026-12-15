@@ -6,6 +6,29 @@ import {endStoryMission} from './freeRoam';
  * on. */
 const {defaultBrowserType,...phone}=devices['Pixel 7 landscape'];
 test.use({...phone});
+test('a held accelerator and a jump leave the prologue running until a fresh Cross press',async({page})=>{
+ test.setTimeout(120000);
+ await page.addInitScript(()=>{
+  const pad={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:i===0,value:i===0?1:0}))};
+  Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[pad]});
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ const waitForScene=(time:number)=>page.waitForFunction(t=>{
+  const scene=(window as any).__game?.missionForProfiling()?.runtime.game.cutscene;
+  return scene?.running&&scene.name==='PROLOG1'&&scene.time>=t;
+ },time);
+ await waitForScene(1000);
+ const press=(button:number)=>page.evaluate(index=>{
+  const pad=navigator.getGamepads()[0]!;
+  pad.buttons.forEach((b,i)=>Object.assign(b,{pressed:i===index,value:i===index?1:0}));
+ },button);
+ await press(2);
+ await waitForScene(2000);
+ await press(0);
+ await expect.poll(()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.globals.getInt32(5353*4,true)),{timeout:15000}).toBe(1);
+});
+
 test('a controller plays on a phone and works the pause menu',async({page,context})=>{
  test.setTimeout(240000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{const w=window as any;

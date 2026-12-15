@@ -37,6 +37,13 @@ const has=(e:EntryExit,flag:number)=>(e.flags&flag)!==0;
 const set=(e:EntryExit,flag:number,on:boolean)=>{e.flags=on?e.flags|flag:e.flags&~flag;};
 /** The entrance rect's centre at m_fEntranceZ (CEntryExit::GetPosition). */
 export function entryExitPosition(e:EntryExit):[number,number,number]{return [(e.rect[0]+e.rect[2])/2,(e.rect[1]+e.rect[3])/2,e.entranceZ];}
+/** GET_POSITION_OF_ENTRY_EXIT_CHAR_USED (mobile 0x1002018bc / 0x1002029b8).
+ * Paired doors report the original record's exit and heading in radians. */
+export function usedDoorPosition(door?:EntryExit){
+ if(!door)return {x:0,y:0,z:0,heading:0};
+ const [x,y,z]=door.link?door.exit:entryExitPosition(door);
+ return {x,y,z,heading:door.link?door.exitAngle*Math.PI/180:0};
+}
 /** CClock::GetIsTimeInRange. */
 export function isTimeInRange(hour:number,from:number,to:number){return from>to?hour>=from||hour<to:hour>=from&&hour<to;}
 
@@ -137,6 +144,28 @@ export class EntryExitManager {
   const key=name.slice(0,8).toLowerCase();
   return this.pool.findIndex(e=>(e.flags&enabled&255)===(enabled&255)&&(e.flags&disabled&255)===0&&e.name.slice(0,8).toLowerCase()===key);
  }
+ /** CEntryExit::GetPositionRelativeToOutsideWorld. Only the displayed point is translated.
+  * A linked entrance uses the destination's exit and the original entrance's centre. */
+ radarPosition(index:number,point:{x:number;y:number;z:number}){
+  const door=this.pool[index];
+  if(!door)return point;
+  const destination=door.link??door;
+  if(destination.area===0)return point;
+  const [x,y,z]=entryExitPosition(door),exit=destination.exit;
+  return {x:point.x+x-exit[0],y:point.y+y-exit[1],z:point.z+z-exit[2]};
+ }
+ /** SET_CHAR_HAS_USED_ENTRY_EXIT (mobile 0x100200c9c). A shared interior must point back to
+  * the chosen street door. Only the player replaces the return stack. */
+ assignDoor(x:number,y:number,radius:number,player:boolean){
+  const entrance=this.findNearest(x,y,radius),destination=entrance?.link??entrance;
+  if(entrance?.link)entrance.link.link=entrance;
+  const door=destination?.area?entrance:undefined;
+  if(player){
+   this.clearStack();
+   if(door){this.push(door);this.enteredBy=door;}
+  }
+  return {door,destination};
+ }
  /** CEntryExitManager::FindNearestEntryExit (0x43F4B0): quadtree rect ±range, closest centre under 2 × range. */
  findNearest(x:number,y:number,range:number,ignoreArea=-1){
   let best:EntryExit|undefined,bestDistance=2*range;const query=quadCells(x-range,y-range,x+range,y+range);
@@ -234,7 +263,7 @@ export class EntryExitManager {
  /** TransitionFinished's arrival: AddEntryExitToStack, the spawn point's entered-without-exit clear and DELETE_ENEX. */
  arrived(){
   const t=this.active;if(!t)return;
-  this.push(t.enex);this.enteredBy=t.enex;
+  this.push(t.enex);this.enteredBy=t.spawn.area?t.enex:undefined;
   set(t.spawn,ENEX.ENTERED_WITHOUT_EXIT,false);
   if(has(t.spawn,ENEX.DELETE_ENEX))set(t.spawn,ENEX.ENABLE_ACCESS,false);
   this.active=undefined;this.exitLinkBeforeTransition=undefined;
@@ -255,7 +284,7 @@ export class EntryExitManager {
   if(!door||!inside||inside.area===0)return [p[0],p[1],p[2]];
   const d=entryExitPosition(door);return [p[0]+d[0]-inside.exit[0],p[1]+d[1]-inside.exit[1],p[2]+d[2]-inside.exit[2]];
  }
- /** The player's CPed::m_pEnex: the door of the last transition. */
+ /** The player’s CPed::m_pEnex, cleared on return to the street. */
  enteredBy?:EntryExit;
  /** RestorePlayerStuffDuringResurrection: ms_entryExitStackPosn = 0 and the ped's m_pEnex cleared. */
  clearStack(){this.stack.length=0;this.enteredBy=undefined;}

@@ -38,6 +38,7 @@ export class ScmZones {
  }
  get loaded(){return this.labels.length>0;}
  get count(){return this.labels.length;}
+ labelAt(index:number){return this.labels[index];}
  get all():readonly ScmZoneInfo[]{return this.infos;}
  /** CTheZones::FindZoneByLabel for ZONE_TYPE_INFO: the first zone with that label, or -1. */
  findZoneByLabel(label:string){return this.labels.indexOf(label);}

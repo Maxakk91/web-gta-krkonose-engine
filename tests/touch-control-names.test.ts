@@ -53,7 +53,16 @@ test('looking and firing are named by the buttons that do them, at the wheel and
  useTouchControlNames(true);
  expect(gxtHudText('To do a drive-by, first look left or right using ~k~~VEHICLE_LOOKLEFT~ or ~k~~VEHICLE_LOOKRIGHT~'))
   .toBe('To do a drive-by, first look left or right using ◀ LOOK or LOOK ▶');
- expect(gxtHudText('You can do a bunny hop by holding down ~k~~VEHICLE_FIREWEAPON_ALT~ then releasing it.')).toBe('You can do a bunny hop by holding down FIRE then releasing it.');
+ const action='~k~~VEHICLE_FIREWEAPON_ALT~';
+ setControlNaming({bicycle:true});
+ expect(gxtHudText(action)).toBe('BUNNY HOP');
+ expect(controlsNamedIn('BUNNY HOP')).toEqual(['VEHICLE_FIREWEAPON_ALT']);
+ setControlNaming({keys:true});
+ expect(gxtHudText(action)).toBe('CTRL');
+ setControlNaming({keys:false,pad:'xbox'});
+ expect(gxtHudText(action)).toBe('B');
+ setControlNaming({pad:undefined,bicycle:false});
+ expect(gxtHudText(action)).toBe('FIRE');
  // One button for both: named once.
  expect(gxtHudText('Use ~k~~VEHICLE_RADIO_STATION_UP~ and ~k~~VEHICLE_RADIO_STATION_DOWN~ to change radio station.')).toBe('Use RADIO to change radio station.');
  expect(gxtHudText('Use ~k~~PED_FIREWEAPON~ or ~k~~VEHICLE_FIREWEAPON_ALT~ to fire the water cannon.')).toBe('Use FIRE to fire the water cannon.');
@@ -87,4 +96,14 @@ test('with a script menu up a touch screen names the menu\'s own buttons',()=>{
  // A controller keeps its own names over the menu's.
  setControlNaming({pad:'playstation'});expect(gxtHudText(shop)).toBe('Use the LEFT STICK to select a haircut.\nCROSS = View\nTRIANGLE = Quit');
  setControlNaming({pad:undefined,menu:false});expect(gxtHudText('~k~~PED_SPRINT~')).toBe('SPRINT');
+});
+
+test('the bicycle weight tutorial identifies the vertical control for each steering layout',()=>{
+ const hint='Push ~k~~VEHICLE_STEERUP~ and ~k~~VEHICLE_STEERDOWN~, to shift your weight on the bike.';
+ useTouchControlNames(true,'arrows');
+ const shown=gxtHudText(hint);
+ expect(shown).toBe('Slide up or down above the arrows to shift your weight.');
+ expect(controlsNamedIn(shown)).toEqual(['VEHICLE_STEERUP','VEHICLE_STEERDOWN']);
+ useTouchControlNames(true,'stick');
+ expect(gxtHudText(hint)).toBe('Push the STICK up or down to shift your weight.');
 });

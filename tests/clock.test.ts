@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { FixedClock, NATIVE_MAX_FRAME_SECONDS } from '../src/core/FixedClock';
 
 describe('fixed simulation time', () => {
+  it('keeps whole milliseconds and 30 Hz boundaries aligned after holds and irregular frames', () => {
+    const clock = new FixedClock(NATIVE_MAX_FRAME_SECONDS);
+    let ticks = 0, mismatches = 0;
+    for (let i = 0; i < 6000; i++) {
+      if (i % 137 === 0) clock.reset();
+      clock.advance([1/144,1/30,0.2,1/60][i%4], (_, ms, frame) => {
+        ticks++;
+        if (frame !== Math.floor(ticks/2) || Math.floor(ms) !== Math.floor(ticks*50/3)) mismatches++;
+      });
+    }
+    expect(clock.tick).toBe(ticks);
+    expect(ticks).toBeGreaterThan(9000);
+    expect(mismatches).toBe(0);
+  });
   it('travels the same distance at 30, 60, and 144 render frames per second', () => {
     const distances = [30, 60, 144].map(fps => {
       const clock = new FixedClock(); let distance = 0;

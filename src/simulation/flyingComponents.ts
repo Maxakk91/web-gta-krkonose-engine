@@ -1,3 +1,4 @@
+import {DEBRIS_COLLISION_GROUPS} from './solverGroups';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {Box3,Matrix4,Quaternion,Vector3,type Object3D,type Scene} from 'three';
 /** CAutomobile::SpawnFlyingComponent collision types. */
@@ -33,7 +34,7 @@ export class FlyingComponents {
    .setAngvel({x:car.angularVelocity.x*2,y:car.angularVelocity.y*2,z:car.angularVelocity.z*2}).setLinearDamping(-50*Math.log(type===FLYING.wheel?.99:.97)).setAngularDamping(-50*Math.log(.97)).setGravityScale(NATIVE_GRAVITY/9.81).setCcdEnabled(true));
   // The body carries the component frame's world rotation, so the box is expressed in native frame space.
   const size=bounds.getSize(new Vector3()),center=bounds.getCenter(new Vector3());
-  const desc=RAPIER.ColliderDesc.cuboid(Math.max(.03,size.x/2),Math.max(.03,size.y/2),Math.max(.03,size.z/2)).setTranslation(center.x,center.y,center.z).setMass(10).setRestitution(.1).setFriction(.6).setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.DYNAMIC_FIXED);
+  const desc=RAPIER.ColliderDesc.cuboid(Math.max(.03,size.x/2),Math.max(.03,size.y/2),Math.max(.03,size.z/2)).setTranslation(center.x,center.y,center.z).setMass(10).setRestitution(.1).setFriction(.6).setCollisionGroups(DEBRIS_COLLISION_GROUPS).setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.DYNAMIC_FIXED);
   this.world.createCollider(desc,body);
   this.scene.add(object);this.items.push({object,body,removeAt:this.seconds+lifetime});return body;
  }

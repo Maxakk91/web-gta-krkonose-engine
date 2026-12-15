@@ -252,7 +252,7 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
    traffic.roadHazards=()=>{hazardReads++;const barriers:any[]=[];views.appendRoadBarriers(objects.all,barriers);return {peds,barriers};};
    const place=(position:typeof p)=>{objects.setPosition(barrier,position);views.update(objects.all);};
    const pose=(speed:number)=>{
-    Object.assign(d,{current:link,next,previous:undefined,currentLane:0,nextLane:0,seed:0,avoidCars:false,speedCode:1,speedMult:1,rails:undefined,railsLimit:undefined,temp:undefined});
+    Object.assign(d,{current:link,next,previous:undefined,currentLane:0,nextLane:0,avoidCars:false,speedCode:1,speedMult:1,rails:undefined,railsLimit:undefined,temp:undefined});
     car.car.body.setTranslation({x:p.x,y:p.z,z:-p.y},true);car.car.body.setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)},true);
     car.car.body.setLinvel({x:fx*speed,y:0,z:-fy*speed},true);
    };
@@ -262,17 +262,24 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
    place(at);step();const stopPhysics={pedals:pedals(),reason:d.stopped};
    d.avoidCars=true;step();const avoidPhysics=pedals();
    place(away);d.avoidCars=false;step();const resumePhysics=pedals();
+   // A stopped driver's deadline belongs to the car. Seed 15 waits 27.5 s.
+   car.randomSeed=15;car.collisionAge=0;
+   d.timeToStartMission=Math.floor(pilot.elapsed*1000)-27470;
+   step();const earlyReverse=d.temp?.action??null;
+   step();const dueReverse=d.temp?.action??null;
+   d.timeToStartMission=d.timeSwitchedToRealPhysics=Math.floor(pilot.elapsed*1000);
+   car.collisionAge=Infinity;
    sim.player.position={x:p.x+120,y:p.z,z:-p.y};pose(4);
-   step();const clearRails=d.railsLimit;
+   // Two physics steps share one game frame. With seed 15 only frames 41,45,... refresh.
+   const frame=(n:number)=>pilot.beforeStep(1/60,Math.floor(n*1000/30),n);
+   frame(41);const clearRails=d.railsLimit;
    place(at);
-   while((pilot.steps+1)&3)step();
-   const retainedBeforeStop=d.railsLimit;
-   step();const stopRails=d.railsLimit;
-   for(let i=0;i<12;i++)step();const stoppedSpeed=d.rails.speed;
+   const retainedBeforeStop=[41,42,42,43,43,44,44].map(n=>{frame(n);return d.railsLimit;});
+   frame(45);const stopRails=d.railsLimit;
+   frame(45);for(let n=46;n<=53;n++){frame(n);frame(n);}const stoppedSpeed=d.rails.speed;
    place(away);
-   step();const retainedAfterRemoval=d.railsLimit;
-   while((pilot.steps+1)&3)step();
-   step();const resumeRails=d.railsLimit;
+   frame(55);const retainedAfterRemoval=d.railsLimit;
+   frame(56);frame(57);const resumeRails=d.railsLimit;
    for(let i=0;i<12;i++)step();const resumedSpeed=d.rails.speed;
    // Stage a red approach on the next loaded navigation link. The refresh must not execute the full hazard scan.
    const approach=trafficSignalApproach(areas,next),nav=approach.navigation;
@@ -282,11 +289,11 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
    // Between refreshes a close pedestrian can still queue a hold; it does not replace the retained cap.
    nav.trafficLightState=0;nav.bridgeLights=true;pose(4);
    const beforeBridge=hazardReads;step();const bridge={limit:d.railsLimit,scans:hazardReads-beforeBridge};
-   nav.bridgeLights=false;pose(4);while(pilot.steps&3)step();
-   step();const pedBaseline=d.railsLimit;const b=car.car.body,bodyPos=b.translation(),r=b.rotation();
+   nav.bridgeLights=false;pose(4);
+   frame(81);const pedBaseline=d.railsLimit;const b=car.car.body,bodyPos=b.translation(),r=b.rotation();
    const forward=new THREE.Vector3(0,0,-1).applyQuaternion(new THREE.Quaternion(r.x,r.y,r.z,r.w));
    const gap=car.nativeBody.boundsMax.y+1.5;
-   peds=[{x:bodyPos.x+forward.x*gap,y:-bodyPos.z-forward.z*gap,z:bodyPos.y+forward.y*gap}];step();
+   peds=[{x:bodyPos.x+forward.x*gap,y:-bodyPos.z-forward.z*gap,z:bodyPos.y+forward.y*gap}];frame(82);
    const pedHold={action:d.temp?.action,limit:d.railsLimit,speed:Math.hypot(b.linvel().x,b.linvel().z)};
    traffic.dispose();peds=[];
    for(let i=0;i<200&&police.defaultPoliceCar()===undefined;i++)await new Promise(r=>setTimeout(r,20));
@@ -306,7 +313,7 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
    peds=[];const waitPatrol=patrolStep(),expiredPatrol=patrolStep(4),afterWait=patrolStep();
    peds=[point(patrolCar.nativeBody.boundsMax.y+3)];patrolStep();const beforePursuit=hazardReads,interrupted=unit.pedStop?.action;
    law.setLevel(1);patrolStep();const pursuit={mission:unit.mission,scans:hazardReads-beforePursuit,interrupted,action:unit.pedStop?.action??null};
-   return {colliders,clearPhysics,stopPhysics,avoidPhysics,resumePhysics,clearRails,retainedBeforeStop,stopRails,stoppedSpeed,
+   return {colliders,clearPhysics,stopPhysics,avoidPhysics,resumePhysics,earlyReverse,dueReverse,clearRails,retainedBeforeStop,stopRails,stoppedSpeed,
     retainedAfterRemoval,resumeRails,resumedSpeed,red,bridge,pedBaseline,pedHold,clearPatrol,stopPatrol,resumePatrol,queued,waitPatrol,expiredPatrol,afterWait,pursuit};
   }finally{views.dispose();traffic.dispose();police.dispose();fleet.dispose();sim.dispose();}
  });
@@ -317,7 +324,9 @@ test('packed road hazards stop ambient traffic and patrols but do not cap pursui
  expect(result.avoidPhysics).toEqual(result.clearPhysics);
  expect(result.resumePhysics).toEqual(result.clearPhysics);
  expect(result.clearRails).toBeGreaterThan(0);
- expect(result.retainedBeforeStop).toBe(result.clearRails);
+ expect.soft(result.earlyReverse).toBeNull();
+ expect.soft(result.dueReverse).toBe('reverse');
+ expect.soft(result.retainedBeforeStop).toEqual(Array(7).fill(result.clearRails));
  expect(result.stopRails).toBe(0);
  expect(result.stoppedSpeed).toBeLessThan(.02);
  expect(result.retainedAfterRemoval).toBe(0);

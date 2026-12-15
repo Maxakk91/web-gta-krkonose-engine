@@ -22,9 +22,23 @@ function host(zones:WorldZones){
   blip:b=>{state.blip=b;},zoneColours:()=>{},streamGangs:()=>{},random:()=>.5};
  return {h,state};
 }
+function unlocked(h:GangWarHost){
+ const g=new GangWars(h);g.setActive(true);return g;
+}
+test('a new game leaves territory events dormant until the script activates them',()=>{
+ const {h,state}=host(world()),g=new GangWars(h),remaining=g.timeTillNextAttack;
+ expect(g.active).toBe(false);
+ for(let i=0;i<3;i++)g.addKillToProvocation(GANG.ballas);
+ g.update(500);
+ expect(g.timeTillNextAttack).toBe(remaining);expect(g.provocation).toBe(0);
+ expect(g.zoneOverlays(0)).toEqual([]);
+ g.setActive(true);state.advance(100);g.update(100);
+ expect(g.gangWarGoingOn()).toBe(false);
+ expect(g.zoneOverlays(100).length).toBeGreaterThan(0);
+});
 const run=(g:GangWars,s:{advance:(ms:number)=>void},ms:number,step=100)=>{for(let t=0;t<ms;t+=step){s.advance(step);g.update(step);}};
 test('territory share counts tied zones and excludes the root zone',()=>{
- const zones=world(),{h}=host(zones),g=new GangWars(h),population=zones.population!;
+ const zones=world(),{h}=host(zones),g=unlocked(h),population=zones.population!;
  population[0].gangStrength[GANG.ballas]=100;
  population[1].gangStrength[GANG.grove]=70;
  population[2].gangStrength[GANG.ballas]=50;
@@ -33,7 +47,7 @@ test('territory share counts tied zones and excludes the root zone',()=>{
 });
 
 test('three Ballas kills on foot provoke an offensive war in the player\'s zone; the waves take the turf for the Families',()=>{
- const zones=world(),{h,state}=host(zones),g=new GangWars(h);g.updateTerritoryUnderControlPercentage();
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);g.updateTerritoryUnderControlPercentage();
  expect(g.territoryUnderControlPercentage).toBeCloseTo(.6,5);
  g.addKillToProvocation(GANG.grove);g.addKillToProvocation(GANG.ballas);g.addKillToProvocation(GANG.vagos);
  expect(g.provocation).toBe(2);g.update(20);expect(g.state).toBe(WAR_STATE.notInWar);
@@ -58,7 +72,7 @@ test('three Ballas kills on foot provoke an offensive war in the player\'s zone;
  expect(g.state2===ATTACK_STATE.notified||g.timeTillNextAttack>600000).toBe(true);
 });
 test('leaving the war zone for 30 s loses the war after a warning at 10 s',()=>{
- const zones=world(),{h,state}=host(zones),g=new GangWars(h);
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);
  g.provocation=3;g.update(20);expect(g.state).toBe(WAR_STATE.preFirstWave);
  run(g,state,10200);expect(g.state).toBe(WAR_STATE.firstWave);
  state.player={x:1000,y:-1000,z:10};
@@ -66,7 +80,7 @@ test('leaving the war zone for 30 s loses the war after a warning at 10 s',()=>{
  run(g,state,20000);expect(g.state).toBe(WAR_STATE.notInWar);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_FLEE}`);expect(state.log).toContain('release:true:false');
 });
 test('a defensive war picks a Families zone by enemy turf, times out with lost strength and respect, or is won on the spot',()=>{
- const zones=world(),{h,state}=host(zones),g=new GangWars(h);g.updateTerritoryUnderControlPercentage();
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);g.updateTerritoryUnderControlPercentage();
  state.player={x:3000,y:-1000,z:10};
  g.timeTillNextAttack=100;run(g,state,200);
  // Ganton holds the Grove Street home and is never attacked; Jefferson beside Idlewood is.
@@ -84,7 +98,7 @@ test('a defensive war picks a Families zone by enemy turf, times out with lost s
  expect(g.state2).toBe(ATTACK_STATE.none);expect(zones.population![4].gangStrength[GANG.grove]).toBe(40);expect(state.log).toContain(`msg:${GANG_WAR_TEXT.GW_WON}`);
 });
 test('the radar overlay colours each gang zone by its strength-weighted gang colours and pulses the contested zone red',()=>{
- const zones=world(),{h,state}=host(zones),g=new GangWars(h);
+ const zones=world(),{h,state}=host(zones),g=unlocked(h);
  const before=g.zoneOverlays(0);
  expect(before.map(o=>o.zone.infoLabel).sort()).toEqual(['GAN','HOME','IWD','JEF','LMEX']);
  expect(before.find(o=>o.zone.infoLabel==='GAN')?.colour).toEqual([70,200,0,120]);
@@ -102,7 +116,7 @@ test('the radar overlay colours each gang zone by its strength-weighted gang col
 test('a war starts only where CanPlayerStartAGangWarHere allows, and takeovers and losses count their stats',()=>{
  const zones=world(),{h,state}=host(zones),stats:string[]=[];
  let allowed:(i:number)=>boolean=i=>i===4;h.canStartHere=i=>allowed(i);h.territoryStat=(kind,value)=>stats.push(`${kind}:${value}`);
- const g=new GangWars(h);
+ const g=unlocked(h);
  // Idlewood (info 1) is not the script's zone: provocation just resets.
  for(let i=0;i<3;i++)g.addKillToProvocation(GANG.ballas);g.update(20);
  expect(g.state).toBe(WAR_STATE.notInWar);expect(g.provocation).toBe(0);
@@ -120,14 +134,14 @@ test('a war starts only where CanPlayerStartAGangWarHere allows, and takeovers a
 
 test('a training mission holds the defensive attack\'s countdown',()=>{
  const zones=world(),{h,state}=host(zones);let training=true;h.trainingMission=()=>training;
- const g=new GangWars(h);g.timeTillNextAttack=100;run(g,state,200);
+ const g=unlocked(h);g.timeTillNextAttack=100;run(g,state,200);
  expect(g.timeTillNextAttack).toBe(100);expect(g.state2).toBe(ATTACK_STATE.none);
  training=false;run(g,state,200);expect(g.state2).toBe(ATTACK_STATE.notified);
 });
 // CHud::DrawAreaName: with gang wars active the zone name takes FillZonesWithGangColours' strength-weighted colour of
 // the zone the player stands in, when every channel is non-zero; otherwise (or with wars off) the light blue.
 test('the zone name colour is the gang colour of the zone under the player while wars are active',()=>{
- const zones=world();const {h,state}=host(zones);const g=new GangWars(h);
+ const zones=world();const {h,state}=host(zones);const g=unlocked(h);
  // Ganton, Families only: (70, 200, 0) has a zero channel, so no tint.
  state.player={x:2500,y:-1700,z:10};expect(g.zoneNameColour()).toBeUndefined();
  // Idlewood, Ballas only: (200, 0, 200) has a zero channel too, so the original keeps the light blue there as well.

@@ -4,18 +4,23 @@ import {iplForward,readWorldTags} from '../src/assets/worldTags';
 
 const tags=[{position:[10,0,1] as const,modelId:1525},{position:[10,1,1] as const,modelId:1490},{position:[100,0,1] as const,modelId:1530}];
 
+const buildings=tags.map(({position})=>{
+ const [x,y,z]=position,key=tagKey(position);
+ return {kind:'building' as const,key,tagKey:key,position:{x,y,z}};
+});
+
 test('CWorld::SprayPaintWorld adds 8 alpha to each tag in reach, and CTagManager counts a tag past 228', () => {
  const m=new NativeTagManager(tags),changes:[string,number][]=[];
- expect(m.sprayPaint([0,0,1],3,(k,a)=>changes.push([k,a]))).toBe('notFound');
- expect(m.sprayPaint([10,.5,1],1,(k,a)=>changes.push([k,a]))).toBe('discovered');
- expect(changes).toEqual([[tagKey([10,0,1]),8],[tagKey([10,1,1]),8]]);
+ expect(m.sprayPaint([0,0,1],3,buildings,(k,a)=>changes.push([k,a]))).toBe('notFound');
+ expect(m.sprayPaint([10,.5,1],1,buildings,(k,a)=>changes.push([k,a]))).toBe('discovered');
+ expect(changes).toEqual([[tagKey([10,1,1]),8],[tagKey([10,0,1]),8]]);
  const messages:unknown[]=[];
- let state='';for(let i=0;i<31;i++)state=m.sprayPaint([10,0,1],.5,(_k,_a,msg)=>{if(msg)messages.push(msg);});
+ let state='';for(let i=0;i<31;i++)state=m.sprayPaint([10,0,1],.5,buildings,(_k,_a,msg)=>{if(msg)messages.push(msg);});
  // 8 + 31 × 8 reaches 255 on the last shot; the tag counted once it passed 228.
  expect(state).toBe('painted');expect(m.alpha(tagKey([10,0,1]))).toBe(255);
  expect(messages).toEqual([{message:'TAG_ONE',tagged:1,total:3}]);expect(m.numTagged).toBe(1);expect(m.percentageTagged()).toBe(33);
  // Spraying a finished tag keeps it at 255 and is only discovered.
- expect(m.sprayPaint([10,0,1],.5,()=>{})).toBe('discovered');
+ expect(m.sprayPaint([10,0,1],.5,buildings,()=>{})).toBe('discovered');
  // Saved alphas restore.
  const restored=new NativeTagManager(tags);restored.load(m.saved());expect(restored.numTagged).toBe(1);expect(restored.alpha(tagKey([10,1,1]))).toBe(8);
  expect(ALPHA_TAGGED).toBe(228);
@@ -23,7 +28,7 @@ test('CWorld::SprayPaintWorld adds 8 alpha to each tag in reach, and CTagManager
 
 test('the last tag triggers TAG_ALL', () => {
  const m=new NativeTagManager([tags[0]]);let msg:unknown;
- for(let i=0;i<32;i++)m.sprayPaint([10,0,1],.5,(_k,_a,message)=>{if(message)msg=message;});
+ for(let i=0;i<32;i++)m.sprayPaint([10,0,1],.5,buildings,(_k,_a,message)=>{if(message)msg=message;});
  expect(msg).toEqual({message:'TAG_ALL',tagged:1,total:1});
 });
 
@@ -51,4 +56,16 @@ test('GetPercentageTaggedInArea counts only the area, truncating; SetAlphaInArea
  const changed:string[]=[];tags.setAlphaInArea(-1,-1,3,3,255,key=>changed.push(key));
  expect(changed).toHaveLength(3);expect(tags.percentageTaggedInArea(-1,-1,3,3)).toBe(100);expect(tags.numTagged).toBe(3);
  expect(tags.nearestTag(49,49,)?.position).toEqual([50,50,0]);expect(new AreaTags([]).nearestTag(0,0)).toBeUndefined();
+});
+
+test('the 15-building buffer includes ordinary scenery before filtering for tags',()=>{
+ const manager=new NativeTagManager(tags),wall=buildings[0];
+ const scenery=Array.from({length:15},(_,i)=>({kind:'building' as const,key:String(i),position:{x:10,y:0,z:1}}));
+ const ignored=(['object','dummy','lod'] as const).map(kind=>({...wall,kind}));
+ const paint=(n:number)=>manager.sprayPaint([10,0,1.5],.5,[wall,...scenery.slice(0,n),...ignored],()=>{});
+ expect(paint(15)).toBe('notFound');expect(manager.alpha(wall.key)).toBe(0);
+ expect(paint(14)).toBe('discovered');expect(manager.alpha(wall.key)).toBe(8);
+ expect(manager.sprayPaint([10,0,1.5001],.5,buildings,()=>{})).toBe('notFound');
+ expect(manager.sprayPaint([10,0,1],.5,[],()=>{})).toBe('notFound');
+ expect(manager.alpha(wall.key)).toBe(8);
 });

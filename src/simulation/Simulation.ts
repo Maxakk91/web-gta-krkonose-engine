@@ -1,7 +1,7 @@
 import { CHEATS, megaPunchBlow } from './nativeCheats';
 import {healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
 import type {MeleeFight} from '../combat/nativeDamageAnim';
-import { characterMovement, liftedCharacterCenter } from './characterMovement';
+import { characterMovement, liftedCharacterCenter, shiftedCharacterCenter, type PedPlacement } from './characterMovement';
 import { currentShapeCast } from './currentShapeCast';
 import { SimulationWorld } from './SimulationWorld';
 import { landingDamage, DEATH_RECOVERY_SECONDS } from './health';
@@ -43,6 +43,8 @@ const NATIVE_GRAVITY = 0.008;
 export const NATIVE_PLAYER_DAMAGE_MULT = Math.fround(0.33);
 
 export interface Controls { x: number; y: number; sprint: boolean; walk?: boolean; jump: boolean;
+  /** A script owns the pad during a shop or other minigame interaction. */
+  interactionPedBodies?: ReadonlySet<number>;
   forceClimb?: boolean;
   /** Preserve the pad independently of an animation's selected move state. */
   sprintInput?:boolean;sprintJustPressed?:boolean;
@@ -152,6 +154,9 @@ export class Simulation {
   /** CColStore::HasCollisionLoaded for a renderer point: whether the installed terrain window's collision covers it.
    * A host with streamed terrain answers; without one everything counts as loaded. */
   collisionLoaded?:(x:number,z:number)=>boolean;
+  /** A cutscene can replace the street under a seated player. The vehicle
+   * waits for its own area and collision, even when it is still occupied. */
+  holdVehicleForScene?:(at:Vec3,playersVehicle:boolean)=>boolean;
   readonly imported = true;
   constructor() {
     this.world.timestep = 1 / 60;
@@ -251,8 +256,23 @@ export class Simulation {
     if(this.ignoredBodyPairs.size||this.towBodyPairs.size||this.loweredForkFilters.size)this.world.step(this.hookEvents,this.physicsHooks);
     else this.world.step();
   }
-  stepWorld(){this.clearPlayerSweep();this.stepPhysics();}
-  private stepPhysics(){this.beforeWorldStep?.();this.integrateWorld();this.afterWorldStep?.();}
+  /** Physics alone, without advancing the player's game time. */
+  stepWorld(){this.clearPlayerSweep();this.stepPhysics(0);}
+  /** A seated player's body follows the vehicle. Only pedalling replaces passive stamina recovery. */
+  stepRiding(dt:number, cycling:boolean, beforeRespawn?:()=>void){
+    if(!cycling)this.handlePlayerSprintEnergy(dt);
+    this.clearPlayerSweep();
+    this.stepPhysics(dt);
+    this.advancePlayerDeath(dt,beforeRespawn);
+  }
+  private stepPhysics(dt:number){
+    this.beforeWorldStep?.();this.integrateWorld();this.afterWorldStep?.();
+    if(dt===0)return;
+    // Both locomotion paths spend the same elapsed seconds. A frozen or accelerated
+    // time-of-day clock must not change the lifetime of a pickup.
+    this.advanceClock(dt*this.clockRate());
+    if(this.player.adrenaline>0)this.player.adrenaline=Math.max(0,this.player.adrenaline-dt);
+  }
   /** Register new fixed colliders in Rapier's query broad phase before resuming a terrain hold. */
   refreshCollisionQueries(){
     const timestep=this.world.timestep;
@@ -298,7 +318,6 @@ export class Simulation {
     }
     // CTaskSimpleHitHead stands the player still until HIT_WALL ends.
     else if (this.hitHead > 0) { this.hitHead = Math.max(0, this.hitHead - dt); controls = { ...controls, x: 0, y: 0, jump: false, sprint: false, animationMotion: undefined }; }
-    this.advanceClock(dt * this.clockRate());
     this.player.previous = { ...this.player.position }; if (dt > 0) this.lastStepDt = dt;
     // The climb places the ped itself: pushes and shifts from blows or cars are not stored up to be released after it.
     // CTaskComplexInWater replaces the in-air task too: what the drop into the water measured is not carried out of it.
@@ -314,7 +333,7 @@ export class Simulation {
     else if (this.playerHeld) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; }
     else if (this.climb) { this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 }; this.stepClimb(dt, controls); }
     else this.moveCharacter(dt, controls);
-    this.stepPhysics();
+    this.stepPhysics(dt);
     const center = this.playerBody.translation();
     this.player.position = { x: center.x, y: center.y - this.playerCenterHeight, z: center.z };
     // Fallen out of the world: only far below the lowest ground (the sea floor is above -50). The earlier rule,
@@ -322,7 +341,6 @@ export class Simulation {
     // down a hillside back up to where the window had found him standing.
     if (this.player.position.y <= WORLD_FLOOR_Y) this.removeFallenPlayer();
     this.player.sprintInputHeld=sprintHeld;
-    if(this.player.adrenaline>0)this.player.adrenaline=Math.max(0,this.player.adrenaline-dt);
   }
   /** Fixed scenery uses the spatial index; teleported actors require current shape poses. */
   private shapeBlocked(position: Vec3, rotation: RAPIER.Rotation, shape: RAPIER.Shape, excluded: RAPIER.RigidBody) {
@@ -339,6 +357,25 @@ export class Simulation {
     return false;
   }
   get playerCenterHeight() { return this.player.crouched ? 0.65 : 0.9; }
+  /** Place the feet and the current stance's capsule together. Reads and casts can run before the next physics tick. */
+  placePlayerFeet(x:number,y:number,z:number) {
+    this.player.position={x,y,z};
+    this.player.previous={x,y,z};
+    const center={x,y:y+this.playerCenterHeight,z};
+    this.playerBody.setTranslation(center,true);
+    this.playerBody.setNextKinematicTranslation(center);
+    this.playerCollider.setTranslation(center);
+  }
+  /** Commit a verified floor correction without turning it into a jump or a velocity spike. */
+  alignToStreamedFloor(footY:number) {
+    const pose = {...this.playerBody.translation(), y:footY+this.playerCenterHeight};
+    this.playerBody.setTranslation(pose,true);
+    this.playerBody.setNextKinematicTranslation(pose);
+    this.playerCollider.setTranslation(pose);
+    this.player.previous.y+=footY-this.player.position.y;
+    this.player.position.y=footY;
+    this.player.verticalSpeed=0;
+  }
   private recoverPlayerFromWorld() {
     const center = this.playerBody.translation(), lifted = liftedCharacterCenter(this.world, this.playerCollider, center);
     if (lifted === undefined) return false;
@@ -370,6 +407,7 @@ export class Simulation {
   indoors?: () => boolean;
   /** CPlayerInfo::m_bDoesNotGetTired, which the host reads from the script's player info. */
   neverTired?: () => boolean;
+  taxiBoost?: () => boolean;
   toggleCrouch(): string {
     if (this.player.health <= 0) return '';
     if (!this.player.grounded) return '';
@@ -382,8 +420,8 @@ export class Simulation {
   playerHeld=false;
   /** FREEZE_CHAR_POSITION: bDontApplySpeed holds motion, including gravity, impulses and animation root motion. */
   playerFrozen=false;
-  /** Recover on the first movable frame after a script places the player by its model origin. */
-  recoverScriptedOrigin=false;
+  /** Preserve the exact placement while frozen. Only origin placements request a vertical lift. */
+  pendingPedPlacement?: PedPlacement;
   /** CPlayerInfo::m_bFireProof and CHEAT_INFINITE_HEALTH (playerWeaponProofCheat), which the host answers. */
   playerFireProof?:()=>boolean;playerWeaponProof?:()=>boolean;
   /** SurfacesInfos_c::IsSoftLanding for what the player has just come down on (landingDamage), which the host answers. */
@@ -572,10 +610,13 @@ export class Simulation {
   /** What the player's legs did on foot this step, for CStats::UpdateStatsWhenSprinting and UpdateStatsWhenRunning. */
   footMove: 'still' | 'run' | 'sprint' = 'still';
   private moveCharacter(dt: number, controls: Controls) {
-    // At a scripted origin the capsule can straddle the floor. Resolve that overlap before a sweep pushes it down.
-    if (this.recoverScriptedOrigin) {
-      this.recoverScriptedOrigin = false;
-      if (this.recoverPlayerFromWorld()) {
+    // Clear shallow floor and wall contacts before walking. Origin placements can also straddle deeper floors.
+    if (this.pendingPedPlacement && this.playerCollider.isEnabled()) {
+      const origin=this.pendingPedPlacement==='origin';
+      this.pendingPedPlacement = undefined;
+      const shift=shiftedCharacterCenter(this.world,this.playerCollider,this.playerBody.translation());
+      if(shift)this.placePlayerFeet(shift.x,shift.y-this.playerCenterHeight,shift.z);
+      else if (origin && this.recoverPlayerFromWorld()) {
         this.playerCollider.setTranslation(this.playerBody.translation());
         return;
       }
@@ -730,7 +771,14 @@ export class Simulation {
     if (wasGrounded) { const carry = this.carrySpeed(); if (carry) { requested.x += carry.x * dt; requested.z += carry.z * dt; carryY = Math.max(0, carry.y) * dt; } }
     this.releaseExitIgnored();
     const ignoredBody = this.exitIgnored?.body.handle;
-    const pushing = this.pushingBodies, filter = pushing.size || ignoredBody !== undefined ? (collider: RAPIER.Collider) => { const parent = collider.parent(); return !parent || !pushing.has(parent.handle) && parent.handle !== ignoredBody; } : undefined;
+    // Rapier can transfer a walking capsule's velocity to a stationary one during the gravity sweep.
+    // Keep the walker blocked by the player, but don't let it carry the player out of a scripted interaction.
+    const walkers = wasGrounded && requested.x === 0 && requested.z === 0 && !launched ? controls.interactionPedBodies : undefined;
+    const pushing = this.pushingBodies;
+    const filter = walkers?.size || pushing.size || ignoredBody !== undefined ? (collider: RAPIER.Collider) => {
+      const parent = collider.parent();
+      return !parent || !pushing.has(parent.handle) && parent.handle !== ignoredBody && !walkers?.has(parent.handle);
+    } : undefined;
     const resolved = characterMovement(this.character, this.playerCollider, { x: requested.x, y: this.player.verticalSpeed * dt + carryY, z: requested.z }, filter);
     pushing.clear();
     this.lastMove = { hits: [...resolved.hits], velocity: { x: dt > 0 ? requested.x / dt : 0, z: dt > 0 ? requested.z / dt : 0 } };
@@ -809,7 +857,7 @@ export class Simulation {
   flushPlayerTasks() {
     // CPed::Teleport clears the old collision entity and move speed before rejoining the world.
     this.clearPlayerSweep();
-    this.recoverScriptedOrigin = false;
+    this.pendingPedPlacement = undefined;
     this.climb = undefined; this.jumpGlide = undefined; this.hitHead = 0; this.fall = { minVz: 0, falling: false };
     this.player.verticalSpeed = 0; this.player.jumpMomentum = { x: 0, z: 0 }; this.collisionPush = { x: 0, z: 0 }; this.collisionShift = { x: 0, z: 0 };
     const gettingUp = this.player.health > 0 && this.knockdown > 0;

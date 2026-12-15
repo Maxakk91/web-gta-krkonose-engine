@@ -3,6 +3,7 @@
  * and say which button only in a help box, often only the first time. A script reads a button only while it waits on
  * one (nothing reads the pad in free roam), so a button just read is one the player needs: the touch controls put up
  * the button that presses it when it is one they show only on call. */
+import type {ScmMenu} from '../engine/ScmMenus';
 import {BUTTON} from '../engine/ScmPads';
 
 /** When each pad button was last read, from the scripts' running counts (ScmPads.reads). */
@@ -18,6 +19,19 @@ export class ScriptButtonReads {
   }
   return recent;
  }
+}
+
+/** An interactive menu consumes the pad itself. A preview can instead draw a
+ * read-only price row while its script polls cross and triangle directly.
+ * A passive display alone must never displace the player's controls. */
+export function touchMenuActions(menu:Pick<ScmMenu,'interactive'|'type'>|undefined,read:ReadonlySet<number>,held:boolean):string[]{
+ if(!menu)return [];
+ if(menu.interactive[0])return ['MENU_UP','MENU_DOWN',...menu.type===1?['MENU_LEFT','MENU_RIGHT']:[],'MENU_BACK','MENU_SELECT'];
+ if(!held)return [];
+ const actions:string[]=[];
+ if(read.has(BUTTON.triangle))actions.push('MENU_BACK');
+ if(read.has(BUTTON.cross))actions.push('MENU_SELECT');
+ return actions;
 }
 
 /** The touch buttons, by their action, for the pad buttons a script has just read that the controls show only on call.

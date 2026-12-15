@@ -104,8 +104,12 @@ const BINDINGS:readonly (readonly [PadAction,readonly string[]])[]=[
  ['VEHICLE_TURRETLEFT',['Numpad4']],['VEHICLE_TURRETRIGHT',['Numpad6']],['VEHICLE_TURRETUP',['Numpad2']],['VEHICLE_TURRETDOWN',['Numpad8']],
 ];
 /** The actions whose browser keys are down. */
-export function heldPadActions(down:(code:string)=>boolean):PadAction[]{
+export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAction[]{
  const out:PadAction[]=[];
- for(const [action,codes] of BINDINGS)if(codes.some(down))out.push(action);
+ for(const [action,codes] of BINDINGS){
+  if(cycling&&(action==='VEHICLE_ACCELERATE'||action==='VEHICLE_BRAKE')){
+   if(down(action==='VEHICLE_ACCELERATE'?'KeyW':'KeyS'))out.push(action);
+  }else if(codes.some(down))out.push(action);
+ }
  return out;
 }

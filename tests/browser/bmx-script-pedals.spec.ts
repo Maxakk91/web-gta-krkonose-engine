@@ -50,24 +50,32 @@ test('scripted BMX riders apply ordinary and racing bursts only with rear tracti
     const request=bike.autopilotInput(),burst=request?.native?.bmxPedalBurst;
     const speed=()=>{const v=body.linvel();return Math.hypot(v.x,v.z);};
     body.setLinvel({x:0,y:0,z:0},true);
-    bike.beforeStep(dt,request);
+    // Isolate the base drive from the bonus using the same grounded bike.
+    // Neither force has traction while airborne. Hold the fork straight for
+    // these comparisons so turning into the front contact cannot change
+    // the measured longitudinal impulse. Resume normal steering below.
+    const straight={...request,steer:0};
+    bike.beforeStep(dt,{...straight,native:{...request.native,bmxPedalBurst:undefined}});
+    const baseSpeed=speed();
+    body.setLinvel({x:0,y:0,z:0},true);
+    bike.beforeStep(dt,straight);
     const coefficient=bike.pedalCoefficient,groundSpeed=speed();
     const overspeed=assets.handling.maxFlatVelocity*50*1.1;
     body.setLinvel({x:0,y:0,z:-overspeed},true);
-    bike.beforeStep(dt,request);
+    bike.beforeStep(dt,straight);
     const retainedOverspeed=speed();
 
     body.setTranslation({...position,y:position.y+1},true);
     body.setLinvel({x:0,y:0,z:0},true);
     bike.pedalCoefficient=0;
-    bike.beforeStep(dt,request);
+    bike.beforeStep(dt,straight);
     const airSpeed=speed();
 
     body.setTranslation(position,true);
     body.setRotation(rotation,true);
     body.setLinvel({x:0,y:0,z:0},true);
     bike.useCarCheats=true;
-    bike.beforeStep(dt,request);
+    bike.beforeStep(dt,straight);
     const improvedSpeed=speed();
     bike.useCarCheats=false;
     body.setLinvel({x:0,y:0,z:0},true);
@@ -76,20 +84,23 @@ test('scripted BMX riders apply ordinary and racing bursts only with rear tracti
     const advanced=body.translation().z<position.z-1,decayed=bike.pedalCoefficient<coefficient;
     seated=false;
     tick();
-    results.push({mode,kind,burst,coefficient,groundSpeed,overspeed,retainedOverspeed,airSpeed,improvedSpeed,sprint,advanced,decayed,abandoned:bike.pedalCoefficient});
+    results.push({mode,kind,burst,coefficient,baseSpeed,groundSpeed,overspeed,retainedOverspeed,airSpeed,improvedSpeed,sprint,advanced,decayed,abandoned:bike.pedalCoefficient});
    }finally{bike.dispose();sim.dispose();}
   }
   return results;
  });
+ console.log('Script bursts',JSON.stringify(runs));
  expect(runs.map(run=>run.kind)).toEqual(['gotoCoordsStraight','gotoCoords','gotoCoordsRacing']);
  for(const run of runs){
   const burst=run.mode===3?15:10;
   expect(run.burst,JSON.stringify(run)).toBe(burst);
   expect(run.coefficient).toBe(Math.fround(burst-Math.fround(.02)));
-  expect(run.groundSpeed).toBeGreaterThan(run.airSpeed+.1);
+  expect(run.airSpeed).toBe(0);
+  expect(run.baseSpeed).toBeGreaterThan(0);
+  expect(run.groundSpeed).toBeGreaterThan(run.baseSpeed+.1);
   // The next drivetrain step must leave the momentum the rear-wheel pedal force built above the flat-speed limit.
   expect(run.retainedOverspeed).toBeGreaterThan(run.overspeed-.05);
-  expect(run.improvedSpeed-run.airSpeed).toBeCloseTo((run.groundSpeed-run.airSpeed)*1.25,5);
+  expect(run.improvedSpeed-run.baseSpeed).toBeCloseTo((run.groundSpeed-run.baseSpeed)*1.25,5);
   expect(run.sprint).toBe(true);
   expect(run.advanced).toBe(true);
   expect(run.decayed).toBe(true);

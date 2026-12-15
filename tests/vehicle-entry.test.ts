@@ -1,11 +1,34 @@
-import { expect, test } from 'vitest';
-import { approachStall, nextEntryPhase } from '../src/vehicle/entry';
+import { beforeAll, expect, test, vi } from 'vitest';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { VehicleAnimationLibrary } from '../src/assets/vehicleAnimations';
+import { CarEntry } from '../src/simulation/CarEntry';
+import { Simulation } from '../src/simulation/Simulation';
+import type { WorldCar } from '../src/simulation/WorldCar';
+import { approachStall } from '../src/vehicle/entry';
 
-test('driver sequence inserts pullout only when jacking', () => {
-  expect(nextEntryPhase('open', true)).toBe('pullout');
-  expect(nextEntryPhase('open', false)).toBe('getIn');
-  expect(nextEntryPhase('getIn', false)).toBe('closeInside');
-  expect(nextEntryPhase('shuffle', false)).toBe('seated');
+beforeAll(async () => { await RAPIER.init(); });
+
+test.each([false, true])('forced exit before clips load checks both seat offsets, left blocked = %s', blocked => {
+  const sim = new Simulation();
+  try {
+    const entry = new CarEntry(sim, new VehicleAnimationLibrary('unloaded:'));
+    const frame = {x: .5, y: .8, z: 0};
+    const body = sim.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(5, .5, 5).setTranslation(0, -.5, 0));
+    if (blocked) sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1, 2, 1).setTranslation(-1.45, 2, 0));
+    sim.world.step();
+    const setPedOut = vi.fn();
+    const car = {
+      occupied: true, animGroup: {first: 0, second: 0, flags: 0}, seat: () => frame, heading: () => 0, setPedOut,
+      car: {body, nativeFramePosition: () => frame},
+      worldPoint: (point: typeof frame) => point,
+      assets: {handling: {values: {seatOffset: .7}}},
+    } as unknown as WorldCar;
+    entry.abandon(car);
+    expect(setPedOut).toHaveBeenCalledWith({x: blocked ? 1.2 : -1.2, y: expect.closeTo(.03), z: 0}, 0);
+  } finally {
+    sim.dispose();
+  }
 });
 
 test('the approach stall clock runs on the ground only: a jump the enter press came in is not a blocked door', () => {

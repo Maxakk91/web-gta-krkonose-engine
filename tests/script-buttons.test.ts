@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {BUTTON} from '../src/engine/ScmPads';
-import {ScriptButtonReads,touchActionsForReads} from '../src/input/scriptButtons';
+import {ScriptButtonReads,touchActionsForReads,touchMenuActions} from '../src/input/scriptButtons';
 
 test('a button counts as wanted while a script reads it, and for half a second after',()=>{
  const reads=new ScriptButtonReads(),counts=new Array(20).fill(0);
@@ -41,4 +41,16 @@ test('a rhythm game reading the left stick while CJ is held puts up the port’s
  expect(touchActionsForReads(stick,{inVehicle:false,menu:false,asked:[],held:false})).toEqual([]);
  expect(touchActionsForReads(stick,{inVehicle:true,menu:false,asked:[],held:true})).toEqual([]);
  expect(touchActionsForReads(stick,{inVehicle:false,menu:true,asked:[],held:true})).toEqual([]);
+});
+
+test('a read-only price row uses the script decision buttons until the preview finishes',()=>{
+ const preview={type:0,interactive:[false,true] as [boolean,boolean]};
+ const both=new Set([BUTTON.cross,BUTTON.triangle]);
+ expect(touchMenuActions(preview,both,true)).toEqual(['MENU_BACK','MENU_SELECT']);
+ expect(touchMenuActions(preview,new Set([BUTTON.triangle]),true)).toEqual(['MENU_BACK']);
+ expect(touchMenuActions(preview,new Set([BUTTON.cross]),true)).toEqual(['MENU_SELECT']);
+ expect(touchMenuActions(preview,new Set(),true)).toEqual([]);
+ expect(touchMenuActions(preview,both,false)).toEqual([]);
+ expect(touchMenuActions(undefined,both,true)).toEqual([]);
+ expect(touchMenuActions({type:0,interactive:[true,true]},new Set(),true)).toEqual(['MENU_UP','MENU_DOWN','MENU_BACK','MENU_SELECT']);
 });

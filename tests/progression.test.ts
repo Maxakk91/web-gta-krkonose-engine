@@ -8,10 +8,10 @@ import {readWeaponData} from '../src/weapons/weaponData';
 import {NativeDrivingTraining} from '../src/simulation/nativeDrivingTraining';
 import {readActionReactionStats} from '../src/simulation/nativeStatReactions';
 import {ScmGameState,STAT_CITY_UNLOCKED,STAT_FLYING_SKILL,STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION} from '../src/engine/ScmGameState';
-import {captureIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
+import {captureIntroCheckpoint,readIntroCheckpoint,restoreIntroCheckpoint} from '../src/simulation/introCheckpoint';
 import {readFlightSchoolLayout,readFlightSchoolProgress,writeFlightSchoolProgress} from '../src/assets/scmFlightSchool';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
-import {BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
+import {BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH,BLIP_DISPLAY_BLIPONLY} from '../src/engine/ScmRadar';
 import {ScmThread} from '../src/engine/ScmThread';
 import {readScmHeader,decodeScmInstructions} from '../src/assets/scm';
 beforeAll(async()=>{await RAPIER.init();});
@@ -603,3 +603,289 @@ test("the safehouse garages' kept cars (CGarages::aCarsInSafeHouse) go into the 
  const data=JSON.parse(raw);data.storedCars[0][1].model=-1;data.storedCars[0][2]={junk:true};raw=JSON.stringify(data);
  expect(new Progression(new WeaponInventory(),sim,storage).storedCars[0]).toEqual([null,null,null,null]);
 }finally{sim.dispose();}});
+
+test('only permanent rewards survive save, early autosave and a new script runtime',()=>{
+ const sim=new Simulation();
+ try{
+  for(const earned of ['stamina','fire','reload','taxi','pimp','all','none']){
+   let raw:string|null=null;
+   const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+   const fresh=()=>new Progression(new WeaponInventory(),sim,storage);
+   const source=fresh(),a=new ScmRuntime(new Uint8Array(8192));
+   source.bindMissionRewards(a);
+   const on=(name:string)=>earned==='all'||earned===name;
+   Object.assign(a.game.playerInfo,{doesNotGetTired:on('stamina'),fireProof:on('fire'),fastReload:on('reload'),maxArmour:150});
+   a.game.cheats.set(91,on('taxi'));a.game.cheats.set(90,on('pimp'));a.game.cheats.set(28,true);
+   new DataView(a.scriptSpace.buffer).setInt32(1488*4,1,true);
+   expect(source.save()).toBe(true);
+   expect(fresh().save()).toBe(true);
+   const b=new ScmRuntime(new Uint8Array(8192));
+   fresh().bindMissionRewards(b);
+   expect(b.game.playerInfo).toMatchObject({doesNotGetTired:on('stamina'),fireProof:on('fire'),fastReload:on('reload'),maxArmour:150});
+   expect([91,90,28].map(i=>b.game.cheats.isActive(i))).toEqual([on('taxi'),on('pimp'),false]);
+   expect(new DataView(b.scriptSpace.buffer).getInt32(1488*4,true)).toBe(1);
+   raw=JSON.stringify({...JSON.parse(raw!),rewards:{fireProof:1,taxiBoost:'true',pimp:{},doesNotGetTired:[],fastReload:-1}});
+   const c=new ScmRuntime(new Uint8Array(8192));
+   fresh().bindMissionRewards(c);
+   expect(c.game.cheats.count).toBe(0);
+   expect(c.game.playerInfo).toMatchObject({doesNotGetTired:false,fireProof:false,fastReload:false,maxArmour:150});
+  }
+ }finally{sim.dispose();}
+});
+
+test('a balance the reader cannot restore must not replace the last valid save',()=>{
+ const sim=new Simulation();let raw:string|null=null;
+ const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
+ try{
+  const p=new Progression(new WeaponInventory(),sim,storage);
+  for(const money of [-9999999,999999999]){
+   sim.money=money;
+   expect(p.save()).toBe(true);
+   const saved=raw;
+   for(const invalid of [-10000000,1000000000,1.25,NaN,Infinity]){
+    sim.money=invalid;
+    expect(p.save()).toBe(false);expect(raw).toBe(saved);
+   }
+   new Progression(new WeaponInventory(),sim,storage);
+   expect(sim.money).toBe(money);
+  }
+ }finally{sim.dispose();}
+});
+
+test('answered calls recreate pending contacts, keep completed races closed and restore gym access',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ for(const race of ['not called','invited','lost','won']){
+  const {runtime}=ScmRuntime.load(bytes),g=new DataView(runtime.scriptSpace.buffer);
+  const flags=[116,5368,5372,5388,5392,5396,5488];
+  if(race!=='not called')flags.push(5376);
+  if(race==='lost')flags.push(7384,5484);
+  if(race==='won')flags.push(1828);
+  for(const [offset,value] of [[260,3],[1792,2],[1808,7],[1816,1],[1820,4]])g.setInt32(offset,value,true);
+  for(const offset of flags)g.setInt32(offset,1,true);
+  const stats=runtime.game.stats;
+  stats.set(STAT_MISSIONS_PASSED,14);stats.set(STAT_PROGRESS_MADE,14);stats.set(STAT_RESPECT_MISSION,60);
+  const saved=captureIntroCheckpoint(runtime,true)!;
+  expect(saved).toMatchObject({stage:9,smoke:1,loc:4});
+  const sanitized=readIntroCheckpoint({...saved,flags:[...saved.flags!,'madeUp',99999,'gymTour']});
+  expect(sanitized).toEqual(saved);
+  const {runtime:loaded}=ScmRuntime.load(bytes),view=new DataView(loaded.scriptSpace.buffer);
+  view.setInt32(1776,12,true);view.setInt32(1788,17,true);
+  restoreIntroCheckpoint(loaded,sanitized!);
+  for(const offset of flags)expect(view.getInt32(offset,true),String(offset)).toBe(1);
+  const hasThread=(entry:number)=>loaded.active.some(({thread})=>thread.ip===entry);
+  const {radar}=loaded.game;
+  const marker=(offset:number)=>radar.traces[radar.index(view.getInt32(offset,true))];
+  expect(hasThread(62883)).toBe(true);
+  expect(marker(1752)).toMatchObject({sprite:12,display:BLIP_DISPLAY_BOTH,tracking:true});
+  expect(hasThread(64441)).toBe(race==='invited'||race==='lost');
+  if(hasThread(64441))expect(marker(1760)).toMatchObject({sprite:17,display:BLIP_DISPLAY_BLIPONLY,tracking:true});
+  else expect(view.getInt32(1760,true)).toBe(0);
+  for(const offset of [488,10520,10524])expect(marker(offset)).toMatchObject({sprite:54,shortRange:true,display:BLIP_DISPLAY_BLIPONLY});
+  expect(captureIntroCheckpoint(loaded,true)).toEqual(saved);
+  g.setInt32(1828,2,true);expect(captureIntroCheckpoint(runtime,true)).toBeUndefined();
+ }
+ expect(readIntroCheckpoint({stage:2,tutorial:3,passes:2,progress:2,respect:6,
+  flags:['raceWon','runningDogFailed','crashContact','gymTour','call19']})?.flags).toEqual(['call19']);
+});
+
+test('a checkpoint preserves collection awards independently of pickup counts and reconstructs their unlocks',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ for(const offset of [0,6064,6068,6072,6076]){
+  const {runtime}=ScmRuntime.load(file),g=new DataView(runtime.scriptSpace.buffer);
+  for(const [i,n] of [[65,3],[448,2],[452,1]])g.setInt32(i*4,n,true);
+  if(offset)g.setInt32(offset,1,true);
+  const stats=runtime.game.stats;
+  stats.set(STAT_MISSIONS_PASSED,3);stats.set(STAT_PROGRESS_MADE,offset?4:3);stats.set(STAT_RESPECT_MISSION,9);
+  const checkpoint=captureIntroCheckpoint(runtime,true)!;
+  const {runtime:next}=ScmRuntime.load(file);
+  restoreIntroCheckpoint(next,checkpoint);
+  const restored=new DataView(next.scriptSpace.buffer);
+  for(const key of [6064,6068,6072,6076])expect(restored.getInt32(key,true)).toBe(Number(key===offset));
+  expect(captureIntroCheckpoint(next,true)).toEqual(checkpoint);
+  const start={6068:85927,6072:86107,6076:86294}[offset];
+  if(start)for(const {parameters} of decodeScmInstructions(file,start,start+108)){
+   const handle=restored.getInt32(Number(parameters[6].value),true);
+   expect(next.game.pickups.at(handle)?.model).toBe(parameters[0].value);
+  }
+ }
+});
+
+test('a save across midnight commits visit history once and never commits a failed write',()=>{
+ const sim=new Simulation();
+ let raw='',full=true;
+ const storage={getItem:()=>raw||null,setItem:(_:string,v:string)=>{if(full)throw Error('Storage full');raw=v;}};
+ try{
+  const first=new Progression(new WeaponInventory(),sim,storage),game=new ScmGameState();
+  first.bindHistoryStats(game.stats);
+  const visitIds=[133,134,135,136];
+  const values=(g:ScmGameState)=>visitIds.map(id=>g.stats.get(id));
+  visitIds.forEach((id,i)=>game.stats.set(id,[3,17,5,8][i]));
+  const checkpoint={location:{x:1,y:2,z:3,heading:0,timeMinutes:240},daysPassed:1};
+  expect(first.save(checkpoint)).toBe(false);
+  expect(values(game)).toEqual([3,17,5,8]);
+  full=false;
+  expect(first.save(checkpoint)).toBe(true);
+  expect(values(game)).toEqual([3,18,5,9]);
+  expect(first.save()).toBe(true);
+  const restored=new Progression(new WeaponInventory(),sim,storage),next=new ScmGameState();
+  restored.bindHistoryStats(next.stats);
+  expect(values(next)).toEqual([3,18,5,9]);
+  next.stats.increment(135,1);
+  expect(values(next)).toEqual([3,18,6,9]);
+ }finally{sim.dispose();}
+});
+
+test('early CRASH passes survive saving, including pending calls and the moved Sweet marker',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ for(const crash of [1,2])for(const call of [0,1]){
+  const {runtime}=ScmRuntime.load(bytes),g=new DataView(runtime.scriptSpace.buffer);
+  for(const [offset,value] of [[260,3],[1792,2],[1808,7],[1816,1],[1820,2],[1824,crash],
+   [5372,1],[5384,call],[204,1],[1624,call?0:1]])g.setInt32(offset,value,true);
+  runtime.game.stats.set(STAT_MISSIONS_PASSED,12+crash);
+  runtime.game.stats.set(STAT_PROGRESS_MADE,12+crash);
+  runtime.game.stats.set(STAT_RESPECT_MISSION,46);
+  const checkpoint=captureIntroCheckpoint(runtime,true);
+  expect(checkpoint).toMatchObject({stage:9,crash,passes:12+crash});
+  const {runtime:loaded}=ScmRuntime.load(bytes),view=new DataView(loaded.scriptSpace.buffer);
+  view.setInt32(1776,12,true);view.setInt32(1768,11,true);view.setInt32(1624,32,true);
+  restoreIntroCheckpoint(loaded,readIntroCheckpoint(JSON.parse(JSON.stringify(checkpoint)))!);
+  const hasThread=(entry:number)=>loaded.active.some(({thread})=>thread.ip===entry);
+  const {radar}=loaded.game;
+  const marker=(offset:number)=>radar.traces[radar.index(view.getInt32(offset,true))];
+  expect([1824,5372,5384,204,1624].map(offset=>view.getInt32(offset,true))).toEqual([crash,1,call,1,call?32:33]);
+  expect(hasThread(62883)).toBe(crash===1);
+  if(crash===1)expect(marker(1752)).toMatchObject({sprite:12,tracking:true});
+  else expect(view.getInt32(1752,true)).toBe(0);
+  expect(hasThread(62069)).toBe(true);
+  if(call)expect(marker(1740)).toMatchObject({sprite:11,tracking:true,shortRange:false,position:{
+   x:expect.closeTo(1365.25),y:expect.closeTo(-1280.12),z:expect.closeTo(12.547)}});
+  else expect(view.getInt32(1740,true)).toBe(0);
+  expect(captureIntroCheckpoint(loaded,true)).toEqual(checkpoint);
+  for(const invalid of [{crash:3},{crash:0},{loc:1},{passes:12},{progress:12}]){
+   expect(readIntroCheckpoint({...checkpoint,...invalid})).toBeUndefined();
+  }
+ }
+});
+
+test.each([
+ {stage:1,smoke:0,loc:0,crash:0,drive:0,respect:3,keep:[6056]},
+ {stage:6,smoke:0,loc:0,crash:0,drive:1,respect:21,keep:[10820]},
+ {stage:6,smoke:0,loc:0,crash:0,drive:2,respect:21,keep:[10820]},
+ {stage:7,smoke:1,loc:1,crash:0,drive:0,respect:35,keep:[11520,27608]},
+ {stage:9,smoke:1,loc:2,crash:1,drive:0,respect:46,keep:[11520,9652,9656,26812]},
+])('retry state survives a save only for open missions at stage $stage, drive $drive',({stage,smoke,loc,crash,drive,respect,keep})=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {runtime}=ScmRuntime.load(bytes),g=new DataView(runtime.scriptSpace.buffer),count=stage+smoke+loc+crash;
+ const retry=[6056,9652,9656,10820,11520,21152,26812,27608];
+ for(const [offset,value] of [[260,3],[1792,Math.min(stage,2)],[1808,Math.max(0,stage-2)],[1816,smoke],
+  [1820,loc],[1824,crash],[5372,crash],[5384,crash],[10816,drive||2]])g.setInt32(offset,value,true);
+ for(const offset of retry)g.setInt32(offset,1,true);
+ const stats=runtime.game.stats;
+ stats.set(STAT_MISSIONS_PASSED,count);stats.set(STAT_PROGRESS_MADE,count);stats.set(STAT_RESPECT_MISSION,respect);
+ const saved=readIntroCheckpoint(JSON.parse(JSON.stringify(captureIntroCheckpoint(runtime,true))));
+ expect(saved).toBeDefined();
+ for(const invalid of [0,3,-1,1.5,'1',null]){
+  const sanitized=readIntroCheckpoint({...saved,ogLocDrive:invalid})!;
+  expect(sanitized.ogLocDrive).toBeUndefined();
+  expect(sanitized.flags??[]).not.toContain('ogLocSkipHelp');
+ }
+ const {runtime:next}=ScmRuntime.load(bytes);
+ restoreIntroCheckpoint(next,saved!);
+ const restored=new DataView(next.scriptSpace.buffer);
+ for(const offset of retry)expect(restored.getInt32(offset,true),String(offset)).toBe(Number(keep.includes(offset)));
+ expect(restored.getInt32(10816,true)).toBe(drive);
+ expect(next.game.stats.get(STAT_MISSIONS_PASSED)).toBe(count);
+});
+
+test('restored INTRO2 and CRASH4 offer only the scenes reached on an earlier attempt',()=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {missions}=readScmHeader(bytes);
+ for(const [mission,from,end,label,flag] of [
+  [12,482577,482602,-6566,'ryderFailed'],
+  [21,679835,679860,-2100,'dobermanIntro'],
+  [21,683035,683060,-4675,'dobermanTurf'],
+ ] as const)for(const seen of [false,true]){
+  const {runtime}=ScmRuntime.load(bytes);
+  const flags=mission===12?[]:['crashContact','dobermanCall',...(flag==='dobermanTurf'?['dobermanIntro']:[])];
+  if(seen)flags.push(flag);
+  const saved=readIntroCheckpoint({tutorial:3,flags,...(mission===12?{passes:1,progress:1,respect:3}:
+   {stage:9,smoke:1,loc:2,crash:1,passes:13,progress:13,respect:46})})!;
+  restoreIntroCheckpoint(runtime,saved);
+  runtime.loadAndLaunchMission(mission);
+  const thread=runtime.active[0].thread,base=thread.base-missions[mission].start;
+  // Stop at the join of the two real branches, before scene creation.
+  runtime.scriptSpace.set([1,0,4,0],base+end);
+  thread.ip=base+from;
+  expect(thread.run(0)).toBe('waiting');
+  expect(thread.sceneSkipIp).toBe(seen?label:undefined);
+  expect(runtime.game.stats.get(STAT_MISSIONS_PASSED)).toBe(saved.passes);
+ }
+});
+
+test.each([0,1,2])('OG Loc drive %i restores only its earned trip destination on a retry',drive=>{
+ const bytes=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const offers:number[][]=[];
+ const {runtime,header}=ScmRuntime.load(bytes,{fade(){},
+  setUpSkipForSpecificVehicle:(x,y,z,h,id)=>offers.push([1,x,y,id]),
+  setUpSkipForVehicleFinishedByScript:(x,y,z,h,id)=>offers.push([2,x,y,id])});
+ const saved=readIntroCheckpoint({stage:6,tutorial:3,passes:6,progress:6,respect:21,ogLocDrive:drive,flags:['ogLocSkipHelp']})!;
+ restoreIntroCheckpoint(runtime,saved);
+ runtime.loadAndLaunchMission(27);
+ const thread=runtime.active[0].thread,base=thread.base-header.missions[27].start;
+ thread.locals.setInt32(37*4,135,true);
+ runtime.scriptSpace.set([1,0,4,0],base+853679);
+ thread.ip=base+853498;
+ expect(thread.run(0)).toBe('waiting');
+ expect(offers).toEqual(drive===0?[]:drive===1?[[1,Math.fround(1526.9),-1654.5,135]]:[[2,Math.fround(2453.8),-1305,135]]);
+ expect(runtime.game.stats.get(STAT_MISSIONS_PASSED)).toBe(6);
+});
+
+test('save slots use the last passed mission when two routes reach identical branch counters',()=>{
+ const sim=new Simulation(),records=new Map<string,string>();
+ const storage={getItem:(key:string)=>records.get(key)??null,setItem:(key:string,value:string)=>{records.set(key,value);}};
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ try{
+  const profile=new Progression(new WeaponInventory(),sim,storage,true,true);
+  // Either Drive-By or Running Dog can be last. A subsequent failed
+  // attempt should count without changing which mission was passed.
+  for(const [i,pass,key] of [[0,592400,'SWEET_4'],[1,895444,'SMOKE_2']] as const){
+   const {runtime:r}=ScmRuntime.load(file);
+   const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset);
+   for(const [at,value] of [[260,3],[1792,2],[1808,5],[1816,2]])globals.setInt32(at,value,true);
+   r.game.stats.set(147,8);r.game.stats.set(0,9);r.game.stats.set(224,35);r.game.stats.set(146,10);
+   r.start(0,[],{space:Uint8Array.from([...file.slice(pass,pass+11),...file.slice(478791,478793),0x4e,0])}).thread.run(0,10);
+   const intro=captureIntroCheckpoint(r,true);
+   expect(intro).toMatchObject({stage:7,smoke:2,passes:9,attempts:11,lastPassed:key});
+   expect(profile.save({location:{x:1,y:2,z:3,heading:0,timeMinutes:600,intro}},profile.checkpointSlots()![i])).toBe(true);
+   const loaded=new Progression(new WeaponInventory(),sim,storage,false,true,i+1);
+   const {runtime:next}=ScmRuntime.load(file);
+   restoreIntroCheckpoint(next,loaded.savedLocation!.intro!);
+   expect(next.game.stats.get(146)).toBe(11);
+   expect(next.game.missionPassedKey).toBe(key);
+   expect(next.game.stats.get(147)).toBe(9);
+   expect(captureIntroCheckpoint(next,true)).toEqual(intro);
+  }
+  expect(profile.checkpointSlots()?.slice(0,2).map(slot=>slot.mission)).toEqual(['Drive-By','Running Dog']);
+ }finally{sim.dispose();}
+});
+
+test('untrusted or premature mission names and invalid attempt counts cannot change the story',()=>{
+ const intro={stage:2,passes:2,progress:2,respect:6,tutorial:3};
+ for(const lastPassed of ['SWEET_1','BCRASH1','CESAR_1','__proto__',7,null]){
+  expect(readIntroCheckpoint({...intro,lastPassed,attempts:-1})).toEqual(intro);
+ }
+ expect(readIntroCheckpoint({...intro,lastPassed:'INTRO_2',attempts:2.5})).toEqual({...intro,lastPassed:'INTRO_2'});
+});
+
+test('discarded story data leaves a visible location-only checkpoint warning',()=>{
+ const sim=new Simulation();
+ try{
+  const intro={stage:2,passes:2,progress:2,respect:6,tutorial:3};
+  const load=(fields:object)=>new Progression(new WeaponInventory(),sim,{
+   getItem:()=>JSON.stringify({version:1,savedLocation:{x:5,y:4,z:3,heading:0,timeMinutes:600,...fields}}),setItem(){},
+  }).savedLocation!;
+  expect(load({intro:{...intro,stage:44}})).toMatchObject({storyUnavailable:true,x:5});
+  expect(load({intro,storyUnavailable:true}).storyUnavailable).toBeUndefined();
+  expect(load({}).storyUnavailable).toBeUndefined();
+ }finally{sim.dispose();}
+});

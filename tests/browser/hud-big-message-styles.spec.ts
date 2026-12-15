@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** CHud's other big-message styles: the script's queue hands the front of each style over every frame. The mission title
  * (STYLE_BOTTOM_RIGHT) runs its own clock past its queue time, then fades and goes; the odd-job title
@@ -23,4 +23,66 @@ test('the mission title and the odd-job styles draw from the script’s big-mess
  await expect(title).toBeHidden({timeout:60000});
  await expect(oddJob).toBeVisible();
  expect(errors).toEqual([]);
+});
+
+async function resultHud(page:Page){
+ // Keep the menu DOM, stylesheet and fonts. The two HUD clocks stay fixed across view changes.
+ await page.route('**/src/main.ts*',route=>route.fulfill({contentType:'application/javascript',body:''}));
+ await page.goto('/');
+ await page.evaluate(async()=>{
+  const style='/src/style.css',module='/src/ui/Hud.ts';
+  await import(/* @vite-ignore */ style);
+  const {Hud}=await import(/* @vite-ignore */ module);
+  const hud=(window as any).__resultHUD=new Hud(document.querySelector('#app'),document.createElement('canvas'),document.querySelector('#game-menu'));
+  hud.setMenu(false);
+  await document.fonts.load('700 40px Unifraktur');
+ });
+}
+
+test('a simultaneous mission result stays clear when a visible death or arrest message rotates',async({page})=>{
+ await resultHud(page);
+ for(const label of ['wasted','busted']){
+  await page.setViewportSize({width:844,height:390});
+  await page.evaluate(label=>{
+   const h=(window as any).__resultHUD;
+   h.bigMessage('mission failed!','',5000);
+   h.whiteMiddleMessage(label,4000);
+  },label);
+  for(const [width,height] of [[844,390],[390,844],[568,320],[1440,900]]){
+   await page.setViewportSize({width,height});
+   await expect.poll(()=>page.evaluate(()=>{
+    const hud=(window as any).__resultHUD.element;
+    const status=hud.querySelector('.white-middle-message').getBoundingClientRect();
+    const result=hud.querySelector('.big-message b').getBoundingClientRect();
+    return status.height>0&&result.height>0&&Math.abs(status.height-1.25*16*2.1*innerHeight/448)<1&&
+     status.bottom+6<=result.top&&status.left>=0&&status.right<=innerWidth&&result.bottom<=innerHeight;
+   })).toBe(true);
+  }
+ }
+});
+
+test('mission rewards keep their own lines on phones and desktop',async({page})=>{
+ await resultHud(page);
+ for(const key of ['M_PASSR','M_PASSS']){
+  const lines=await page.evaluate(async key=>{
+   const module='/src/assets/gxt.ts';
+   const {loadNativeText,gxtHudText}=await import(/* @vite-ignore */ module);
+   const text=await loadNativeText(new URL('/play/world/',location.href).href);
+   const title=gxtHudText(text.get(key).replace('~1~','500'));
+   (window as any).__resultHUD.bigMessage(title);
+   return title.split('\n').length;
+  },key);
+  expect(lines).toBe(key==='M_PASSR'?2:3);
+  for(const [width,height] of [[844,390],[320,568],[1440,900]]){
+   await page.setViewportSize({width,height});
+   const layout=await page.locator('.big-message b').evaluate(async el=>{
+    await document.fonts.ready;
+    const range=document.createRange();range.selectNodeContents(el);
+    const rows=Array.from(range.getClientRects()).filter(r=>r.width>0);
+    return {lines:new Set(rows.map(r=>Math.round(r.top))).size,
+     fits:rows.every(r=>r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight)};
+   });
+   expect(layout).toEqual({lines,fits:true});
+  }
+ }
 });

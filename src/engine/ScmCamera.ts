@@ -1,4 +1,5 @@
 import {requireAsset} from '../assets/binary';
+import {ScriptCameraShake} from './ScriptCameraShake';
 /* TheCamera's script-facing state, pinned gta-reversed ead3051 (`CameraCommands.cpp`, reversed, over
  * `CCamera::Restore` 0x50B930, `RestoreWithJumpCut` 0x50BAB0, `SetCamPositionForFixedMode` 0x50BEC0 and
  * `TakeControlNoEntity` 0x50C8B0). These routines only set fields; the camera itself reads them on its next
@@ -124,6 +125,7 @@ export class ScmCamera {
  /** The body CCamera::Restore and RestoreWithJumpCut share: both hand the camera back to the player, pick the
   * mode from what the player is doing, and reset the script's interpolation fields. */
  private restoreCommon(player:PlayerCameraState){
+  this.stopScriptShake();
   this.lookingAtPlayer=true;this.lookingAtVector=false;this.targetEntity=undefined;this.attached=undefined;
   this.whoIsInControlOfTheCamera=0;this.positionAlongSpline=0;this.startingSpline=false;
   this.useNearClipScript=false;this.modeObbeCamIsInForCar=OBBE_MODE_DEFAULT;this.scriptParametersSetForInterp=false;
@@ -151,6 +153,7 @@ export class ScmCamera {
  }
  /** CamShakeNoPos's force and the time it started, and AddShakeSimple's own intensity and type. */
  camShakeForce=0;camShakeStart=0;shakeIntensity=0;shakeType=1;
+ private scriptShake?:ScriptCameraShake;
  /** MAP_Z_LOW_LIMIT: a point at or below this asks the world for its ground instead. */
  static readonly MAP_Z_LOW_LIMIT=-100;
  /** CamShakeNoPos (0x50A970): a new shake only takes over when it is stronger than what is left of the last
@@ -172,15 +175,23 @@ export class ScmCamera {
  shakeLeft(nowMs:number){return Math.min(2,Math.max(0,this.camShakeForce-(nowMs-this.camShakeStart)/1000));}
  /** CCamera::AddShakeSimple (0x50D2A0 region): a shake of its own intensity and type over a span. */
  addShakeSimple(durationMs:number,type:number,intensity:number,nowMs:number){
-  requireAsset(Number.isFinite(durationMs),'Invalid camera shake duration.');
+  requireAsset(Number.isFinite(durationMs)&&Number.isFinite(intensity)&&Number.isFinite(nowMs),'Invalid scripted camera shake.');
   this.shakeIntensity=intensity;this.shakeType=type;this.startShakeTime=nowMs;this.endShakeTime=nowMs+durationMs;
+  this.scriptShake=new ScriptCameraShake(type,nowMs);
+ }
+ scriptShakeAt(nowMs:number){
+  if(nowMs<this.startShakeTime||nowMs>this.endShakeTime||!this.shakeIntensity)return;
+  return this.scriptShake?.sample(nowMs-this.startShakeTime,this.shakeIntensity);
+ }
+ stopScriptShake(){
+  this.startShakeTime=this.endShakeTime=-1;this.scriptShake=undefined;
  }
  /** CCamera::VectorMoveRunning and VectorTrackRunning: the clock has not passed the end of the move. */
  vectorMoveRunning(nowMs:number){return nowMs<=this.moveLinearEndTime;}
  vectorTrackRunning(nowMs:number){return nowMs<=this.trackLinearEndTime;}
  /** CCamera::InitialiseScriptableComponents (0x50D2D0). */
  initialiseScriptableComponents(){
-  this.trackLinearStartTime=-1;this.trackLinearEndTime=-1;this.startShakeTime=-1;this.endShakeTime=-1;
+  this.trackLinearStartTime=-1;this.trackLinearEndTime=-1;this.stopScriptShake();
   this.endZoomTime=-1;this.startZoomTime=-1;this.zoomInFactor=0;this.zoomOutFactor=0;
   this.trackLinearWithEase=true;this.zoomMode=1;this.moveLinearWithEase=true;
   this.moveLinearStartTime=-1;this.moveLinearEndTime=-1;this.blockZoom=false;

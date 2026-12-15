@@ -16,7 +16,8 @@
 .location,.prompt,.mission-title,.oddjob-title.after-fade,.script-text.after-fade{z-index:2}.menu-backdrop{z-index:3}
 .script-text{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 /* GetScreenRect with m_fScreenReductionPercentage 30: the top bar ends 22 lines (of 448) short of 15% of the screen, the bottom one begins 14 lines past it. */
-.widescreen-border{position:absolute;left:0;right:0;background:#000;pointer-events:none}.widescreen-border.top{top:0;height:calc(calc(15 * var(--screen-h) / 100) - 22 / 448 * var(--screen-h))}.widescreen-border.bottom{bottom:0;height:calc(calc(15 * var(--screen-h) / 100) + 14 / 448 * var(--screen-h))}.widescreen-border[hidden]{display:none}
+.widescreen{--cinema-top:calc(15 * var(--screen-h) / 100 - 22 / 448 * var(--screen-h))}
+.widescreen-border{position:absolute;left:0;right:0;background:#000;pointer-events:none}.widescreen-border.top{top:0;height:var(--cinema-top)}.widescreen-border.bottom{bottom:0;height:calc(calc(15 * var(--screen-h) / 100) + 14 / 448 * var(--screen-h))}.widescreen-border[hidden]{display:none}
 .script-hud-off .status,.script-hud-off .bars,.script-hud-off .wanted-status{visibility:hidden}
 .widescreen .status,.widescreen .bars,.widescreen .wanted-status,.widescreen .vehicle-name,.widescreen .location,.widescreen .native-navigation,.widescreen .weapon-crosshair,.widescreen .radar-altimeter,.widescreen .radar-altimeter-mark,.widescreen .onboarding{visibility:hidden}
 /* CHud::DrawTripSkip over the 640 x 448 frame: the icon from (54, 448-189) to (118, 448-125), the label centred on
@@ -28,7 +29,11 @@
 .big-message{position:absolute;left:50%;top:34%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;white-space:nowrap}
 .white-middle-message{position:absolute;left:50%;top:calc(50% - 30 / 448 * 100%);transform:translate(-50%,-100%);transform-origin:50% 100%;font-family:Unifraktur,Georgia,serif;font-weight:700;line-height:1;color:#e1e1e1;-webkit-text-stroke:3px #000;paint-order:stroke fill;text-shadow:3px 3px 0 #000;white-space:nowrap;pointer-events:none}
 .white-middle-message[hidden]{display:none}.white-middle .location{visibility:hidden}
-.big-message b{font-family:Unifraktur,Georgia,serif;font-size:40px;color:#d1bd8c;-webkit-text-stroke:3px #1d231b;paint-order:stroke fill;text-shadow:3px 3px 0 #20251c}
+/* Keep a simultaneous mission result below the baseline of the death or arrest message. */
+.white-middle .big-message{top:calc(50% - 30 / 448 * 100% + clamp(8px,1.5%,18px))}
+/* The script supplies explicit GXT line breaks between the result and each reward. */
+.big-message b::first-line{color:#d1bd8c}
+.big-message b{white-space:pre;font-family:Unifraktur,Georgia,serif;font-size:40px;color:#eee8d0;-webkit-text-stroke:3px #1d231b;paint-order:stroke fill;text-shadow:3px 3px 0 #20251c}
 .big-message span{font-weight:bold;font-size:22px;color:#eee8d0;text-shadow:2px 2px 0 #171b16}
 /* CHud::DrawAreaName: gothic, light blue, edge 2, bottom at 28 of 448 lines, right 32 of 640 columns. */
 .location{position:absolute;right:5%;bottom:6.25%;font-family:Unifraktur,Georgia,serif;font-weight:700;font-size:calc(1.25 * 16 * 1.9 / 448 * var(--hud-h,var(--screen-h)));line-height:1;color:rgb(172,203,241);-webkit-text-stroke:2px #000;paint-order:stroke fill;text-shadow:2px 2px 0 #000;white-space:nowrap;pointer-events:none}.location[hidden],.vehicle-name[hidden]{display:none}
@@ -287,6 +292,13 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 /* The ring and knob follow the stick's travel (TouchControls' portStickTravel): the knob its radius across. */
 .touch-stick{--stick-r:56px;position:absolute;width:calc(var(--stick-r) * 2 + 16px);height:calc(var(--stick-r) * 2 + 16px);margin:calc(-8px - var(--stick-r)) 0 0 calc(-8px - var(--stick-r));border-radius:50%;background:#0003;border:2px solid #fff6;pointer-events:none}
 .touch-stick[hidden]{display:none}
+.touch-stick-guide{display:none;position:absolute;pointer-events:none;box-sizing:border-box;
+ width:min(24vmin,38%,112px);aspect-ratio:1;border-radius:50%;border:2px solid #fffc;
+ left:calc(env(safe-area-inset-left,0px) + min(26vmin,38%));top:calc((100% - env(safe-area-inset-bottom,0px)) * .50);
+ transform:translate(-50%,-50%);background:#0005;box-shadow:0 1px 3px #0007,inset 0 1px 3px #0005}
+.touch-stick-guide::after{content:"";position:absolute;inset:29%;border-radius:50%;background:#fffd;box-shadow:0 1px 4px #0007}
+.game-ui:not(.show-vitals):has(.help-box:not([hidden]) .help-key[data-control=stick])
+ .touch-controls[data-mode=foot]:not(.keys) .touch-stick[hidden]+.touch-stick-guide{display:block}
 .touch-stick-knob{position:absolute;left:calc(var(--stick-r) / 2 + 8px);top:calc(var(--stick-r) / 2 + 8px);width:var(--stick-r);height:var(--stick-r);border-radius:50%;background:#fffa;box-shadow:0 1px 4px #0008}
 /* The buttons stand where the iOS and Android port's layout file for the device puts its widgets (TouchControls'
  * PORT_LAYOUTS): each centred at its place on the port's 640×448 screen laid over the safe area, and as big as its
@@ -295,13 +307,23 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 :root{--touch-b:calc(clamp(44px,14.5vmin,64px) * var(--touch-scale,1));--touch-right:max(12px,env(safe-area-inset-right));
  --touch-safe-w:calc(100vw - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));--touch-safe-h:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
  --touch-size-w:min(var(--touch-safe-w),var(--touch-safe-h) * 16 / 9);
- /* The buttons' columns on the port's screen: right of the innermost's left edge (its place less its radius). */
- --touch-cluster:calc((640 - var(--touch-inner,501)) / 640 * var(--touch-safe-w) + var(--touch-inner-r,24) / 640 * var(--touch-size-w) * var(--touch-scale,1) + env(safe-area-inset-right,0px))}
-.touch-buttons{position:absolute;inset:0;pointer-events:none}
+ /* Keep adjacent columns apart at the 40px hit target minimum. Anchor each thumb to its own safe edge. */
+ --touch-grid-w:max(472px,var(--touch-safe-w));
+ --touch-cluster:calc(var(--touch-pad-right,25vw) + env(safe-area-inset-right,0px))}
+.touch-buttons{position:absolute;inset:0;pointer-events:none;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 /* Placed by its corner half a button up and left of its centre (not by a transform), so the editor's resize grows it
    about its own centre. */
-.touch-buttons .touch-button{position:absolute;--d:max(40px,calc(var(--r,24) * 2 / 640 * var(--touch-size-w) * var(--touch-scale,1)));width:var(--d);height:var(--d);
- left:calc(env(safe-area-inset-left,0px) + var(--x,0) / 640 * var(--touch-safe-w) - var(--d) / 2);top:calc(env(safe-area-inset-top,0px) + var(--y,0) / 448 * var(--touch-safe-h) - var(--d) / 2)}
+.touch-buttons .touch-button{position:absolute;
+ --d:var(--pad-size,max(40px,calc(var(--r,24) * 2 / 640 * var(--touch-size-w) * var(--touch-scale,1))));
+ width:var(--d);height:var(--d);
+ /* The fitted pad uses pixels. Script buttons keep their own widget anchors. */
+ --cx:calc(var(--touch-safe-w) - (640 - var(--x,0)) / 640 * var(--touch-grid-w));
+ --anchor-x:calc(clamp(var(--d) / 2 + 4px,var(--cx),var(--touch-safe-w) - var(--d) / 2 - 4px) - var(--d) / 2);
+ --anchor-y:calc(var(--y,0) / 448 * var(--touch-safe-h) - var(--d) / 2);
+ left:calc(env(safe-area-inset-left,0px) + var(--pad-x,var(--anchor-x)));
+ top:calc(env(safe-area-inset-top,0px) + var(--pad-y,var(--anchor-y)))}
+.touch-buttons :is(.reply-yes,.reply-no){--cx:calc(var(--x,0) / 640 * var(--touch-safe-w))}
 .touch-button{pointer-events:auto;touch-action:none;width:var(--touch-b);height:var(--touch-b);border-radius:50%;border:2px solid #ffffff6e;background:#00000052;color:#fffffff0;font:600 clamp(10px,3vmin,12px)/1 system-ui,sans-serif;text-shadow:0 1px 2px #000;padding:0;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
 .touch-button>svg{width:56%;height:56%;fill:currentColor;filter:drop-shadow(0 1px 1px #000a)}
 .touch-button[hidden]{display:none}
@@ -321,9 +343,9 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 /* A cutscene: no stick or camera drag, and Skip in the top right corner (SKIP_CUTSCENE). */
 .touch-controls[data-mode=cutscene] .touch-stick-zone,.touch-controls[data-mode=cutscene] .touch-look{display:none}
 .touch-buttons .touch-button.skip{width:auto;min-width:72px;height:44px;border-radius:22px;padding:0 18px;font-size:15px;
- left:calc(env(safe-area-inset-left,0px) + var(--x,0) / 640 * var(--touch-safe-w));top:calc(env(safe-area-inset-top,0px) + var(--y,0) / 448 * var(--touch-safe-h));transform:translate(-50%,-50%)}
+ left:auto;right:calc(env(safe-area-inset-right,0px) + max(8px,(640 - var(--x,611)) / 640 * var(--touch-safe-w) - 36px));top:calc(env(safe-area-inset-top,0px) + max(6px,var(--y,34) / 448 * var(--touch-safe-h) - 22px));transform:none}
 /* Arrow steering (the port's default): its two big arrows, VEHICLE_STEER_LEFT and _RIGHT, take the stick's place. */
-.touch-controls[data-mode=vehicle][data-steering=arrows] .touch-stick-zone{display:none}
+.touch-controls[data-mode=vehicle][data-steering=arrows] .touch-stick-zone:not(.lean-only){display:none}
 /* The HUD's weapon icon takes a tap over the touch layer (TouchControls: next weapon, a swipe left the one before). */
 .touch .status{z-index:5}.touch .weapon-slot{pointer-events:auto;touch-action:none;cursor:pointer;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .touch-button.small{width:auto;min-width:44px;height:36px;border-radius:18px;padding:0 12px}
@@ -347,10 +369,23 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
 .touch .help-box{font-size:clamp(13px,calc(3.6 * var(--screen-h) / 100),16px)}
 .touch .radar-altimeter{left:max(4px,env(safe-area-inset-left));width:6px;top:var(--touch-radar-top);bottom:auto;height:var(--touch-radar)}
 .touch .radar-altimeter-mark{left:max(1px,env(safe-area-inset-left));width:12px;bottom:calc(var(--screen-h) - var(--touch-radar-top) - var(--touch-radar) + var(--height) / 76 * var(--touch-radar) - 1px)}
-/* Between the radar's column and the buttons, halfway down: clear of the money and the bars above them. */
-.touch-steering-choice{--free-left:calc(var(--touch-radar-left) + var(--touch-radar) + 12px);--free:calc(100vw - var(--touch-cluster) - var(--free-left) - 12px);position:absolute;left:calc(var(--free-left) + var(--free) / 2);top:50%;transform:translate(-50%,-50%);padding:14px 18px;border-radius:12px;background:#0b110ce6;border:1px solid #ffffff40;text-align:center;pointer-events:auto;width:max-content;max-width:var(--free)}
-.touch-steering-choice[hidden]{display:none}.touch-steering-choice p{margin:0 0 12px;font:600 16px/1.3 system-ui,sans-serif;color:#ede8d3}
-.touch-steering-choice div{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.touch-steering-choice .touch-button.small{height:42px;border-radius:21px;padding:0 16px;font-size:14px}
+/* Leave the road and rider visible while steering is undecided. */
+.touch-steering-choice{position:absolute;left:var(--touch-radar-left);top:calc(var(--touch-radar-top) + var(--touch-radar) + 60px);padding:10px;border-radius:12px;background:#0b110ce6;border:1px solid #ffffff40;text-align:center;pointer-events:auto;width:max-content;max-width:calc(var(--touch-safe-w) - 24px)}
+.touch-steering-choice[hidden]{display:none}.touch-steering-choice p{margin:0 0 8px;font:600 15px/1.3 system-ui,sans-serif;color:#ede8d3}
+.touch-steering-choice div{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}.touch-steering-choice .touch-button.small{height:42px;border-radius:21px;padding:0 12px;font-size:14px}
+@media (orientation:portrait){
+ .touch-steering-choice{left:calc(env(safe-area-inset-left,0px) + var(--touch-safe-w) / 2);top:43%;transform:translate(-50%,-50%)}
+}
+@media (max-width:540px) and (orientation:portrait){
+ .touch .help-box,.touch .stat-update{left:var(--touch-radar-left);top:calc(var(--touch-radar-top) + var(--touch-radar) + 60px);max-width:min(380px * var(--help-width,1),100vw - var(--touch-radar-left) - env(safe-area-inset-right,0px) - 62px)}
+}
+/* Widescreen hides the radar and the status bars. Keep the help panel
+   below the top border and leave room for Pause and Skip on either side. */
+.touch body.widescreen .help-box{
+ left:calc(env(safe-area-inset-left,0px) + 72px);
+ top:max(var(--touch-radar-top),calc(var(--cinema-top) + 8px));
+ max-width:min(calc(380px * var(--help-width,1)),calc(100vw - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px) - 176px))
+}
 .touch-context{position:absolute;right:calc(var(--touch-cluster) + 8px);top:calc(env(safe-area-inset-top,0px) + var(--touch-row,246) / 448 * var(--touch-safe-h) - 17px);display:flex;gap:8px;pointer-events:none}
 .touch-context .touch-button.small{height:40px;border-radius:20px;padding:0 16px;background:#b8902acc;border-color:#ffe9a8;font-size:14px}
 .touch-rotate{display:grid;position:absolute;inset:0;z-index:6;place-content:center;justify-items:center;gap:16px;padding:24px;background:#0b110cf2;pointer-events:auto;text-align:center}
@@ -407,7 +442,7 @@ html.touch{touch-action:pan-x pan-y}.touch .game-ui{-webkit-user-select:none;-we
  * up, keeps them across the screen. */
 .touch body:not(.widescreen) .prompt{left:calc((100vw + env(safe-area-inset-left) - var(--touch-cluster)) / 2);width:max-content;max-width:calc(100vw - env(safe-area-inset-left) - var(--touch-cluster) - 36px)}
 /* Steering by the port's arrows, bottom left, the subtitle stands between them (to the right arrow's edge) and the buttons. */
-.touch body:not(.widescreen) .game-ui:has(> .touch-controls[data-mode=vehicle][data-steering=arrows]) .prompt{--arrows:calc(env(safe-area-inset-left,0px) + var(--touch-arrows-x,99) / 640 * var(--touch-safe-w) + var(--touch-arrows-r,29) / 640 * var(--touch-size-w) * var(--touch-scale,1));
+.touch body:not(.widescreen) .game-ui:has(> .touch-controls[data-mode=vehicle][data-steering=arrows]) .prompt{--arrows:calc(env(safe-area-inset-left,0px) + var(--touch-pad-left,20vw));
  left:calc((100vw + var(--arrows) - var(--touch-cluster)) / 2);max-width:calc(100vw - var(--arrows) - var(--touch-cluster) - 24px)}
 .touch .menu-backdrop{padding-left:max(6vw,calc(env(safe-area-inset-left) + 16px));padding-right:max(6vw,calc(env(safe-area-inset-right) + 16px))}
 .touch .arsenal{left:max(4vw,16px,env(safe-area-inset-left));right:max(4vw,16px,env(safe-area-inset-right))}
@@ -429,6 +464,21 @@ html.touch{-webkit-tap-highlight-color:transparent}
 /* Subtitles a phone can read: a narrow window's 12 px is three percent of a sideways phone's height; on a touch screen
  * they follow the height instead, as the original's text scales with the screen, from 13 to 16 px. */
 .touch .prompt{font-size:clamp(13px,calc(4 * var(--screen-h) / 100),16px);line-height:1.3}
+/* The narrow-screen rule puts a follow instruction across the rider. In landscape
+ * the vehicle controls leave space between the thumbs below the rear wheel. */
+@media (orientation:landscape) and (max-height:500px) {
+ .touch body:not(.widescreen) .game-ui:has(> .touch-controls[data-mode=vehicle]) .prompt {
+  bottom:max(4%,calc(env(safe-area-inset-bottom,0px) + 4px));
+ }
+}
+/* In portrait the two thumb clusters can leave a single word of width.
+   Use the clear strip under the pedals instead, above the home indicator. */
+@media (orientation:portrait) and (max-width:600px) {
+ .touch body:not(.widescreen) .game-ui:has(> .touch-controls[data-mode]) .prompt,
+ .touch body:not(.widescreen) .game-ui:has(> .touch-controls[data-mode=vehicle][data-steering=arrows]) .prompt{
+  left:calc(env(safe-area-inset-left) + var(--touch-safe-w) / 2);bottom:calc(env(safe-area-inset-bottom) + 6px);
+  max-width:calc(var(--touch-safe-w) - 24px);text-wrap:balance}
+}
 /* Hover only where a pointer hovers: a finger's tap leaves :hover on what it touched, which would keep a closed page's
  * button and a weapon it did not choose lit as if chosen. */
 @media(hover:hover){.menu-options button:hover:not(:disabled){color:#d5e7a4;background:#374833}#play:hover:not(:disabled){background:#ecf5cc}.arsenal button:hover{background:#637b47;color:white}}
@@ -474,3 +524,19 @@ kbd{font:inherit}
    taller than that screen is wide: its words go by the 640-wide screen the width fits (448/640 of it), as a
    letterboxed screen would, not by the height that would make an area's name half the screen across. */
 @media(orientation:portrait){.touch{--hud-h:70vw}}
+
+/* Hold the stats control on foot. Keep the phone's map and pause touch zones clear. */
+.vital-stats:not([hidden]){
+ position:absolute;bottom:5%;left:4%;display:grid;grid-template-columns:max-content 1fr;align-items:center;
+ gap:.38em .9em;width:clamp(220px,21vw,340px);padding:.72em .9em;
+ background:rgba(0,0,0,.8);color:#eee8d0;font:700 clamp(13px,1.35vw,21px)/1.06 Arial,sans-serif;
+ font-variant-numeric:tabular-nums;pointer-events:none;
+}
+.vital-stats [role=progressbar]{height:.74em;background:#4d504d;box-shadow:0 0 0 2px #070807}
+.vital-stats i{display:block;height:100%;background:#eee8d0}
+.touch .game-ui:not(.in-vehicle) .status-numbers{pointer-events:auto;touch-action:none;user-select:none;-webkit-touch-callout:none}
+.touch .vital-stats:not([hidden]){
+ left:calc(var(--touch-radar-left) + var(--touch-radar) + 12px);top:var(--touch-radar-top);bottom:auto;
+ width:min(240px,44vw);font-size:clamp(12px,calc(3.6 * var(--screen-h) / 100),16px);gap:.27em .75em;
+}
+.touch .show-vitals :is(.help-box,.stat-update){visibility:hidden}

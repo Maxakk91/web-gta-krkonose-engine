@@ -29,6 +29,12 @@ test('G and H recruit a targeted homie, order stay and follow, and a held button
  // CPed::GiveWeaponWhenJoiningGang: the unarmed recruit takes a pistol with 200 rounds.
  expect(await page.evaluate(()=>{const m=(window as any).__game.pedestrians().people.find((q:any)=>q.follow);return [m.weaponType,m.totalAmmo];})).toEqual([22,200]);
  await page.keyboard.press('KeyH');await expect.poll(staying,{timeout:30000}).toBe(1);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.forcePlayerGroupToAlwaysFollow(0,true));
+ await expect.poll(staying).toBe(0);
+ await page.keyboard.press('KeyH',{delay:135});await frames(3);
+ expect(await staying()).toBe(0);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.forcePlayerGroupToAlwaysFollow(0,false));
+ await page.keyboard.press('KeyH');await expect.poll(staying).toBe(1);
  await page.keyboard.press('KeyG');await expect.poll(staying,{timeout:30000}).toBe(0);
  expect(await crew()).toBe(1);
  // CTaskComplexGangFollower by a still CJ: member slot 0 stands at Offsets[0] (-1, 1), a unit west and a unit north.

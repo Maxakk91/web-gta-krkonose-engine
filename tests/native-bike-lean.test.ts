@@ -1,24 +1,28 @@
 import {expect,test} from 'vitest';
-import {bikeLeanTarget,approachBikeLean,bikeLeanDrop,bikeRiderLean,quadRiderLean} from '../src/simulation/nativeBikeLean';
+import {stepBikeLean,bikeRoadRight,bikeLeanDrop,bikeRiderLean,quadRiderLean} from '../src/simulation/nativeBikeLean';
 import {knockOffForce,knocksOffRider} from '../src/simulation/nativeBikeKnockOff';
 
-test('lean leans into the turn with speed and caps at MaxLean',()=>{
- // BMX MaxLean 48°: full right lock at speed.
- expect(bikeLeanTarget(1,10,48)).toBeCloseTo(48*Math.PI/180,10);
- expect(bikeLeanTarget(-1,10,48)).toBeCloseTo(-48*Math.PI/180,10);
- // Standing still cannot lean; half speed halves the target.
- expect(bikeLeanTarget(1,0,48)).toBe(0);
- expect(bikeLeanTarget(1,3,48)).toBeCloseTo(24*Math.PI/180,10);
- // Steering clamps to full lock.
- expect(bikeLeanTarget(2,10,48)).toBe(bikeLeanTarget(1,10,48));
- expect(()=>bikeLeanTarget(1,10,-1)).toThrow();
+import reference from './fixtures/bike-lean.json';
+
+const vector=([x,y,z]:number[])=>({x,y,z});
+test('CBike lean matches the mobile tyre, suspension, still and airborne frames',()=>{
+ for(const {input,lean} of reference.frames){
+  const {mode}=input;
+  if(mode!=='ground'&&mode!=='air'&&mode!=='empty')throw Error('Invalid reference mode');
+  expect(stepBikeLean({...input,mode,before:vector(input.before),after:vector(input.after),right:vector(input.right)}),
+   JSON.stringify(input)).toBeCloseTo(lean,6);
+ }
 });
 
-test('lean approaches at the DesLean rate and drops the body by (1-cos)',()=>{
- // BMX DesLean .92 leans faster than the Wayfarer .945.
- const fast=approachBikeLean(0,1,.92,1/60),slow=approachBikeLean(0,1,.945,1/60);
- expect(fast).toBeGreaterThan(slow);expect(fast).toBeLessThanOrEqual(1);
- expect(approachBikeLean(0,1,.92,10)).toBe(1);
+test('the projected right axis excludes acceleration along the slope or into the road',()=>{
+ const axis=bikeRoadRight({x:0,y:.8,z:.6},{x:-.6,y:0,z:.8});
+ expect(Math.hypot(axis.x,axis.y,axis.z)).toBeCloseTo(1);
+ expect(axis.x).toBeGreaterThan(0);
+ expect(.8*axis.y+.6*axis.z).toBeCloseTo(0);
+ expect(-.6*axis.x+.8*axis.z).toBeCloseTo(0);
+});
+
+test('lean drops the body by (1-cos) and limits the rider pose',()=>{
  // (1-cos(48°)) * BMX min.y ≈ -.33 * -.94.
  expect(bikeLeanDrop(48*Math.PI/180,-.94)).toBeCloseTo((1-Math.cos(48*Math.PI/180))*-.94,10);
  expect(bikeLeanDrop(0,-.94)).toBeCloseTo(0,10);

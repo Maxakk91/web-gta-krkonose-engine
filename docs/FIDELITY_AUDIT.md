@@ -1349,9 +1349,9 @@ available. Vehicle, boat, population and wanted work already draws on them.
   the reversed `CTaskSimpleKillPedWithCar::ProcessPed`: run-overs, bonnet
   throws, 1000 damage with the native death animation, the push back on the
   car and the crunch sound.
-- `CPed::KillPedWithCar` is a retail stub, so the kill gate (impact intensity
-  12) is authored, and non-lethal hits keep the old knockdown. See
-  [the combat notes](research/COMBAT_AND_POPULATION.md).
+- The [vehicle impact recheck](research/gameplay-audit/vehicle-impacts.md) replaces
+  the speed-only knockdown with the mobile impact thresholds, applies defence
+  and armour and checks the driver before reporting a crime.
 - Verification: 1,297 unit tests passed, and a browser test runs down a
   civilian at 12 m/s. Traffic, weapons, damage reaction, passenger, combat,
   prop and navigation browser tests passed; the recruitment test failed once
@@ -1525,8 +1525,8 @@ available. Vehicle, boat, population and wanted work already draws on them.
   driven car when standing still and unarmed. A stuck CJ is knocked down by a
   car above 2.5 m/s once the impulse passes 10. See
   [the combat notes](research/COMBAT_AND_POPULATION.md).
-- The knockdown outcome comes from the Vice City `KillPedWithCar`, because the
-  San Andreas function and the hit task's subtasks are retail stubs.
+- The stuck-player branch uses the [mobile damage gates](research/gameplay-audit/vehicle-impacts.md).
+  The separate hit task still uses an approximate injury threshold.
 - Verification: five new unit tests cover the response rules. Two new browser
   tests launch the empty car at CJ: at 30 m/s he falls and the car keeps most of
   its speed, and at 5 m/s he is pushed aside unhurt. The car entry, traffic,
@@ -2281,6 +2281,8 @@ Pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166.
   - This replaces the authored look-ahead steering and corner speeds. The
     route itself is still the browser's A* search to the node nearest the
     player (`PickNextNodeToChaseCar`'s `DoPathSearch` stands behind it).
+- [Opening traffic checks](research/gameplay-audit/bike-traffic.md) cover vehicle seeds,
+  game-frame hazard checks and restarting a scripted driver after an engine stop.
 - Jam recovery follows iOS `CCarAI::UpdateCarAI` (`0x10018a4f4`, `0x10018b06c`).
   - Short recovery requires a permitted mission, a nonzero cruise speed, contact in the last 500 ms, and planar
     speed strictly below 0.012 units per frame. Styles 0 and 4 wait more than `20,000 + 500 × (seed mod 16)` ms.
@@ -7045,7 +7047,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
   - Blips shown as markers put a cone over their car, ped, object or pickup, in the blip's colour.
   - Contact points put up the red cylinder while the player is off a mission. It is red in the original: the GXT says "Walk into the red marker"; yellow markers are the entry-exit cones.
   - An object's cone rises from its origin, because its box top is unknown before it streams.
-- **In free roam:** the stalled INTRO leaves the mission flag set, so no contact-point cylinder shows yet.
+- **Contact points** follow the declared mission flag on both the radar and in the world.
 - **Checkpoints:** CCheckpoints is ported.
   - Each script checkpoint is placed with AddScriptCheckpoint's colour: red, alpha 32 for tubes and 96 for tori.
   - Update turns, sweeps and bobs the ring types once per 30 fps frame.
@@ -7076,7 +7078,7 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **Radar overlay:** it draws the contested zone only where a war can start.
 - **Riots:** CGameLogic::LaRiotsActiveHere is ported. The riot cheat (below z 950), or SET_LA_RIOTS inside the two Los Santos rectangles, turns the car lights green and makes the visible lights flash.
 - **Busted audio:** no bust line is picked while the player is on a mission.
-- **The stalled INTRO:** it no longer counts as a mission for free roam's IsPlayerOnAMission checks, consistent with its zone names and weather.
+- **The opening** uses the declared mission flag through the BMX handoff. The script releases it as INTRO ends.
 - **Ped groups:** script groups are processed every frame (CPedGroups::Process): the dead leave, a new leader is appointed, followers beyond the separation range leave, and empty groups are removed.
 - **Still open:** G-recruits are not in the script's player group. The crew-size respect is the port's own, because STAT_TOTAL_RESPECT comes from the unreversed CStats::UpdateRespectStat.
 
@@ -7555,8 +7557,8 @@ CAutomobile::ProcessControl gives an abandoned or wrecked car "fake physics" (m_
 - **Two rules on one frame:** when the short jam and the one-in-eight 30 s rule fire on the same frame, the 30 s rule's
   400 ms reverse replaces the 700 ms one. The short recovery still sounds the horn.
 - **Horn counter:** the counter and the siren chirp now count down once a 30 fps game frame, not inside the audio frame. Without sound, a honking car had kept its counter at 45 forever.
+- [Hard frontal impacts](research/gameplay-audit/vehicle-impacts.md) now start TEMPACT_HEADON_COLLISION for 4000 ms on ordinary traffic drivers under physics. Script action 19 uses the same pedals.
 - **Not done:**
-  - TEMPACT_HEADON_COLLISION (4000 ms after a hard front-on hit, from VehicleDamage). What it does is in the unreversed SteerAICarWithPhysics.
   - The police temp actions around the player: REVERSE after a ram, WAIT and BOOST ahead of him, and HANDBRAKETURN head-on.
 
 ## Insane stunt bonus (HJ)
@@ -7866,8 +7868,9 @@ the first ones now implemented:
 
 - **IS_POINT_ON_SCREEN** (20 missions, and MAIN; reversed): CCamera::IsSphereVisible against the camera frustum. A
   point below the map takes the ground height first.
-- **GET_CAR_CHAR_IS_USING** (10 missions, MAIN; reversed): the car the ped sits in, else −1. The car the player is
-  walking to enter is not handed to the script.
+- **GET_CAR_CHAR_IS_USING** checks the occupied vehicle first, then the driver's or passenger's
+  [entry target during approach and boarding](research/gameplay-audit/doors-and-vehicles.md#v02--what-the-script-can-see-during-entry).
+  It returns −1 when neither is available.
 - **SHUT_CHAR_UP, DISABLE_CHAR_SPEECH and ENABLE_CHAR_SPEECH** (11 missions each, MAIN; reversed):
   CPed::DisablePedSpeech and EnablePedSpeech.
   - The switch these and SHUT_CHAR_UP_FOR_SCRIPTED_SPEECH set was never read. A ped's pain, flee and threat lines
@@ -9200,8 +9203,8 @@ Each is now answered:
   - A menu that is not current is dimmed.
   - Process's loop over the menus that are not current passes MENU_UNDEFINED as the id to draw, which reads out of
     range in the reference. Here it draws each of those menus dimmed.
+- [Paint grid recheck](research/gameplay-audit/food-menus.md) covers all 64 mobile palette indices, touch selection and both live paint channels.
 - Not yet:
-  - FillGridWithCarColours is unreversed, so a grid shows black cells until the mod garage's colours are wired.
   - CMenuSystem::Initialise does not run on a new game.
 - Verification: `tests/scm-menus.test.ts`, `tests/scm-searchlights-and-menus.test.ts`,
   `tests/browser/script-menus.spec.ts`.
@@ -9638,7 +9641,9 @@ Each is now answered:
   CTaskComplexTurnToFaceEntityOrCoord(member, 0.5, 0.2). The member is the one in slot (int)(CountMembers × R16),
   or the leader if it is the ped itself; an empty slot gives the pause. The turn runs at half the ped's heading
   change rate and is done within 0.2 rad, then the follower seeks (or stands, told to wait) again.
-- Not yet: the node route beyond 2 units, the FOLLOW_ARRIVE line, and the boarding's own clips (a follower still
+- A gang follower now uses the pedestrian node route with a moving final slot. See the
+  [SWEET1B fence regression](research/gameplay-audit/hood-rechecks.md).
+- Remaining work includes the FOLLOW_ARRIVE line and the boarding clips (a follower still
   appears in its seat at the door). The wander's static counter still counts without the
   collision condition.
 
@@ -10165,8 +10170,9 @@ pair is ignored. Spec: `script-object-car-collision`.
   `CEntity::IsWithinArea`. `SET_OBJECT_MASS` and `SET_OBJECT_TURN_MASS` set `m_fMass` and `m_fTurnMass`, which the
   body takes when it goes dynamic.
 - `GET_VEHICLE_CLASS` (MAIN, HOODS5) is `m_nVehicleClass`: vehicles.ide's class in eVehicleClass order, `ignore` -1.
-- `IS_CHAR_GETTING_IN_TO_A_CAR` (HOODS5) asks for an active enter-car task, the player's car entry or mount, or a
-  script ped's enter-car order. Specs: `scm-objects` (unit), `script-world-queries`.
+- `IS_CHAR_GETTING_IN_TO_A_CAR` (HOODS5) requires active entry after the walk to the door, following the
+  [mobile predicate and entry tests](research/gameplay-audit/doors-and-vehicles.md#v02--what-the-script-can-see-during-entry).
+  The car in use remains available during the walk.
 
 ## IS_CAR_DEAD
 
@@ -11211,7 +11217,7 @@ that did anything.
   keeps an off-screen car pre-rendered, and so laying marks, further out; the browser lays every stepped car's marks on
   or off screen. `IGNORE_HEIGHT_DIFFERENCE_FOLLOWING_NODES` (reversed) and `VEHICLE_DOES_PROVIDE_COVER` are kept on the
   handle. `SET_CAMERA_IN_FRONT_OF_CHAR` (reversed) turns the follow camera to face the ped from in front.
-  `SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON` keeps `m_bCanShowVitalStats`. `ADD_BLOOD` is `Fx_c::AddBlood`.
+  `SET_PLAYER_DISPLAY_VITAL_STATS_BUTTON` now controls the [held stats display](research/gameplay-audit/hood-rechecks.md#opening-controls). `ADD_BLOOD` is `Fx_c::AddBlood`.
 
 ## Waiting for collision, and frozen peds
 
@@ -12323,9 +12329,8 @@ Ported:
   The multiplier itself now reaches traffic: CCarCtrl::GenerateOneRandomCar makes no car once the random cars reach
   CarDensityMultiplier × MaxNumberOfCarsInUse (iOS 0x10018e044), so it scales the port's driver cap, and a script's
   SET_CAR_DENSITY_MULTIPLIER 0 stops new traffic. Before, the command was stored and never read.
-  INTRO is the exception, as for IsPlayerOnAMission. MAIN sets 0 before launching it and INTRO sets 0 again; only
-  its mission cleanup puts 1 back, and here INTRO never ends. So while its thread holds, traffic sees 1 and the 0
-  stays on the script's copy.
+  INTRO now follows the same rule. The full prologue holds density at zero through the first tutorial prompt.
+  A skipped prologue can restore one earlier. The old unconditional traffic override has been removed.
   CCutsceneMgr::LoadCutsceneData keeps both density multipliers and sets them to 0 for the cutscene, and
   DeleteCutsceneData (CLEAR_CUTSCENE) puts them back unless nothing was loaded. LOAD_CUTSCENE and CLEAR_CUTSCENE now
   do the same, so no traffic or street peds are made while a cutscene is loaded.
@@ -14936,6 +14941,8 @@ Missions 38 to 48 were swept with the bot for the first time (CAT3, which needs 
 
 ## Bike fork steering (October 25, 2026)
 
+- [Steering under load](research/gameplay-audit/bike-traffic.md) covers the wheel angle
+  and lean signs, grip limits and a recorded traffic encounter.
 - Thirteen native motorcycle/bicycle forks now steer about their vehicles.ide
   rake axes, with their front wheels retained beneath the original fork frames.
 - The PC loader establishes the rake data and an ARM64 PreRender capture backs

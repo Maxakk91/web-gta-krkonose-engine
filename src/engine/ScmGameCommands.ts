@@ -690,8 +690,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_PLAYBACK_SPEED:(t,p,i)=>{game(t,i).vehicleRecordings.setSpeed(t.readInt(p[0]),t.readFloat(p[1]));},
  IS_PLAYBACK_GOING_ON_FOR_CAR:(t,p,i)=>{t.updateCompareFlag(game(t,i).vehicleRecordings.isPlaybackGoingOn(t.readInt(p[0])),negated(i));},
  // --- Commands over reversed engine routines: the area clear, the object-space transform and the task status.
- // A mission's own clear acts; MAIN's and the INTRO mission's belong to the new game's opening (see ScmMission).
- CLEAR_AREA:(t,p,i)=>{world(t,i,'clearExcitingStuffFromArea')(vec(t,p,0),t.readFloat(p[3]),bool(t,p[4]),t.usesMissionCleanup&&t.name.toLowerCase()!=='intro');},
+ CLEAR_AREA:(t,p,i)=>{world(t,i,'clearExcitingStuffFromArea')(vec(t,p,0),t.readFloat(p[3]),bool(t,p[4]));},
  // CEntity::TransformFromObjectSpace: the offset through the car's own rows, right, forward and up.
  GET_OFFSET_FROM_CAR_IN_WORLD_COORDS:(t,p,i)=>{
   const world3=transformFromObjectSpace(world(t,i,'vehicleMatrix')(t.readInt(p[0])),vec(t,p,1));
@@ -894,7 +893,7 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_PLAYER_CAN_DO_DRIVE_BY:(t,p,i)=>{game(t,i).playerInfo.canDoDriveBy=bool(t,p[1]);},
  DISABLE_PLAYER_SPRINT:(t,p,i)=>{game(t,i).playerInfo.sprintDisabled=bool(t,p[1]);},
  SET_PLAYER_GROUP_RECRUITMENT:(t,p,i)=>{game(t,i).playerInfo.groupStuffDisabled=!bool(t,p[1]);},
- SET_PLAYER_DRUNKENNESS:(t,p,i)=>{game(t,i).playerInfo.setDrunkenness(t.readInt(p[1]));},
+ SET_PLAYER_DRUNKENNESS:(t,p,i)=>{game(t,i).playerInfo.setDrunkenness(t.readInt(p[1]),t.host?.world);},
  GET_PLAYER_MAX_ARMOUR:(t,p,i)=>{t.writeInt(p[1],game(t,i).playerInfo.maxArmour);},
  // Both increases fill the ped to its new maximum, which is the host's ped rather than the runtime's field.
  INCREASE_PLAYER_MAX_HEALTH:(t,p,i)=>{
@@ -1406,7 +1405,7 @@ const handlers:Record<string,ScmCommandHandler>={
  APPEND_TO_NEXT_CUTSCENE:(t,p,i)=>{game(t,i).cutscene.append(t.text(p[0]),t.text(p[1]));},
  // The skip pair: CRunningScript::m_SceneSkipIP, the label the thread jumps to when the skip button is pressed
  // (CRunningScript::Process), and back to none.
- SKIP_CUTSCENE_START_INTERNAL:(t,p)=>{t.sceneSkipIp=t.readInt(p[0]);},
+ SKIP_CUTSCENE_START_INTERNAL:(t,p)=>{t.sceneSkipIp=t.readInt(p[0])||undefined;},
  SKIP_CUTSCENE_END:t=>{t.sceneSkipIp=undefined;},
  // SKIP_CUTSCENE_START is already in the native-nop list, which PC 1.0 parses and ignores, so only
  // its internal twin carries a body here. The overlap guard in the game-state test caught a handler added for
@@ -1416,7 +1415,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // neither name, so they are not commands this script can contain and there is nothing to handle.
  // Whether the player is holding the button that skips one, which only a host knows.
  IS_SKIP_CUTSCENE_BUTTON_PRESSED:(t,_p,i)=>{
-  t.updateCompareFlag(world(t,i,'isCutsceneSkipButtonBeingPressed')(),negated(i));
+  t.compareSceneSkip(world(t,i,'isCutsceneSkipButtonBeingPressed')(),negated(i));
  },
  SET_CUTSCENE_OFFSET:(t,p,i)=>{const point=vec(t,p,0);game(t,i).cutscene.setOffset(point.x,point.y,point.z);},
  GET_CUTSCENE_OFFSET:(t,p,i)=>{
@@ -1919,11 +1918,11 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  GET_MENU_ITEM_ACCEPTED:(t,p,i)=>{t.writeInt(p[1],game(t,i).menus.checkForAccept(t.readInt(p[0])));},
  HIGHLIGHT_MENU_ITEM:(t,p,i)=>{game(t,i).menus.highlightOneItem(t.readInt(p[0]),t.readInt(p[1]),bool(t,p[2]));},
- // The car's colour in that slot becomes the carcols index the grid shows at the row.
+ // Mobile 0x100206b04: slot 1 writes the primary byte, all other values the secondary.
  CHANGE_CAR_COLOUR_FROM_MENU:(t,p,i)=>{
   const car=t.readInt(p[1]),slot=t.readInt(p[2]),colour=game(t,i).menus.getCarColourFromGrid(t.readInt(p[0]),t.readInt(p[3]));
   const colours=world(t,i,'vehicleColours')(car);
-  world(t,i,'changeVehicleColour')(car,slot===0?colour:colours.primary,slot===1?colour:colours.secondary);
+  world(t,i,'changeVehicleColour')(car,slot===1?colour:colours.primary,slot===1?colours.secondary:colour);
  },
  /* --- The objects. */
  GET_OBJECT_HEALTH:(t,p,i)=>{t.writeInt(p[1],world(t,i,'objectHealth')(t.readInt(p[0])));},

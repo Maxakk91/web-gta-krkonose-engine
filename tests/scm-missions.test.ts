@@ -210,3 +210,36 @@ test('a mission script ending processes its cleanup: the world lets its entities
  runtime.terminateAllWithName('noname');expect(cleaned).toBe(1);
  expect(made).toEqual([true]);
 });
+
+for(const outcome of ['restart','restart and skip','failure','failure and skip','skip'] as const){
+ test('a sleeping mission takes the correct return path on '+outcome,()=>{
+  let interrupted=false,clears=0;
+  const world:ScmWorldCommands={fade(){},isPlayerRestarting:()=>interrupted&&outcome.startsWith('restart'),
+   isCutsceneSkipButtonBeingPressed:()=>interrupted&&outcome.includes('skip')};
+  const {runtime,space,labels}=missionFixture([
+   op('DECLARE_MISSION_FLAG',global(8)),op('SET_DEATHARREST_STATE',int(1)),op(4,global(8),int(1)),
+   op(0x50,int(-41)),op(4,local(2),int(1)),op(0x4e),
+   'scene',op('SKIP_CUTSCENE_START_INTERNAL',int(-57)),op(1,int(10000)),op(0x51),
+   'skip',op(4,local(2),int(2)),op(0x4e),
+  ],[op('LOAD_AND_LAUNCH_MISSION_INTERNAL',int(0)),op(0x4e)],world);
+  expect(labels.get('scene')).toBe(41);expect(labels.get('skip')).toBe(57);
+  runtime.game.messages.onClearBigMessage=style=>{if(style===1)clears++;};
+  runtime.process(0,20);runtime.process(20,20);
+  const mission=runtime.active[0].thread;
+  expect(mission.wakeTime).toBe(10020);
+  interrupted=true;
+  if(outcome.startsWith('failure'))runtime.game.failCurrentMission=2;
+  runtime.process(40,20);
+  if(outcome==='failure'){
+   expect(mission.stack).toHaveLength(0);
+   expect(mission.wakeTime).toBe(10020);
+   expect(mission.terminated).toBe(false);
+   runtime.process(10020,20);
+  }
+  expect(runtime.missionLocals.getInt32(8,true)).toBe(outcome==='skip'?2:1);
+  expect(mission.doneDeathArrest).toBe(outcome.startsWith('restart'));
+  expect(space[8]).toBe(outcome.startsWith('restart')?0:1);
+  expect(clears).toBe(outcome.includes('skip')?1:0);
+  expect(runtime.active).toHaveLength(0);
+ });
+}

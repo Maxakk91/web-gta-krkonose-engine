@@ -72,6 +72,40 @@ describe('camera shake, the running queries and the directional scene load',()=>
   expect(camera.endShakeTime).toBe(-1);
  });
 
+ test('scripted rotation follows game time across redraws and is independent of positional shake',()=>{
+  const camera=new ScmCamera(),slower=new ScmCamera();
+  for(const c of [camera,slower])c.addShakeSimple(20000,1,3,100);
+  expect(camera.scriptShakeAt(99)).toBeUndefined();
+  for(let i=100;i<1100;i+=10)camera.scriptShakeAt(i);
+  const atOneSecond=camera.scriptShakeAt(1100)!;
+  expect(Math.hypot(...Object.values(atOneSecond))).toBeGreaterThan(0);
+  expect(camera.scriptShakeAt(1100)).toEqual(atOneSecond);
+  expect(slower.scriptShakeAt(1100)).toEqual(atOneSecond);
+  expect(camera.shakeLeft(1100)).toBe(0);
+  camera.camShakeNoPos(1,1100);
+  camera.initialiseScriptableComponents();
+  expect(camera.scriptShakeAt(1100)).toBeUndefined();
+  expect(camera.shakeLeft(1100)).toBe(1);
+ });
+
+ test('a second scripted rotation supersedes the first and expires on its own clock',()=>{
+  const camera=new ScmCamera();
+  camera.addShakeSimple(20000,1,3,0);
+  camera.addShakeSimple(2500,2,3,500);
+  for(let t=500;t<=3000;t+=25){
+   const angle=camera.scriptShakeAt(t)!;
+   expect(Math.abs(angle.pitch)).toBeLessThanOrEqual(.06);
+   expect(Math.abs(angle.yaw)).toBeLessThanOrEqual(.06);
+   expect(Math.abs(angle.roll)).toBeLessThanOrEqual(.12);
+  }
+  expect(camera.scriptShakeAt(3001)).toBeUndefined();
+  for(const restore of ['restore','restoreWithJumpCut'] as const){
+   camera.addShakeSimple(20000,1,3,4000);
+   camera[restore]({inVehicle:false,enteringCar:false,exitingCar:false});
+   expect(camera.scriptShakeAt(4100)).toBeUndefined();
+  }
+ });
+
  test('the running queries answer until the clock passes the end of the move',()=>{
   const camera=new ScmCamera();
   expect(camera.vectorMoveRunning(0)).toBe(false);

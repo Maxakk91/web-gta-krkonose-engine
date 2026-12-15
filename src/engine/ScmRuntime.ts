@@ -59,6 +59,10 @@ export class ScmRuntime {
  /** The name of CTheScripts::pActiveScripts' head, the most recently started thread still running (StartNewScript
   * prepends). iOS SCRIPT_NAME lowercases the label, so the iOS build's name checks are case-blind here. */
  get headName(){return this.head?.thread.name;}
+ get offersSceneSkip(){
+  for(let slot=this.head;slot;slot=slot.next)if(slot.thread.offersSceneSkip)return true;
+  return false;
+ }
  /** The thread after the head (CFireManager's firetru check reads it too). */
  get secondName(){return this.head?.next?.thread.name;}
  /** Any active thread flagged m_ThisMustBeTheOnlyMissionRunning. */
@@ -68,7 +72,7 @@ export class ScmRuntime {
   requireAsset(argumentBits.length<=34,'SCM new-thread arguments exceed local storage.');
   const own=new DataView(new ArrayBuffer(34*4));
   argumentBits.forEach((bits,i)=>own.setInt32(i*4,bits,true));
-  const host={startScript:(address:number,args:readonly number[])=>{this.start(address,args);},world:this.world,game:this.game,
+  const host={beforeCommands:(thread:ScmThread)=>this.beforeCommands(thread),startScript:(address:number,args:readonly number[])=>{this.start(address,args);},world:this.world,game:this.game,
    nextRandom:this.random?()=>this.random!.next():undefined,
    loadMission:(id:number)=>this.loadAndLaunchMission(id),launchMission:(label:number)=>{this.start(label);},
    terminateAllWithName:(name:string)=>this.terminateAllWithName(name),objectNames:this.missionSource?.objectNames,
@@ -102,8 +106,7 @@ export class ScmRuntime {
  onExternalEnded?:(thread:ScmThread)=>void;
  /** LoadAndLaunchMissionInternal (MissionCommands.cpp). The mission block is
   * read over the previous one without clearing, mission locals are wiped and
-  * the new thread runs on the next pass. CTimer suspension and
-  * CGameLogic::ClearSkip have no runtime counterpart here. */
+  * the new thread runs on the next pass. Loading is synchronous here. */
  loadAndLaunchMission(missionId:number){
   const source=this.missionSource;requireAsset(source,'Mission loading requires ScmRuntime.load with the original MAIN.SCM.');
   if(source.exclusiveMissions>0){if(missionId<=0xffff-3)return;missionId=0xffff-missionId;}
@@ -136,6 +139,9 @@ export class ScmRuntime {
     this.world?.fade(500,1,this.clockMs);g.pads.setPlayerSafe(0,false);this.world?.setPlayerControl?.(0,true);
    }
   }
+  // iOS CMissionCleanup::Process 0x1001ca164–0x1001ca1a8. Drop the tutorial
+  // restrictions even on early exits. Campaign activation is a separate switch.
+  g.gangWarsTrainingMission=false;g.canTriggerGangWarWhenOnAMission=false;
   g.pedDensityMultiplier=1;g.carDensityMultiplier=1;g.wantedMultiplier=1;
   g.widescreenOn=false;
   // CMissionCleanup::Process, iOS 0x1001ca3c4: civilian traffic returns to ordinary model selection.
@@ -184,7 +190,15 @@ export class ScmRuntime {
   if(!this.world?.isPlayerRestarting?.())return;
   this.world.clearSmallMessages?.();
   this.globals.setUint32(flag,0,true);
-  thread.resetIp();thread.doneDeathArrest=true;
+  thread.resetIp();thread.doneDeathArrest=true;thread.wakeTime=0;
+ }
+ /** CRunningScript::Process, iOS 0x1001ce07c–0x1001ce130. A scene jump
+  * comes first. Restart or failure then returns to the mission wrapper
+  * before the wake time is tested. Only a restart cancels an ordinary WAIT. */
+ private beforeCommands(thread:ScmThread){
+  if(thread.usesMissionCleanup)this.deathArrestCheck(thread);
+  if(thread.thisMustBeTheOnlyMissionRunning&&this.game.failCurrentMission===1&&thread.stack.length>0)thread.resetIp();
+  this.game.reinitialiseSwitch();
  }
  /** nowMs is CTimer game time; timeStepMs is its per-frame timestep in ms.
   * Call only for a running simulation frame. Waiting scripts' timers still
@@ -220,10 +234,6 @@ export class ScmRuntime {
     if(slot.retired)continue;
     tick(slot.timers);
     const {thread}=slot;
-    // CRunningScript::Process before the command loop.
-    if(thread.usesMissionCleanup)this.deathArrestCheck(thread);
-    if(thread.thisMustBeTheOnlyMissionRunning&&this.game.failCurrentMission===1&&thread.stack.length>0)thread.resetIp();
-    this.game.reinitialiseSwitch();
     // A command this runtime has not ported stops that thread where the original would have carried on. The
     // rest of the script keeps running, which is what lets MAIN's own loop go on after a mission gives up.
     // `onUnsupported` is how a host hears about it; without one the command still throws.

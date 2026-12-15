@@ -345,12 +345,14 @@ test('TASK_ENTER_CAR_AS_PASSENGER on the player walks him to the seat\'s door an
   warpIntoCarAsPassenger:(v,s)=>{warps.push(s);seated=true;return true;}});
  expect(PlayerScriptTasks.runs({kind:'enterCar',vehicle:3,seat:-1,seconds:Number.POSITIVE_INFINITY})).toBe(true);
  tasks.give({kind:'enterCar',vehicle:3,seat:-1,seconds:Number.POSITIVE_INFINITY},body());
+ expect(tasks.entryVehicle).toBe(3);
  // East to the front passenger door (-1 takes seat 0), walking the last four units.
  expect(tasks.step(.1,body())).toEqual({kind:'move',yaw:Math.PI/2,walk:false,sprint:false});
  expect(tasks.step(.1,body(3,0))).toEqual({kind:'move',yaw:Math.PI/2,walk:true,sprint:false});
  expect(tasks.step(.1,body(5.8,0))).toEqual({kind:'hold'});expect(warps).toEqual([0]);
  // Seated: the task is over.
  expect(tasks.step(.1,body(5.8,0))).toBeUndefined();expect(tasks.active).toBe(false);
+ expect(tasks.entryVehicle).toBeUndefined();
  // The timed task can set him in from another floor if it expires before the approach ends.
  const below={...body(5.8,0),position:{x:5.8,y:-5,z:0}};
  seated=false;tasks.give({kind:'enterCar',vehicle:3,seat:0,seconds:.5},below);
@@ -369,4 +371,20 @@ test('player partner-chat math uses the ped origin above his feet and clearing d
  tasks.give({kind:'chat',partner:7,chatter:true,updateDirectionCount:-1},body());tasks.step(.06,body());
  expect(tasks.chat?.task.point).toEqual({x:4.5,y:0,z:1});expect(other.point).toEqual({x:5.5,y:0,z:1});
  tasks.clear(body());expect(tasks.chat).toBeUndefined();expect(tasks.active).toBe(false);
+});
+
+test('a timed duck holds its sequence step and releases on expiry, interruption and cancellation',()=>{
+ const changes:boolean[]=[],tasks=new PlayerScriptTasks({...world,duck:value=>changes.push(value)}),b=body();
+ const duck={kind:'duck',crouch:true,seconds:3} as const,stand={kind:'standStill',seconds:1} as const;
+ expect(PlayerScriptTasks.runs(duck)).toBe(true);
+ tasks.giveSequence([duck,stand],false,b);
+ expect(tasks.step(2.75,b)).toEqual({kind:'hold'});
+ expect(changes).toEqual([true]);expect(tasks.progress).toBe(0);
+ tasks.step(.25,b);
+ expect(tasks.progress).toBe(1);
+ tasks.give(duck,b);tasks.give(stand,b);
+ tasks.give(duck,b);tasks.clear(b);
+ expect(changes).toEqual([true,false,true,false,true,false]);
+ tasks.give({kind:'duck',crouch:true},b);
+ expect(tasks.active).toBe(false);expect(changes.at(-1)).toBe(true);
 });

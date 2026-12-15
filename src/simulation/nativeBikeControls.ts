@@ -7,7 +7,7 @@ const f=Math.fround;
 const STEER_REST_SPEED=f(.01),STEER_RETURN=f(.96),BIKE_TRACTION_SCALE=f(.0039999997);
 
 /** CBike::ProcessControl (iOS 0x100452b14–0x100452d68). Speeds are in units per 20 ms and angles are radians. */
-export function motorcycleSteeringAngle(o:{requested:number;previous:number;lean:number;lock:number;
+export function bikeSteeringAngle(o:{requested:number;previous:number;lean:number;lock:number;
  velocityX:number;velocityY:number;forwardSpeed:number;timeStep:number;player:boolean;
  frontContact:boolean;tarmacAdhesion:number;rearLoose:boolean;traction:number;speedSteer:number;slipSteer:number}){
  const requested=f(o.requested),x=f(o.velocityX),y=f(o.velocityY),speed=f(o.forwardSpeed);

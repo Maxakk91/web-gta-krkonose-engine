@@ -22,3 +22,37 @@ test('spraying a rival tag paints the Grove tag over it',async({page})=>{
  await page.screenshot({path:'artifacts/native-tags-after.png'});
  expect(errors).toEqual([]);
 });
+
+test('a tag at the inclusive range boundary only takes paint in its installed street',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.state().tags?.total===100);
+ const check=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{x,y,z,alpha}=g.tagsNear(2422.9,-1682.3,1)[0];
+  const paint=(dz:number)=>g.weapons().onSprayPaint([x,y,z+dz],.5).state;
+  const outside=paint(.501),edge=paint(.5),center=paint(0);
+  return {outside,edge,center,alpha,after:g.tagsNear(x,y,1)[0].alpha};
+ });
+ const move=async(x:number,y:number)=>{
+  await page.evaluate(({x,y})=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,x,y,-100),{x,y});
+  await page.waitForFunction(({x,y})=>{
+   const g=(window as any).__game,p=g.sim.player;
+   return !g.sceneForProfiling().terrainPause&&p.grounded&&Math.hypot(p.position.x-x,p.position.z+y)<3;
+  },{x,y},{timeout:30000});
+ };
+ const home=await check();
+ await move(975,-1105);
+ const away=await check();
+ await move(2420.3,-1682.3);
+ const back=await check();
+ const hit={outside:'notFound',edge:'discovered',center:'discovered'};
+ expect({home,away,back}).toEqual({
+  home:{...hit,alpha:0,after:16},
+  away:{outside:'notFound',edge:'notFound',center:'notFound',alpha:16,after:16},
+  back:{...hit,alpha:16,after:32},
+ });
+ expect(errors).toEqual([]);
+});

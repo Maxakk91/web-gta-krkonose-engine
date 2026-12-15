@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
-import {endStoryMission} from './freeRoam';
+import {endStoryMission,prepareGymVisitor} from './freeRoam';
 import {captureTerrainDeadlines,deadlineActive,expireDeadline,holdTerrainDependencies,installTerrainReplyGate} from './terrainReplyGate';
 
 /** Interiors stream from MODELS\GTA_INT.IMG, published beside gta3.img only when the world manifest lists it. */
@@ -219,6 +219,81 @@ test('CJ walks into his house and back out through the entry exits',async({page}
  expect(errors).toEqual([]);
 });
 
+test.describe('door camera on phones',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('both sides of a doorway frame an idle player and release a scripted view',async({page},info)=>{
+  test.skip(!interiorsPublished,'Requires the published interior archive.');
+  test.setTimeout(120000);
+  await atCarlsDoor(page,'/?touch=1');
+  const settle=async(area:number,width=844)=>{
+   await page.waitForFunction(area=>{
+    const s=(window as any).__game.state();
+    return s.lighting.area===area&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0;
+   },area,{timeout:45000});
+   const until=await page.evaluate(()=>(window as any).__game.gameTimeMs()+1500);
+   await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>=t,until);
+   const view=await page.evaluate(()=>{
+    const g=(window as any).__game,r=g.render(),cam=r.camera,p=g.sim.player;
+    const head=r.nativeCharacter.headPosition(cam.position.clone()).project(cam);
+    const pivot=cam.position.clone().set(p.position.x,p.position.y+1.3,p.position.z);
+    const ray=cam.position.clone().sub(pivot),d=ray.length();
+    return {opacity:r.nativeCharacter.alpha,headingError:Math.acos(Math.cos(r.yaw-p.heading-Math.PI)),
+     x:head.x,y:head.y,d,clear:g.sim.cameraDistance(pivot,ray.normalize(),d),
+     fixed:!!r.fixedCamera,near:cam.near,lookingAtPlayer:g.missionForProfiling().runtime.game.camera.lookingAtPlayer};
+   });
+   console.log('door view',area,width,JSON.stringify(view));
+   await page.screenshot({path:info.outputPath('idle-'+area+'-'+width+'.png')});
+   expect(view).toMatchObject({opacity:1,headingError:0,fixed:false,near:.08,lookingAtPlayer:true});
+   expect(view.clear).toBeCloseTo(view.d,2);
+   expect(Math.abs(view.x)).toBeLessThan(.85);
+   expect(Math.abs(view.y)).toBeLessThan(.96);
+  };
+  await settle(3);
+  await page.evaluate(()=>{
+   const g=(window as any).__game;
+   g.placePlayer(2497.5,g.sim.player.position.y,1694.5);
+  });
+  await expect.poll(async()=>(await state(page)).entryExits.state,{timeout:10000}).toBe(0);
+  // Leave a fixed shot and near-clip override in the room as the player walks out.
+  await page.evaluate(()=>{
+   const g=(window as any).__game,c=g.missionForProfiling().runtime.game.camera;
+   c.setCamPositionForFixedMode({x:2498,y:-1696,z:1016},{x:0,y:0,z:0});
+   c.takeControlNoEntity({x:2496,y:-1693,z:1015},1,2);
+   c.setNearClipScript(.32);
+  });
+  await page.waitForFunction(()=>!!(window as any).__game.render().fixedCamera,undefined,{timeout:5000});
+  await page.evaluate(()=>{
+   const g=(window as any).__game;
+   g.placePlayer(2496.05,g.groundAt(2496.05,1692.73,1016),1692.73);
+  });
+  await settle(0);
+  await page.setViewportSize({width:568,height:320});
+  await settle(0,568);
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'Play anyway',exact:true}).tap({timeout:6000});
+  await settle(0,390);
+  await page.setViewportSize({width:844,height:390});
+  await page.waitForFunction(()=>(window as any).__game.render().camera.aspect>2);
+  const client=await page.context().newCDPSession(page);
+  const stick=page.locator('.touch-stick-zone'),travel=Number(await stick.getAttribute('data-travel'));
+  const from=await page.evaluate(()=>(window as any).__game.sim.player.position);
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:5,x:110,y:296}]});
+  try{
+   await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{id:5,x:110,y:296-travel}]});
+   await page.waitForFunction(start=>{
+    const g=(window as any).__game;
+    return g.sim.player.position.z<start-3&&g.render().followDistance>2.2;
+   },from.z,{timeout:6000});
+  }finally{await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  const after=await page.evaluate(()=>{
+   const g=(window as any).__game,r=g.render();
+   return {x:g.sim.player.position.x,alpha:r.nativeCharacter.alpha,area:g.state().lighting.area};
+  });
+  expect(after).toMatchObject({alpha:1,area:0});
+  expect(Math.abs(after.x-from.x)).toBeLessThan(.35);
+ });
+});
+
 test('the Los Santos bar loads its door roster during a live visit',async({page})=>{
  test.skip(!interiorsPublished,'Requires published interiors.');test.setTimeout(90000);
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});await endStoryMission(page);
@@ -248,14 +323,7 @@ test('Ganton gym places an eligible civilian and clears interior pedestrians whe
  await page.waitForFunction(()=>{
   const s=(window as any).__game.state();return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-2226)<8&&s.pedestrians?.roster.length;
  },undefined,{timeout:30000});
- await page.evaluate(()=>{
-  const crowd=(window as any).__game.pedestrians(),refs=crowd.populationModelReferences();
-  // Hold one qualifying model in slot zero to isolate the gym transition from the exterior roster draw.
-  const model=['wmyjg','wmyst','bmyri'].find(name=>!refs.has(name));
-  if(!model)throw new Error('No unused gym fixture model');
-  crowd.roster.slots.fill(undefined);
-  crowd.roster.slots[0]=model;
- });
+ await prepareGymVisitor(page);
  await enterPublishedDoor(page,'GYM1');
  await expect.poll(async()=>(await state(page)).lighting.area,{timeout:30000}).toBe(5);
  const gymPeds=()=>page.evaluate(()=>(window as any).__game.pedestrians().people

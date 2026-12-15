@@ -79,8 +79,8 @@ export interface GangWarHost {
 const GROVE_HOME={x:2500,y:-1666};
 export class GangWars {
  state:number=WAR_STATE.notInWar;state2:number=ATTACK_STATE.none;
- /** bGangWarsActive: the script switches it on after the Doberman mission; the browser has no campaign, so on. */
- active=true;
+ /** CGangWars::InitAtStartOfGame. The first activation is scripted during Doberman. */
+ active=false;
  provocation=0;timeTillNextAttack=0;fightTimer=0;warFerocity=0;difficulty=0;gang1=GANG.ballas as number;gang2=GANG.ballas as number;
  timeStarted=0;lastTimeInArea=0;previousNow=0;territoryUnderControlPercentage=0;playerCloseby=false;
  zoneToFightOver?:WorldZone;zoneInfoToFightOver?:ZonePopulation;pointOfAttack={x:0,y:0,z:0};coorsAtStartOfWar={x:0,y:0,z:0};
@@ -91,6 +91,7 @@ export class GangWars {
  constructor(private host:GangWarHost){this.timeTillNextAttack=this.calculateTimeTillNextAttack();}
  /** CGangWars::AddKillToProvocation: a Ballas or Vagos kill by the player on foot. */
  addKillToProvocation(gang:number|undefined){
+  if(!this.active)return;
   if(!this.host.canTriggerGangWarWhenOnAMission?.()&&this.host.playerOnMission())return;
   if(gang!==GANG.ballas&&gang!==GANG.vagos)return;
   this.provocation+=1;

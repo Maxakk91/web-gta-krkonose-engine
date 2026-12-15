@@ -20,24 +20,17 @@ import {CAR_MESH_SOLVER_GROUPS,CAR_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solv
 import type {Controls,Simulation} from './Simulation';
 import type {ScriptCarTaskHandle} from './ScriptCarMissions';
 import {CAR_ALARM_SECONDS,type WorldCar} from './WorldCar';
+import { PLAYER_ENTER_SPEED_LIMIT as PLAYER_ENTER_SPEED, LINE_UP_SECONDS, JUMP_OUT_SET_OUT, JUMP_OUT_CARRY, approachStall, type EntryPhase } from '../vehicle/entry';
+export type { EntryPhase } from '../vehicle/entry';
 type V3={x:number;y:number;z:number};
 export type Side='left'|'right';
 /** The longest a dragged-out driver is drawn waiting for his ped. */
 const HELD_SECONDS=2;
-export type EntryPhase='approach'|'align'|'locked'|'open'|'pullout'|'getIn'|'closeInside'|'shuffle'|'seated'|'waitSlow'|'getOut'|'closeOutside'|'jumpOut'|'getUp'|'draggedOut'|'crawlOut';
-/** Shared entry timing (src/vehicle/entry.ts): 0.2 speed gate, 600 ms line-up. */
-import { PLAYER_ENTER_SPEED_LIMIT as ENTRY_SPEED_SHARED, LINE_UP_SECONDS as LINE_UP_SHARED, JUMP_OUT_SET_OUT as JUMP_SET_SHARED, JUMP_OUT_CARRY as JUMP_CARRY_SHARED, approachStall, nextEntryPhase } from '../vehicle/entry';
-/** CCarEnterExit: the player keeps entering or jacking while the car's 2D speed is at most 0.2 units/frame. */
-const PLAYER_ENTER_SPEED=ENTRY_SPEED_SHARED;
 /** An AI car at or below this 2D speed (units a frame: 5 m/s) waits for the player from his press of the enter button. */
 const HOLD_FROM_PRESS_SPEED=.1;
 const ENTRY_FALLBACK_DOOR_X=1.4;
 /** How fast a car being got into loses its ground speed, per second (authored). */
 const ENTRY_SETTLE_RATE=10;
-/** CTaskUtilityLineUpPedWithCar(offset, 600, ...): the ped's offset from the door point is removed over 600 ms. */
-const LINE_UP_SECONDS=LINE_UP_SHARED;
-/** CTaskSimpleCarJumpOut for automobiles: door until 0.07 s, carried car speed until 0.45 s. */
-const JUMP_OUT_SET_OUT=JUMP_SET_SHARED,JUMP_OUT_CARRY=JUMP_CARRY_SHARED;
 const RIDE_SETS=[['CAR_sit','Drive_L','Drive_R','Drive_L_slow','Drive_R_slow','CAR_LB'],['CAR_sit_pro','Drive_L_pro','Drive_R_pro','Drive_L_pro_slow','Drive_R_pro_slow','CAR_LB_pro'],['CAR_Lsit','Drive_LO_l','Drive_LO_R'],['Drive_truck','DRIVE_truck_L','DRIVE_truck_R','DRIVE_truck_back'],['KART_drive','KART_L','KART_R','KART_LB'],['CAR_sit_weak','Drive_L_weak','Drive_R_weak','Drive_L_weak_slow','Drive_R_weak_slow','CAR_LB_weak']];
 const RIDE_NAMES=new Map(RIDE_SETS.flat().map(name=>[name.toLowerCase(),name]));
 const doorClearance=new RAPIER.Capsule(.55,.3);
@@ -181,6 +174,8 @@ export class CarEntry {
   onGotIn?:(car:WorldCar)=>void;
   onPlayerDoorSound?:(level:number)=>void;
   onNpcDoorSound?:(source:object,level:number,origin:V3)=>void;
+  /** bDontDragMeOutCar blocks a forced removal before any door or driver state changes. */
+  playerCantBeDraggedOut?:()=>boolean;
   /** The player landed after CTaskComplexCarSlowBeDraggedOut, lying in the jacked clip's last frame. */
   onPlayerDraggedOut?:(clip:{key:string;clip:NativeAnimation})=>void;
  constructor(private sim:Simulation,readonly clips:VehicleAnimationLibrary){}
@@ -488,7 +483,7 @@ export class CarEntry {
   * through the driver's door, then CTaskSimpleCarSetPedSlowDraggedOut sets the player out at the clip's end
   * offset, on the ground, where the fall-and-get-up that follows lets a cop arrest him. */
  dragOut(){
-  if(this.phase!=='seated'||!this.car)return false;
+  if(this.phase!=='seated'||!this.car||this.playerCantBeDraggedOut?.())return false;
   const car=this.car;this.side='left';
   if(!this.sideSlot(VEHICLE_ANIM.jackedLHS,VEHICLE_ANIM.jackedRHS))return this.exit();
   car.driverInput=false;car.exitHandbrake=true;this.doorExisted=!car.doorMissing(this.door);this.begin('draggedOut',8);return true;
@@ -498,18 +493,24 @@ export class CarEntry {
  cancel(){if(this.car){this.car.holdForEntry=false;if(!this.car.occupied)this.sim.playerCollider.setEnabled(true);}this.phase=undefined;this.car=undefined;this.lineUp=undefined;this.entryClipLoad=undefined;}
  /** The player died or was removed mid-sequence: leave the car at its driver door and stop every task. The car is
   * abandoned however fast it is going, as CVehicle::RemoveDriver sets STATUS_ABANDONED unconditionally. */
- abandon(){
-  const car=this.car;
-  if(car?.occupied){const local=this.doorPoint(car,'left'),world=local?car.worldPoint(local):new Vector3(car.car.body.translation().x,car.car.body.translation().y,car.car.body.translation().z);car.setPedOut({x:world.x,y:(this.ground(world,car)??world.y-1)+.03,z:world.z},car.heading());}
+ abandon(car=this.car){
+  if(car?.occupied){
+   // Check the same point we will use, even before the get-in clip arrives.
+   const exitPoint=(side:Side)=>{
+    const local=this.doorPoint(car,side)??this.seatDoorPoint(car,side==='left'?'driver':0);
+    return local&&car.worldPoint(local);
+   };
+   let world:V3|undefined=exitPoint('left');
+   if(!world||!this.roomAtDoor(world,car,false,undefined,doorClearance)){
+    const right=exitPoint('right');
+    if(right&&(!world||this.roomAtDoor(right,car,false,undefined,doorClearance)))world=right;
+   }
+   world??=car.car.body.translation();
+   car.setPedOut({x:world.x,y:(this.ground(world,car)??world.y-1)+.03,z:world.z},car.heading());
+  }
   this.cancel();
  }
  private begin(phase:EntryPhase,blendDelta=1000){
-  // 1:1-track sequence check (src/vehicle/entry.ts): unexpected jumps fall
-  // back without changing behavior, keeping clips authoritative this round.
-  if (this.phase !== undefined) {
-    const expected = nextEntryPhase(this.phase, this.phase === 'open');
-    void expected;
-  }
   // A fresh seat starts with no steering or look-back clip running.
   if(phase==='seated'&&this.phase!=='seated'&&this.phase!=='waitSlow')this.driving.reset();
   this.phase=phase;this.time=0;this.blendDelta=blendDelta;}

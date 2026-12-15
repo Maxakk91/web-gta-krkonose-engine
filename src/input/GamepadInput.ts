@@ -16,9 +16,9 @@ const FOOT:Readonly<Partial<Record<PadButton,string>>>={cross:'ShiftLeft',square
  l2:'KeyQ',r2:'KeyE',l3:'KeyC',r3:'MouseMiddle',select:'KeyV',up:'KeyG',down:'KeyH',left:'KeyN',right:'KeyY'};
 /** At the wheel: cross accelerates, square brakes and reverses, R1 is the handbrake, circle fires, triangle gets out,
  * L2 and R2 look left and right (both behind), L1 and L3 sound the horn, R3 starts the vehicle's side mission, select
- * changes the view and the D-pad's up and down tune the radio. */
+ * changes the view, D-pad up and down tune the radio, and right accepts a trip skip. */
 const VEHICLE:Readonly<Partial<Record<PadButton,string>>>={cross:'KeyW',square:'KeyS',r1:'Space',circle:'ControlLeft',triangle:'KeyF',
- l2:'KeyQ',r2:'KeyE',l1:'KeyH',l3:'KeyH',r3:'Digit2',select:'KeyV',up:'KeyN',down:'KeyN'};
+ l2:'KeyQ',r2:'KeyE',l1:'KeyH',l3:'KeyH',r3:'Digit2',select:'KeyV',up:'KeyN',down:'RadioBack',right:'KeyY'};
 /** Through a scope square and cross zoom in and out (the PC's X and Z), as the PS2's did. */
 const SCOPE:Readonly<Partial<Record<PadButton,string>>>={...FOOT,square:'KeyX',cross:'KeyZ'};
 /** Flying, circle fires the rockets and L1 the guns (the help's PED_FIREWEAPON and VEHICLE_FIREWEAPON_ALT), L2 and R2
@@ -47,7 +47,8 @@ export class GamepadInput {
  lastUsed=-Infinity;
  /** The family of the pad played last. */
  family:PadFamily='xbox';
- private held=new Set<string>();private previous?:boolean[];
+ private held=new Set<string>();
+ private previous?:{slot:number;id?:string;pressed:boolean[]};
  constructor(private readonly input:Input,private readonly pads:()=>readonly (PadState|null)[]=()=>(navigator.getGamepads?.()??[]) as readonly (PadState|null)[]){}
  /** A pad's shake (CPad::StartShake) on the pad played, where the browser can rumble it: `strength` 0 to 1. */
  rumble(ms:number,strength:number){
@@ -56,7 +57,8 @@ export class GamepadInput {
  }
  /** One frame: `context` is what the pad plays, the menu while the game is held. */
  poll(dt:number,context:PadContext,now=performance.now()):PadFrame{
-  const pad=this.pads().find(p=>!!p&&p.connected&&p.mapping==='standard');
+  const pads=this.pads(),slot=pads.findIndex(p=>!!p&&p.connected&&p.mapping==='standard');
+  const pad=pads[slot];
   if(!pad){
    if(this.previous){
     for(const code of this.held)this.input.releaseAfterFrame(code,'gamepad');
@@ -67,9 +69,13 @@ export class GamepadInput {
   }
   this.family=padFamily(pad.id);
   const pressed=pad.buttons.map(b=>b.pressed||b.value>.5);
-  const edge=(index:number)=>!!pressed[index]&&!this.previous?.[index];
+  const previous=this.previous?.slot===slot&&this.previous.id===pad.id?this.previous.pressed:undefined;
+  const edge=(index:number)=>!!pressed[index]&&!previous?.[index];
+  // A newly connected pad can already be holding sprint or gas. Require a
+  // sampled release on this pad before Cross can dismiss a scene.
+  if(context!=='menu'&&previous?.[PAD.cross]===false&&pressed[PAD.cross])this.input.tap('SceneSkip');
   const frame:PadFrame={start:edge(PAD.start),menuMove:context==='menu'?(edge(PAD.up)?-1:edge(PAD.down)?1:0):0,menuSelect:context==='menu'&&edge(PAD.cross)};
-  this.previous=pressed;
+  this.previous={slot,id:pad.id,pressed};
   const [lx=0,ly=0,rx=0,ry=0]=pad.axes,dead=(x:number,y:number)=>Math.hypot(x,y)<STICK_DEAD_ZONE;
   if(pressed.some(Boolean)||!dead(lx,ly)||!dead(rx,ry))this.lastUsed=now;
   // The game's keys: the buttons held now, the ones let go released once the frame has seen them.

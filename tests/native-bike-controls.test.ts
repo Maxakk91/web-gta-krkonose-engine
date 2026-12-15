@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {bikePedals,bikeSteerFraction,motorcycleSteeringAngle} from '../src/simulation/nativeBikeControls';
+import {bikePedals,bikeSteerFraction,bikeSteeringAngle} from '../src/simulation/nativeBikeControls';
 import {steerFraction} from '../src/simulation/nativeQuadSteer';
 
 test('CBike::ProcessControlInputs steers in proportion to the raw steer; CAutomobile squares it',()=>{
@@ -32,5 +32,5 @@ test('motorcycle steering matches iOS ARM64 captures for limited lock and return
    rearLoose:true,traction:2,slipSteer:.5},angle:.241970956325531},
   {input:{requested:-.23924800753593445,lean:.25,velocityX:.4,forwardSpeed:.4,frontContact:false},angle:-.23924800753593445},
  ];
- for(const {input,angle} of captures)expect(motorcycleSteeringAngle({...base,...input})).toBe(angle);
+ for(const {input,angle} of captures)expect(bikeSteeringAngle({...base,...input})).toBe(angle);
 });

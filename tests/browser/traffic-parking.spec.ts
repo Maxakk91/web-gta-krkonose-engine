@@ -34,7 +34,7 @@ for(const bay of bays)test(`traffic leaves the rails for a packed ${bay.kind} ba
   if(!car)throw new Error('The parking test car could not spawn on the street.');
   await g.carEntry().clips.load(car.animGroup);
   const now=traffic.simulationMs>>>0,bounds=car.assets.collision.bounds,groundHeight=y-car.car.roadPose.frontHeight;
-  const driver={...newCarAIJamState(now),car,current:previous,next:incoming,currentLane:0,nextLane:0,seed:0,avoidCars:false,
+  const driver={...newCarAIJamState(now),car,current:previous,next:incoming,currentLane:0,nextLane:0,avoidCars:false,
    laneCountdown:8,cruiseSpeed:13,speedCode:1,speedMult:1,stopped:null,distance:0,last:{x,z},health:76,
    rails:{enteredMs:(now-1000)>>>0,spendMs:1000,speed:5,length:railCollisionLength(bounds.min[1],bounds.max[1]),
     ground:{front:{height:groundHeight},rear:{height:groundHeight},framesSinceWorldHit:0}}};

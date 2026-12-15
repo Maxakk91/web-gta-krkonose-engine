@@ -1,3 +1,5 @@
+import {BMX_MODELS} from './nativeVehicleAppearance';
+import type {ColModel} from '../assets/col';
 /* CCarCtrl::GenerateOneRandomCar (PC 0x430050, a raw call in gta-reversed; iOS 0x10018dfa4), the parts of it that do
  * not depend on how far out a car is made: the bearing the spawn point is asked on, the node pair's spawn
  * probability, the lane rules, the cruise speed, how far along its link a car of its length may stand, the speed the
@@ -48,6 +50,12 @@ export function clampCreationT(t:number,length:number,nodeDistance:number){
  if(f(nodeDistance*.5)<half)return .5;
  const edge=f(half/nodeDistance);
  return Math.min(Math.max(t,edge),f(1-edge));
+}
+/** Both creation decisions use the length along the model's forward axis.
+ * Keep the initial cruise draw through the asynchronous spawn. */
+export function trafficPlacement(modelId:number,bounds:Pick<ColModel['bounds'],'min'|'max'>,t:number,nodeDistance:number,draw:number){
+ const length=bounds.max[1]-bounds.min[1];
+ return {t:clampCreationT(t,length,nodeDistance),cruise:randomCarCruiseSpeed(draw,length,modelId,BMX_MODELS.has(modelId))};
 }
 /** CCarCtrl::FindSpeedMultiplierWithSpeedFromNodes (iOS 0x100191398, table 0x100592e80): 0.5 for code −1, 0.65 for
  * 0, 1 and 2.3 for 1 and 2, and 1 otherwise. */

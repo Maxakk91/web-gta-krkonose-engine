@@ -8,6 +8,8 @@ import type {ScmScriptedTask} from '../engine/ScmThread';
  * This turns the tasks in that intersection into an order the world can carry out, and returns nothing for the
  * rest — nothing meaning the runtime gives the asking thread up rather than pretending the ped obeyed. */
 export type ScriptedPedOrder=
+ /** Ownership changes only when this sequence step runs. */
+ |{kind:'pickUpObject';take:()=>void}
  |{kind:'jetpack'}
  /** CTaskSimpleStandStill: stand where you are. `seconds` is Infinity for the looped form, which never ends. */
  |{kind:'standStill';seconds:number}

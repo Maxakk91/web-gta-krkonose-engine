@@ -83,6 +83,17 @@ test.describe('touch checkpoint',()=>{
     r&&r.globals.getInt32(452*4,true)===5&&r.globals.getInt32(453*4,true)===1&&r.globals.getInt32(454*4,true)===2&&r.globals.getInt32(455*4,true)===1&&
     !r.active.some(({thread}:any)=>thread.name==='INTRO');
   },undefined,{timeout:90000});
+  // Leave through CARLS before approaching the outdoor contact. Teleporting from
+  // the bedroom to street coordinates leaves the player falling in the interior.
+  await page.evaluate(()=>{
+   const g=(window as any).__game,floor=g.groundAt(2496.05,1692.73,1016);
+   if(floor===null)throw Error('No floor at the interior exit');
+   g.placePlayer(2496.05,floor,1692.73);
+  });
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.lighting.area===0&&!s.entryExits.stack.length&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0;
+  },undefined,{timeout:45000});
   await page.evaluate(()=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    const [x,y,z]=[465,466,467].map(i=>r.globals.getFloat32(i*4,true));
@@ -210,6 +221,54 @@ test.describe('touch checkpoint',()=>{
   })).toEqual({markers:[27,27],garage:[false,false],sweet:0,lowrider:1,model:567,generating:true});
  });
 
+ test('a failed Ryder attempt survives the save disc without awarding a pass or losing the retry scene',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+  const point=await enterHouse(page,'/?touch=1');
+  // Stage the first pass and a restart during INTRO2's WAIT at 483096.
+  // The real wrapper, failure path and cleanup run on the next game tick.
+  const result=await page.evaluate(async()=>{
+   const path='/src/engine/ScmGameState.ts';
+   const {STAT_MISSIONS_PASSED,STAT_PROGRESS_MADE,STAT_RESPECT_MISSION}=await import(/* @vite-ignore */ path);
+   const game=(window as any).__game,m=game.missionForProfiling(),r=m.runtime;
+   for(const [i,n] of [[65,3],[448,1]])r.globals.setInt32(i*4,n,true);
+   for(const [stat,value] of [[STAT_MISSIONS_PASSED,1],[STAT_PROGRESS_MADE,1],[STAT_RESPECT_MISSION,3]])r.game.stats.set(stat,value);
+   r.loadAndLaunchMission(12);
+   const t=r.active[0].thread,start=game.gameTimeMs();
+   t.name='INTRO2';t.stack.push(t.base+477901-477883);t.ip=t.base+483101-477883;t.wakeTime=start+1000;
+   r.globals.setInt32(r.game.onAMissionFlag,1,true);
+   const restart=r.world.isPlayerRestarting;
+   r.world.isPlayerRestarting=()=>true;
+   try{
+    while(!t.terminated&&game.gameTimeMs()-start<2000)await new Promise(requestAnimationFrame);
+    return {failed:r.globals.getInt32(6056,true),elapsed:game.gameTimeMs()-start,restarted:t.doneDeathArrest,
+     pass:r.game.stats.get(STAT_MISSIONS_PASSED),onMission:r.playerOnAMission(),interrupted:!!m.interruptedMission};
+   }finally{r.world.isPlayerRestarting=restart;}
+  });
+  console.log('Ryder restart',result);
+  expect(result).toMatchObject({failed:1,restarted:true,pass:1,onMission:false,interrupted:false});
+  expect(result.elapsed).toBeLessThan(1000);
+  await page.evaluate(([x,y,z]:number[])=>{
+   const g=(window as any).__game;
+   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,g.groundAt(x,-y,z+1));
+  },point.pickup);
+  await saveMenu(page).getByRole('button',{name:'Save checkpoint'}).tap({timeout:15000});
+  await expect(saveMenu(page)).toBeHidden();
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+  expect(saved).toMatchObject({tutorial:3,passes:1,respect:3,flags:expect.arrayContaining(['ryderFailed'])});
+  await page.reload();await play(page);
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g?.state(),r=g?.missionForProfiling()?.runtime;
+   return s?.lighting.area===3&&s.player.grounded&&s.fadeAlpha===0&&r?.active.some(({thread}:any)=>thread.name==='INT');
+  },undefined,{timeout:60000});
+  const restored=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return {failed:r.globals.getInt32(6056,true),stage:r.globals.getInt32(448*4,true),
+    contacts:r.active.filter(({thread}:any)=>thread.name==='INT').length,onMission:r.playerOnAMission()};
+  });
+  expect(restored).toEqual({failed:1,stage:1,contacts:1,onMission:false});
+ });
+
  test('loading after the save tutorial restores the Ryder contact on touch',async({page})=>{
   test.setTimeout(150000);
   await page.addInitScript(()=>{
@@ -290,6 +349,137 @@ test.describe('touch checkpoint',()=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name===name&&thread.thisMustBeTheOnlyMissionRunning);
   },next,{timeout:45000});
+ });
+
+ test('Doberman pass survives the original save disc and pays the right site before Sweet starts',async({page})=>{
+  test.setTimeout(105000);
+  await page.addInitScript(()=>localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true})));
+  const point=await enterHouse(page,'/?touch=1');
+  const before=await page.evaluate(async()=>{
+   const g=(window as any).__game,r=g.missionForProfiling().runtime;
+   const file=new Uint8Array(await (await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+   // Stage the prerequisites and run the installed pass block from the counter increment to its RETURN.
+   for(const [at,value] of [[260,3],[1792,2],[1808,7],[1816,1],[1820,2],[1824,1],[5372,1],[5376,1],[5384,1],[5388,1],[5392,1],[5396,1],[10308,1],[268,0],[2848,1]])r.globals.setInt32(at,value,true);
+   const {zones,stats}=r.game;
+   stats.set(147,13);stats.set(0,13);stats.set(224,46);stats.set(68,107.5);
+   zones.setGangStrength('GLN1',0,0);zones.setGangStrength('GLN1',1,40);
+   zones.setGangStrength('GAN1',1,17);zones.setDealerStrength('GAN1',7);
+   r.world.setGangWarsActive(true);
+   g.gangWars().timeTillNextAttack=25432;
+   const errors=g.missionForProfiling().gaveUp.length;
+   r.start(0,[],{space:Uint8Array.from([...file.slice(685252,685693),0x4e,0])});
+   return errors;
+  });
+  await page.waitForFunction(()=>{const r=(window as any).__game.missionForProfiling().runtime;
+   return r.globals.getInt32(268,true)===1&&r.active.some((s:any)=>s.thread.name==='TCASH');
+  },undefined,{timeout:5000});
+  const pass=await page.evaluate(([x,y,z]:number[])=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,floor=g.groundAt(x,-y,z+1);
+   if(floor===null)throw Error('No floor beneath the save disc.');
+   r.world.setPedCoordinatesNoOffset(1,x,y,floor);
+   return {passes:r.game.stats.get(147),sweet:r.globals.getInt32(1808,true),errors:m.gaveUp.length};
+  },point.pickup);
+  expect(pass).toEqual({passes:14,sweet:8,errors:before});
+  await saveMenu(page).getByRole('button',{name:'Save checkpoint'}).tap({timeout:15000});
+  await expect(saveMenu(page)).toBeHidden();
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+  expect(saved).toMatchObject({stage:10,passes:14,respect:86,streetRespect:107.5});
+  expect(saved.territory.zones.length).toBeGreaterThan(100);
+  await page.reload();
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g?.state();
+   return s?.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&!s.terrainHold&&s.fadeAlpha===0;
+  });
+  const check=()=>page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime,{zones,stats,pickups,radar}=r.game;
+   const at=(offset:number)=>r.globals.getInt32(offset,true);
+   const site=pickups.at(at(2840)),contact=radar.traces[radar.index(at(1740))];
+   return {sweet:at(1808),passes:stats.get(147),respect:stats.get(224),street:stats.get(68),
+    strengths:[zones.gangStrength('GLN1',0),zones.gangStrength('GLN1',1),zones.gangStrength('GAN1',1)],
+    active:g.gangWars().active,training:r.game.gangWarsTrainingMission,remaining:g.gangWars().timeTillNextAttack,
+    markers:[...pickups.protectionPickups()].filter((p:any)=>Math.abs(p.position.x-2502.1)<.2).length,
+    site:site?.position,rate:site?.moneyPerDay,daily:at(2848),share:at(2844),
+    tcash:r.active.filter((a:any)=>a.thread.name==='TCASH').length,position:contact?.position,
+    errors:m.gaveUp.map((e:any)=>e.command)};
+  });
+  const state=await check();console.log('turf load',JSON.stringify(state));
+  expect(state).toMatchObject({sweet:8,passes:14,respect:86,street:107.5,strengths:[0,40,17],
+   active:true,training:false,markers:1,tcash:1,site:{x:expect.closeTo(2502,1)},errors:[]});
+  expect(state.remaining).toBeLessThanOrEqual(saved.territory.nextAttackMs);
+  expect(state.remaining).toBeGreaterThan(0);
+  await expect.poll(async()=>(await check()).share,{timeout:35000}).toBeGreaterThan(0);
+  const paid=await check();console.log('turf payout',JSON.stringify(paid));
+  expect(paid.rate).toBe(paid.share*50);expect(paid.daily).toBe(paid.rate);
+  await page.evaluate(()=>{
+   const g=(window as any).__game,floor=g.groundAt(2496.05,1692.73,1016);
+   if(floor===null)throw Error('No floor at the interior exit');
+   g.placePlayer(2496.05,floor,1692.73);
+  });
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.lighting.area===0&&!s.entryExits.stack.length&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0;
+  },undefined,{timeout:30000});
+  await page.evaluate(({x,y,z})=>{
+   const g=(window as any).__game;g.setTime(690);
+   g.missionForProfiling().runtime.world.setPedCoordinates(1,x,y,z);
+  },state.position);
+  await page.waitForFunction(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name==='SWEET7'&&thread.thisMustBeTheOnlyMissionRunning);
+  },undefined,{timeout:15000});
+ });
+
+ for(const [crash,next] of [[1,'DRUGS3'],[2,'CRASH4']] as const)
+ test(`an early CRASH checkpoint restores the open contact and launches ${next} on touch`,async({page})=>{
+  test.setTimeout(100000);
+  await page.addInitScript(crash=>{
+   localStorage.setItem('grove-touch-v1',JSON.stringify({steering:'stick',steeringChosen:true}));
+   const intro={stage:9,smoke:1,loc:2,crash,tutorial:3,passes:12+crash,progress:12+crash,respect:46,
+    flags:['crashContact',...(crash===2?['dobermanCall']:[])]};
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1680,z:13.3,heading:0,timeMinutes:900,intro,
+   }}));
+  },crash);
+  await page.goto('/?touch=1');
+  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g?.state().player.grounded&&g.state().fadeAlpha===0;
+  });
+  const state=await page.evaluate(crash=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   const global=(i:number)=>r.globals.getInt32(i*4,true);
+   const marker=(i:number)=>r.game.radar.traces[r.game.radar.index(global(i))];
+   const active=marker(crash===1?438:435);
+   return {count:global(456),introduced:global(1343),open:!!marker(438)?.tracking,
+    moved:global(1346),icon:active?.sprite===global(crash===1?444:442),at:active?.position};
+  },crash);
+  expect(state).toMatchObject({count:crash,introduced:1,open:crash===1,moved:crash===2?1:0,icon:true});
+  // Start outside the contact volume. Cross it using the phone stick with the street loaded.
+  const start={...state.at,x:state.at.x+(crash===1?3:-3)};
+  await page.evaluate(({x,y,z})=>(window as any).__game.placePlayer(x,z+.12,-y),start);
+  await page.waitForFunction(({x,y})=>{
+   const g=(window as any).__game,p=g.sim.player;
+   return p.grounded&&Math.hypot(p.position.x-x,p.position.z+y)<.8;
+  },start,{timeout:12000});
+  const zone=page.locator('.touch-stick-zone'),rect=(await zone.boundingBox())!;
+  const client=await page.context().newCDPSession(page),travel=Number(await zone.getAttribute('data-travel'));
+  await page.evaluate(({x,y})=>{
+   const g=(window as any).__game,p=g.sim.player.position;
+   g.render().yaw=Math.atan2(p.x-x,p.z+y);
+  },state.at);
+  const stick=(type:'touchStart'|'touchMove'|'touchEnd',delta:number)=>client.send('Input.dispatchTouchEvent',{
+   type,touchPoints:type==='touchEnd'?[]:[{id:1,x:rect.x+rect.width*.7,y:rect.y+rect.height*.38-delta}],
+  });
+  await stick('touchStart',0);await stick('touchMove',travel);
+  try{
+   await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.playerOnAMission(),undefined,{timeout:7000});
+  }finally{await stick('touchEnd',0);}
+  await page.waitForFunction(next=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return r.playerOnAMission()&&r.active.some(({thread}:any)=>thread.name===next&&thread.thisMustBeTheOnlyMissionRunning);
+  },next,{timeout:30000});
  });
 
  for(const [contact,coordinates,next,advanced] of [
@@ -717,4 +907,59 @@ test('a rejected checkpoint preserves the player state and can be retried from t
   return {health:g.sim.player.health,attempts:t.attempts,minutes:t.minutes,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation,
    pendingKills:stats.get(176),careerKills:stats.get(177)};});
  expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
+});
+
+test('safehouse reload keeps the outfit and receipt when shopping.dat arrives late',async({page})=>{
+ test.setTimeout(150000);
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ const point=await enterHouse(page);
+ const before=await page.evaluate(([x,y,z]:number[])=>{
+  const g=(window as any).__game,{game,world}=g.missionForProfiling().runtime;
+  const shop=game.shopping;
+  g.sim.money=1000;
+  for(const [section,name,type] of [['Clothes','vestblack',4],['Haircuts','hairblue',5],['Tattoos','4spider',6]]){
+   shop.loadPrices(section);
+   shop.buy(game,shop.getKey(name,type));
+  }
+  shop.addPriceModifier(shop.getKey('vestblack',4),23);
+  game.stats.set(200,11);
+  const floor=g.groundAt(x,-y,z+1);
+  if(floor===null)throw Error('No disc floor');
+  world.setPedCoordinatesNoOffset(1,x,y,floor);
+  return {money:g.sim.money,textures:[...game.clothes.textureKeys],models:[...game.clothes.modelKeys],
+   purchased:shop.purchasedKeys(),stats:[14,30,31,62,66,80,200].map(id=>game.stats.get(id))};
+ },point.pickup);
+ expect(before).toMatchObject({money:730,stats:[10,60,200,270,70,20,11]});
+ expect(before.purchased).toHaveLength(3);
+ await confirmSave(page);
+ await expect(saveMenu(page)).toBeHidden();
+
+ let release!:()=>void;
+ const ready=new Promise<void>(resolve=>{release=resolve;});
+ let requested=false;
+ await page.route('**/shopping.dat',async route=>{requested=true;await ready;await route.continue();});
+ try{
+  await page.reload();await play(page);
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g?.state();
+   return s?.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+  },undefined,{timeout:90000});
+  expect(requested).toBe(true);
+  expect(await page.evaluate(()=>{
+   const g=(window as any).__game,{game}=g.missionForProfiling().runtime;
+   return {money:g.sim.money,textures:[...game.clothes.textureKeys],models:[...game.clothes.modelKeys],
+    purchased:game.shopping.purchasedKeys(),stats:[14,30,31,62,66,80,200].map(id=>game.stats.get(id))};
+  })).toEqual(before);
+ }finally{release();}
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.shopping.hasBought.filter(Boolean).length===3);
+ const restored=await page.evaluate(()=>{
+  const g=(window as any).__game,shop=g.missionForProfiling().runtime.game.shopping;
+  shop.loadPrices('Clothes');shop.loadShop('bought');
+  const vest=shop.getKey('vestblack',4);
+  return {money:g.sim.money,vestInWardrobe:shop.shopContents.slice(0,shop.numItemsInShop).includes(vest),
+   price:shop.price(vest),owned:[vest,shop.getKey('hairblue',5),shop.getKey('4spider',6)].map(key=>shop.hasPlayerBought(key))};
+ });
+ expect(restored).toEqual({money:730,vestInWardrobe:true,price:23,owned:[true,true,true]});
+ expect(errors).toEqual([]);
 });

@@ -47,6 +47,9 @@ export class Input {
       // CCheat::DoCheats feeds every standard key just pressed to the cheat string: a digit, the space or a punctuation
       // key breaks a code being typed (it can match nothing itself).
       if (!this.physical.has(e.code)) {
+        // Gameplay may consume Space before the script update. Preserve
+        // its edge independently, including a tap between two frames.
+        if (!e.repeat && ['Space','Enter','NumpadEnter'].includes(e.code)) this.pressed.add('SceneSkip');
         this.holdPhysical(e.code);
         if (/^Key[A-Z]$/.test(e.code)) this.onLetter?.(e.code.slice(3)); else if (/^Digit[0-9]$/.test(e.code)) this.onLetter?.(e.code.slice(5)); else if (e.code === 'Space' || /^(Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Backslash)$/.test(e.code)) this.onLetter?.(' ');
       }
@@ -57,8 +60,15 @@ export class Input {
       if (isModifierButton(e.code) && !(e.target as HTMLElement).closest('input, select, textarea, button')) e.preventDefault();
     }, options);
     window.addEventListener('blur', () => this.clear(), options);
+    // During a cutscene the touch look layer is hidden. A tap on the bare
+    // canvas would otherwise synthesize a left click and press SceneSkip.
+    // The touch controls handle their own gestures, including the Skip button.
+    canvas.addEventListener('touchstart', e => {
+      if (e.cancelable) e.preventDefault();
+    }, { ...options, passive: false });
     canvas.addEventListener('mousedown', e => {
-      if(e.button===0){this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false};}
+      // Scene skipping and gameplay sample the same press at different points in a frame.
+      if(e.button===0){this.pressed.add('SceneSkip');this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false};}
       if(e.button===2)this.holdPhysical('MouseAim');
       if (e.button === 1) { e.preventDefault(); this.physical.add('MouseMiddle'); }
       canvas.focus();
@@ -69,7 +79,7 @@ export class Input {
         // SA's left button fires. Without pointer lock it also drags the camera, so a
         // short, nearly still press is the attack.
         const p=this.press;this.press=undefined;
-        if(p&&!p.fired&&document.pointerLockElement!==canvas&&p.moved<6&&performance.now()-p.at<350)this.pressed.add('MouseClick');
+        if(p&&!p.fired&&document.pointerLockElement!==canvas&&p.moved<6&&performance.now()-p.at<350)this.queuePress('MouseClick');
       }
       if(e.button===2)this.physical.delete('MouseAim');
       if (e.button === 1) this.physical.delete('MouseMiddle');
@@ -107,13 +117,27 @@ export class Input {
   /** The car-gun stick (CPad::GetCarGunLeftRight / UpDown) from the touch screen's Hydraulics button, x right and y down
    * in -1..1; undefined while no finger drags it. */
   carGunStick?: { x: number; y: number };
+  // One pending edge per action. Repeated taps move to their latest
+  // position so the consumer can resolve actions within the same frame.
+  private queuePress(code: string) {
+    this.pressed.delete(code);
+    this.pressed.add(code);
+  }
+  pressedBefore(first: string, second: string) {
+    if (!this.pressed.has(first) || !this.pressed.has(second)) return false;
+    for (const code of this.pressed) {
+      if (code === second) return false;
+      if (code === first) return true;
+    }
+    return false;
+  }
   private holdPhysical(code: string) {
-    if (!this.down(code)) this.pressed.add(code);
+    if (!this.down(code)) this.queuePress(code);
     this.physical.add(code);
   }
   /** Each device owns its holds. A press is recorded when the combined action first goes down. */
   hold(code: string, source: VirtualSource = 'touch', recordPress = true) {
-    if (recordPress && !this.down(code)) this.pressed.add(code);
+    if (recordPress && !this.down(code)) this.queuePress(code);
     const held = this.virtual[source];
     const state = held.get(code);
     if (state) {
@@ -150,7 +174,7 @@ export class Input {
   }
   private frames = 0;
   /** A single press, as a key tapped and let go within the frame. */
-  tap(code: string) { this.pressed.add(code); this.touches++; }
+  tap(code: string) { this.queuePress(code); this.touches++; }
   down(code: string) {
     return this.physical.has(code) || this.virtual.touch.has(code) || this.virtual.gamepad.has(code) || this.virtual.scriptMenu.has(code);
   }
@@ -171,6 +195,14 @@ export class Input {
   private heldPedals(arrowAliases:boolean){
     return {forward:this.down('KeyW')||arrowAliases&&this.down('ArrowUp'),back:this.down('KeyS')||arrowAliases&&this.down('ArrowDown')};
   }
+  /** The bicycle has a separate vertical weight axis. The driving stick
+   * and up/down keys must not double as accelerator or brake here. */
+  bicycleControls(){
+    const {forward,back}=this.heldPedals(false);
+    const lean=this.activeStick?.y??(this.bicycleLean||Number(this.down('ArrowUp'))-Number(this.down('ArrowDown')));
+    return {lean,pedals:{accelerate:Number(forward),reverse:Number(back)}};
+  }
+  bicycleLean=0;
   vehiclePedals(){
     const stick=this.activeStick,{forward,back}=this.heldPedals(!stick&&this.tilt===undefined);
     return forward||back?{accelerate:Number(forward),reverse:Number(back)}:splitThrottle(stick?.y??0);
@@ -198,6 +230,6 @@ export class Input {
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
   dropPresses() { this.pressed.clear(); }
-  clear() { this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.pressed.clear(); this.lookX = this.lookY = 0; this.scriptMouseX=this.scriptMouseY=0;this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  clear() { this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.pressed.clear(); this.lookX = this.lookY = 0; this.scriptMouseX=this.scriptMouseY=0;this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

@@ -492,7 +492,16 @@ test('a script driver takes its car to a point',async({page})=>{
  await expect.poll(temp,{timeout:10000}).toBe(7);
  expect(await restored()).toEqual({kind:'stopForever',cruiseSpeed:10,drivingStyle:4});
  // TASK_CAR_DRIVE_WANDER: the car drives off along the roads and the task keeps running.
- await page.evaluate(({car,driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(driver,{kind:'carDriveWander',vehicle:car,speed:10,drivingMode:2},opcode),{...made,opcode:WANDER});
+ const startWithEngineOff=(opcode:number)=>page.evaluate(({car,driver,opcode,wander})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,c=m.vehicles.entity(car);
+  w.setVehicleEngineOn(car,false);
+  const before=c.engineOn;
+  w.givePedScriptedTask(driver,opcode===wander
+   ?{kind:'carDriveWander',vehicle:car,speed:10.75,drivingMode:2}
+   :{kind:'carMission',vehicle:car,targetVehicle:-1,missionId:3,cruiseSpeed:10.75,drivingStyle:2},opcode);
+  return {before,after:c.engineOn,cruise:g.scriptCars().autopilotSettings(c)?.cruiseSpeed};
+ },{...made,opcode,wander:WANDER});
+ expect(await startWithEngineOff(WANDER)).toEqual({before:false,after:true,cruise:10});
  const wanderFrom=await page.evaluate(({car})=>(window as any).__game.missionForProfiling().vehicles.positionOf(car),made);
  await expect.poll(async()=>{const q=await page.evaluate(({car})=>(window as any).__game.missionForProfiling().vehicles.positionOf(car),made);return Math.hypot(q.x-wanderFrom.x,q.y-wanderFrom.y);},{timeout:30000}).toBeGreaterThan(8);
  expect(await page.evaluate(({driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(driver,opcode),{driver:made.driver,opcode:WANDER})).toBe(1);
@@ -501,7 +510,7 @@ test('a script driver takes its car to a point',async({page})=>{
  const MISSION=0x06e1;
  const gap=()=>page.evaluate(({car})=>{const g=(window as any).__game,q=g.missionForProfiling().vehicles.positionOf(car),p=g.state().player.position;return Math.hypot(q.x-p.x,q.y+p.z);},made);
  const before=await gap();
- await page.evaluate(({car,driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.givePedScriptedTask(driver,{kind:'carMission',vehicle:car,targetVehicle:-1,missionId:3,cruiseSpeed:10,drivingStyle:2},opcode),{...made,opcode:MISSION});
+ expect(await startWithEngineOff(MISSION)).toEqual({before:false,after:true,cruise:10});
  await expect.poll(gap,{timeout:30000}).toBeLessThan(Math.max(6,before-4));
  expect(await page.evaluate(({driver,opcode})=>(window as any).__game.missionForProfiling().runtime.world.scriptTaskStatus(driver,opcode),{driver:made.driver,opcode:MISSION})).toBe(1);
  // POINT_CAMERA_AT_CAR in fixed mode: the camera stays where SET_FIXED_CAMERA_POSITION put it and looks at the car.

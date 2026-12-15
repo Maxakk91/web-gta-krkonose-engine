@@ -62,6 +62,7 @@ export class SceneRegionFollower {
   this.pending={id,region:next,primed};
   return {id:this.pending.id,region:{...this.pending.region}};
  }
+ pendingCovers(position:{x:number;z:number}){return !!this.pending&&regionCovers(this.pending.region,position);}
  matches(id:number){return this.enabled&&this.pending?.id===id;}
  /** A scripted move can leave the requested terrain behind. Retire its id without counting a failure. */
  discardPendingOutside(position:{x:number;z:number}){

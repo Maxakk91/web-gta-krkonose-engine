@@ -1,7 +1,8 @@
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Simulation } from '../src/simulation/Simulation';
-import { characterMovement } from '../src/simulation/characterMovement';
+import { PED_SOLVER_GROUPS } from '../src/simulation/solverGroups';
+import { characterMovement, shiftedCharacterCenter } from '../src/simulation/characterMovement';
 let sim: Simulation;
 beforeAll(async () => RAPIER.init());
 afterEach(() => sim?.dispose());
@@ -220,4 +221,154 @@ test('CJ rides a moving body he stands on, and a jump from it keeps its speed (C
   expect(sim.player.position.x - x0).toBeGreaterThan(2); expect(Math.abs((sim.player.position.x - x0) - (deck.translation().x - d0))).toBeLessThan(.3);
   deck.setLinvel({ x: 5, y: 0, z: 0 }, true); sim.step(1/60, { ...controls, jump: true });
   expect(sim.player.jumpMomentum.x).toBeGreaterThan(4);
+});
+
+test('a walker cannot carry a stationary player away from a scripted counter', () => {
+  setup('box'); advance(10,0,0);
+  const walker = sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(.65,.92,0));
+  sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),walker);
+  const start = sim.player.position.x;
+  const interactionPedBodies = new Set([walker.handle]);
+  for (let i = 1; i <= 30; i++) {
+    walker.setNextKinematicTranslation({x:.65-i/60,y:.92,z:0});
+    sim.step(1/60,{...controls,interactionPedBodies});
+  }
+  expect(sim.player.position.x).toBeCloseTo(start,4);
+  expect(sim.player.grounded).toBe(true);
+});
+
+test('a scripted walk still collides with the person ahead during an interaction', () => {
+  setup('box'); advance(10,0,0);
+  const walker = sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(1,.92,0));
+  sim.world.createCollider(RAPIER.ColliderDesc.capsule(.6,.3).setSolverGroups(PED_SOLVER_GROUPS),walker);
+  const interactionPedBodies = new Set([walker.handle]);
+  for (let i = 0; i < 30; i++) {
+    sim.step(1/60,{...controls,interactionPedBodies,animationMotion:{x:2/60,z:0}});
+  }
+  expect(sim.player.position.x).toBeGreaterThan(.25);
+  expect(sim.player.position.x).toBeLessThan(.42);
+  expect(sim.player.grounded).toBe(true);
+});
+
+test('a streamed floor correction keeps the player, collider and velocity in sync',()=>{
+ setup('box');advance(20,0,0);
+ const before=sim.playerVelocity(),floor=sim.player.position.y+.075;
+ sim.world.createCollider(RAPIER.ColliderDesc.cuboid(5,.25,5).setTranslation(0,floor-.25,0));
+ sim.alignToStreamedFloor(floor);
+ expect(sim.playerVelocity().y).toBeCloseTo(before.y,6);
+ expect(sim.playerBody.translation().y).toBeCloseTo(floor+.9,5);
+ expect(sim.playerCollider.translation().y).toBeCloseTo(floor+.9,5);
+ expect(sim.player.position.y).toBe(floor);
+ advance(20);
+ expect(sim.player.grounded).toBe(true);
+ expect(sim.player.position.y).toBeCloseTo(floor,1);
+ expect(sim.player.position.z).toBeGreaterThan(.5);
+});
+
+// Reproduce the zero-distance flat-floor contacts observed in the MANSIO1 walk.
+// Only the stalled result is injected. The second sweep goes through live Rapier geometry.
+test.each(['floor','wall','ceiling'])('retrying a stalled walk keeps real %s collision', obstacle=>{
+ setup('box');advance(10,0,0);
+ if(obstacle==='wall')sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.1,2,2).setTranslation(.425,1,0));
+ if(obstacle==='ceiling')sim.world.createCollider(RAPIER.ColliderDesc.cuboid(2,.1,2).setTranslation(0,1.951,0));
+ sim.world.step();
+ const k=sim.character,c=sim.playerCollider,start=c.translation(),body=sim.playerBody.translation();
+ const original=k.computeColliderMovement.bind(k);
+ vi.spyOn(k,'computeColliderMovement').mockImplementationOnce(()=>{}).mockImplementation(original);
+ vi.spyOn(k,'computedMovement').mockReturnValueOnce({x:0,y:0,z:0});
+ vi.spyOn(k,'computedGrounded').mockReturnValueOnce(true);
+ vi.spyOn(k,'numComputedCollisions').mockReturnValueOnce(2);
+ const floor={toi:0,normal1:{x:0,y:1,z:0}} as RAPIER.CharacterCollision;
+ vi.spyOn(k,'computedCollision').mockReturnValueOnce(floor).mockReturnValueOnce(floor);
+ const result=characterMovement(k,c,{x:.03,y:-.08,z:0},undefined,false);
+ expect(result.grounded).toBe(true);
+ if(obstacle==='wall')expect(result.movement.x).toBeLessThan(.001);
+ else expect(result.movement.x).toBeCloseTo(.03,4);
+ expect(Math.abs(result.movement.y)).toBeLessThan(.002);
+ expect(c.translation()).toEqual(start);expect(sim.playerBody.translation()).toEqual(body);
+});
+
+test('a scripted corner placement stays exact while frozen and clears both faces on release',()=>{
+  setup('box');
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(3,2,.5).setTranslation(0,1,.6));
+  sim.world.step();
+  sim.placePlayerFeet(0,.025,0);
+  sim.playerFrozen=true;
+  sim.pendingPedPlacement='feet';
+  advance(3,0,0);
+  expect(sim.player.position.x).toBe(0);
+  expect(sim.player.position.z).toBe(0);
+  sim.playerFrozen=false;
+  advance(1,0,0);
+  expect(sim.pendingPedPlacement).toBeUndefined();
+  const {x,y,z}=sim.player.position;
+  expect(x).toBeLessThan(-.2);
+  expect(z).toBeCloseTo(x,3);
+  expect(y).toBeCloseTo(.025,2);
+  expect(Math.hypot(x,z)).toBeLessThan(.4);
+  advance(8,0,0);
+  expect(sim.player.grounded).toBe(true);
+  expect(sim.player.position.x).toBeCloseTo(x,3);
+});
+
+test('scripted sideways recovery respects solid exits, ignored pairs, sensors and deep overlaps',()=>{
+  setup('box');
+  sim.placePlayerFeet(0,.025,0);
+  const wall=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
+  const exit=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(-.95,1,0));
+  sim.world.step();
+  const center=sim.playerBody.translation();
+  const shift=(...ignored:number[])=>shiftedCharacterCenter(sim.world,sim.playerCollider,center,new Set(ignored));
+  expect(shift()).toBeUndefined();
+  expect(shift(exit.handle)?.x).toBeLessThan(-.2);
+  expect(shift(wall.handle)).toBeUndefined();
+  exit.setSensor(true);
+  sim.world.step();
+  expect(shift()?.x).toBeLessThan(-.2);
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,2,1));
+  sim.world.step();
+  expect(shift()).toBeUndefined();
+});
+
+for(const floor of ['box','mesh','heightfield'] as const)for(const wall of [false,true])for(const mode of ['feet','origin'] as const){
+ test.each([0,.002,.015,.021,.047,.12,.19,.3])(`a scripted ${mode} placement on ${floor} with wall=${wall} clears %s m of floor overlap on release`,depth=>{
+  setup(floor);
+  if(wall)sim.world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
+  sim.world.step();
+  sim.placePlayerFeet(0,-depth,0);
+  sim.pendingPedPlacement=mode;
+  sim.playerFrozen=true;
+  advance(3,0,0);
+  expect(sim.player.position.y).toBeCloseTo(-depth,5);
+  sim.playerFrozen=false;
+  for(let i=0;i<30;i++){
+   advance(1,0,0);
+   expect(sim.player.position.y).toBeCloseTo(.025,2);
+   expect(sim.player.position.x).toBeCloseTo(wall?-.3:0,2);
+  }
+  expect(sim.player.grounded).toBe(true);
+ });
+}
+
+test('placement clearance follows a ramp normal and respects crouching, ignored pairs and ceilings',()=>{
+ setup('box');
+ const rotation=Math.atan(.25),normalY=Math.cos(rotation);
+ const ramp=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(4,.5,4)
+  .setTranslation(0,2-.5/normalY,0).setRotation({x:0,y:0,z:Math.sin(rotation/2),w:Math.cos(rotation/2)}));
+ sim.world.step();
+ sim.placePlayerFeet(0,1.95,0);
+ const shift=(...ignore:number[])=>shiftedCharacterCenter(sim.world,sim.playerCollider,sim.playerBody.translation(),new Set(ignore));
+ const standing=shift()!;
+ expect(standing.y).toBeCloseTo(2+.6+.325/normalY,4);
+ expect(shift(ramp.handle)).toBeUndefined();
+ const ceiling=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(3,.2,3).setTranslation(0,3.95,0));
+ sim.world.step();
+ expect(shift()).toBeUndefined();
+ ceiling.setSensor(true);
+ expect(shift()).toEqual(standing);
+ expect(sim.setCrouched(true)).toBe(true);
+ expect(shift()!.y).toBeCloseTo(2+.35+.325/normalY,4);
+ sim.placePlayerFeet(0,1.85,0);
+ expect(shift()).toBeUndefined();
 });

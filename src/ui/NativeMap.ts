@@ -37,7 +37,14 @@ export class NativeMap {
  /** Where the camera looks (atan2(dx, dz)) and CRadar::m_radarRange, for the HUD radar. */
  private radar:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}={viewHeading:Math.PI,range:RADAR_MIN_RANGE};
  /** DISPLAY_RADAR controls the widget. Pause and widescreen keep its layout and suspend painting. */
- showRadar(on:boolean,hudVisible:boolean){this.scriptRadar=on;this.hudVisible=hudVisible;this.radarShown();}
+ showRadar(on:boolean,hudVisible:boolean,flashOff=false){
+  this.scriptRadar=on;this.hudVisible=hudVisible&&!flashOff;this.radarShown();
+  // The phone map button must still accept a tap during the dark part of a flash.
+  const opacity=flashOff?'0':'';
+  if(this.radarButton.style.opacity!==opacity){
+   this.radarButton.style.opacity=this.altimeter.style.opacity=this.altimeterMark.style.opacity=opacity;
+  }
+ }
  private scriptRadar=true;
  private hudVisible=false;
  /** FrontEndMenuManager.m_nRadarMode, the Display settings' Radar: the map and the blips; the blips alone (CRadar::DrawMap

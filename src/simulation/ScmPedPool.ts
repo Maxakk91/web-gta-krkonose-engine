@@ -1,3 +1,4 @@
+import type {EntryExit} from '../world/nativeEntryExits';
 import {requireAsset} from '../assets/binary';
 import type {ScriptGroundPosition} from './fixedGround';
 import {ScmEntityPool} from './ScmEntityPool';
@@ -14,6 +15,8 @@ export interface ScriptPedPlacement extends ScriptGroundPosition{
  recoverFromOverlap?:true;
 }
 export interface ScmPedPoolHost<Ped>{
+ areaOf?(ped:Ped):number|undefined;
+ setArea?(ped:Ped,area:number):void;
  /** Build the ped the script asked for, or nothing when it cannot be made. */
  spawn(pedType:number,model:number|string,position:{x:number;y:number;z:number},leaving?:Ped):Promise<Ped|undefined>;
  /** CPopulation::AddPedInCar: the ped is made in a seat of a car rather than on the ground, so it never walks
@@ -60,6 +63,9 @@ export interface ScmPedPoolHost<Ped>{
 }
 /** What the script said about a ped, which answers for it until the browser has built one. */
 interface ScriptPed{pedType:number;model?:number|string;position:{x:number;y:number;z:number};heading:number;health:number;maxHealth:number;dead:boolean;
+ /** The handle outlives both the walking model and its replacement in a vehicle. */
+ area?:number;
+ door?:EntryExit;
  /** The car the ped rides in, once a script has put it in one. */
  ride?:{vehicle:number;seat:number|'driver';offset?:{x:number;y:number;z:number}};
  /** CPed::m_fArmour, which ADD_ARMOUR_TO_CHAR raises. */
@@ -142,6 +148,20 @@ export class ScmPedPool<Ped>{
  seatPopulationPed(handle:number,vehicle:number,seat:number|'driver'){
   const said=this.said.get(handle);
   if(said&&this.borrowed.has(handle))said.ride={vehicle,seat};
+ }
+ private storedArea(handle:number){
+  const said=this.word(handle);
+  return this.pool.read(handle,ped=>this.host.areaOf?.(ped)??said.area,()=>said.area);
+ }
+ areaOf(handle:number){return this.storedArea(handle)??0;}
+ setArea(handle:number,area:number){
+  this.word(handle).area=area;
+  this.pool.apply(handle,ped=>this.host.setArea?.(ped,area));
+ }
+ entryExitOf(handle:number){return this.word(handle).door;}
+ setEntryExit(handle:number,door:EntryExit|undefined,area:number){
+  this.word(handle).door=door;
+  this.setArea(handle,area);
  }
  /** The model the script made the ped with, or the one an adopted ped has. */
  modelOf(handle:number){return this.word(handle).model;}
@@ -320,9 +340,11 @@ export class ScmPedPool<Ped>{
   said.health=health;
   said.dead=health<=0;
   said.armour=this.armourOf(handle);
+  said.area=this.storedArea(handle);
   if(this.host.weaponOf)said.weapon=this.pool.read(handle,this.host.weaponOf,()=>said.weapon);
   this.pool.replace(handle,spawn);
   this.pool.apply(handle,ped=>{
+   if(said.area!==undefined)this.host.setArea?.(ped,said.area);
    if(said.carried!==undefined){this.host.carry?.(ped,said.carried);said.carried=undefined;}
    if(restoreVitals){
     this.host.setHealth(ped,said.dead?0:said.health);

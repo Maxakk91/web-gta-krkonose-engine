@@ -1,5 +1,5 @@
 import {vehicleInsideFireSphere} from './nativeVehicleFire';
-import {chooseVehicleColors,carColorVariationCount} from '../assets/carColors';
+import {chooseVehicleColors,carColorVariationCount,carPaintGrid,carPaintRgb} from '../assets/carColors';
 /** CVehicleModelInfo::ChooseVehicleColour for a boat or aircraft: the model's colour rotation picks the variation. */
 function rotatedColours(catalog:{colors:Parameters<typeof carColorVariationCount>[0];colourRotation:{choose(model:string,count:number,o?:object):number}},model:string){
  const count=carColorVariationCount(catalog.colors,model);
@@ -146,6 +146,52 @@ export class WorldFleet {
   for(const vehicle of this.boats)if(!vehicle.disposed)yield{vehicle,automobile:false};
   for(const vehicle of this.planes)if(!vehicle.disposed)yield{vehicle,automobile:true};
   for(const vehicle of this.trains)if(!vehicle.disposed)yield{vehicle,automobile:false};
+ }
+ /** Script queries can run in the same instruction batch as creation or a teleport.
+  * The broad phase still indexes the previous locations. Sync collider poses without
+  * stepping physics, then test the live vehicle pool including frozen vehicles. */
+ private anyVehicleCollider(origin:RAPIER.Vector,reach:number,hit:(collider:RAPIER.Collider)=>boolean){
+  this.sim.world.propagateModifiedBodyPositionsToColliders();
+  for(const {vehicle} of this.nativeVehicles()){
+   const body=vehicle.car.body;
+   if(!body.isValid()||!body.isEnabled())continue;
+   const p=body.translation(),{center:[x,y,z],radius}=vehicleCollision(vehicle).bounds;
+   const range=reach+radius+Math.hypot(x,y,z);
+   if((p.x-origin.x)**2+(p.y-origin.y)**2+(p.z-origin.z)**2>range*range)continue;
+   for(let i=0;i<body.numColliders();i++){
+    const c=body.collider(i);
+    if(c.isEnabled()&&!c.isSensor()&&hit(c))return true;
+   }
+  }
+  return false;
+ }
+ vehicleBlocksRay(ray:RAPIER.Ray,length:number){
+  return this.anyVehicleCollider(ray.origin,length,c=>c.intersectsRay(ray,length));
+ }
+ vehicleInSphere(center:RAPIER.Vector,radius:number){
+  const sphere=new RAPIER.Ball(radius),rotation={x:0,y:0,z:0,w:1};
+  return this.anyVehicleCollider(center,radius,c=>c.intersectsShape(sphere,center,rotation));
+ }
+ /** FindObjectsIntersectingCube tests the model radius about the body origin on each axis. */
+ vehicleInBox(min:RAPIER.Vector,max:RAPIER.Vector){
+  for(const {vehicle} of this.nativeVehicles()){
+   const body=vehicle.car.body;
+   if(!body.isValid()||!body.isEnabled())continue;
+   const p=body.translation(),r=vehicleCollision(vehicle).bounds.radius;
+   if(p.x+r>=min.x&&p.x-r<=max.x&&p.y+r>=min.y&&p.y-r<=max.y&&p.z+r>=min.z&&p.z-r<=max.z)return true;
+  }
+  return false;
+ }
+ vehicleBodyHandles(){
+  const ids=new Set<number>();
+  for(const {vehicle} of this.nativeVehicles())ids.add(vehicle.car.body.handle);
+  return ids;
+ }
+ /** StopAllLawEnforcersInTheirTracks changes the current move speed only. */
+ stopAllLawEnforcers(){
+  for(const car of this.cars){
+   if(car.lawEnforcer&&!car.disposed&&car.body.isValid())car.body.setLinvel({x:0,y:0,z:0},true);
+  }
  }
  /** CWorld::SetAllCarsCanBeDamaged (PC 0x5668F0, iOS 0x100276910): current valid pool entries only. */
  setAllCanBeDamaged(enabled:boolean){for(const {vehicle}of this.nativeVehicles())vehicle.canBeDamaged=enabled;}
@@ -358,13 +404,13 @@ export class WorldFleet {
    if(model===undefined)return undefined;
    const vehicle=await this.spawnScriptVehicle(model,position,heading).catch(()=>undefined);
    if(!vehicle||!(vehicle instanceof WorldCar||vehicle instanceof WorldBike))return undefined;
-   vehicle.missionCar=false;if(vehicle instanceof WorldCar){vehicle.driverless=true;vehicle.carParkVehicle=true;}
+   vehicle.missionCar=false;if(vehicle instanceof WorldCar)vehicle.driverless=true;
    this.carParkCars.add(vehicle);return vehicle;
   }
   /** VEHICLES.IDE model name of a model id, once the catalog has loaded. */
   modelName(modelId:number){return this.catalog?.definitions.find(v=>v.id===modelId)?.model;}
   async trafficCarBounds(modelId:number){
-   return (await (await this.catalogReady).load(modelId)).collision.bounds;
+   return (await this.catalogReady).collisionBounds(modelId);
   }
   async retainPoliceVehicle(modelId:number){await (await this.catalogReady).retainModel(modelId);}
   releasePoliceVehicle(modelId:number){this.catalog?.releaseModel(modelId);}
@@ -376,7 +422,7 @@ export class WorldFleet {
    const catalog=this.catalog;if(!catalog)return undefined;
    if(!catalog.definitions.some(v=>v.id===modelId)){this.modelBoxes.set(modelId,null);return null;}
    this.modelBoxes.set(modelId,'loading');
-   void catalog.load(modelId).then(a=>{const b=a.collision.bounds;this.modelBoxes.set(modelId,{min:{x:b.min[0],y:b.min[1],z:b.min[2]},max:{x:b.max[0],y:b.max[1],z:b.max[2]}});})
+   void catalog.collisionBounds(modelId).then(b=>{this.modelBoxes.set(modelId,{min:{x:b.min[0],y:b.min[1],z:b.min[2]},max:{x:b.max[0],y:b.max[1],z:b.max[2]}});})
     .catch(error=>{this.modelBoxes.delete(modelId);this.failures.set(`bounds:${modelId}`,String(error));});
    return undefined;
   }
@@ -576,6 +622,15 @@ export class WorldFleet {
   if(text!==undefined)this.catalog?.setPlateText(assets,text);
  }
  prepareTrafficDriver?:(modelId:number)=>void;
+ /** Test the selected model at its actual heading. Keep the bottom just
+  * above the road, as at the final physics spawn. */
+ trafficSpaceBlocked(position:RAPIER.Vector,heading:number,bounds:ColModel['bounds']){
+  const {min,max}=bounds,rotation=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),heading);
+  const halfHeight=(max[2]-min[2])/2;
+  const centre=new Vector3((min[0]+max[0])/2,halfHeight+.1,-(min[1]+max[1])/2).applyQuaternion(rotation).add(position);
+  const shape=new RAPIER.Cuboid((max[0]-min[0])/2,halfHeight,(max[1]-min[1])/2);
+  return !!this.sim.world.intersectionWithShape(centre,rotation,shape);
+ }
  async spawnTrafficCar(modelId:number,position:{x:number;y:number;z:number},heading:number,canPublish:()=>boolean=()=>true,roadblock?:RoadblockClearance){
   const catalog=await this.catalogReady;
   if(!roadblock)this.prepareTrafficDriver?.(modelId);
@@ -586,10 +641,10 @@ export class WorldFleet {
   // spawn clearance immediately before allocating physics and render resources.
   const top=position.y+3,hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({...position,y:top},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
   if(!hit||(!roadblock&&hit.normal.y<.8))return;
-  const ground=top-hit.timeOfImpact,rotation={x:0,y:Math.sin(heading/2),z:0,w:Math.cos(heading/2)};
+  const ground=top-hit.timeOfImpact;
   const at={...position,y:ground-assets.collision.bounds.min[2]+.1};
   if(roadblock?!this.clearRoadblockSpace(at,heading,assets.collision.bounds,roadblock):
-   this.sim.world.intersectionWithShape({...position,y:ground+1},rotation,new RAPIER.Cuboid(1,.8,2.5)))return;
+   this.trafficSpaceBlocked({...position,y:ground},heading,assets.collision.bounds))return;
    this.installCustomPlate(assets);
    const car=new WorldCar(this.sim,this.scene,assets,at,this.road,heading);
    if(roadblock){
@@ -712,19 +767,12 @@ export class WorldFleet {
   plane.waterLevel=this.waterLevel;plane.missionCar=true;
   this.clearScriptSpawnSpace(plane,ground.deferred,offset);this.planes.add(plane);return plane;
  }
- /** CHANGE_CAR_COLOUR: the two paint slots take the palette entries the script names, and the other two are
-  * left as the car's own variation chose them. A slot the palette does not carry is left alone, which is what
-  * the loader's own unresolved paint would have been. */
+ /** The shop previews the same palette entries that are applied to each car. */
+ paintGrid(){return this.catalog?carPaintGrid(this.catalog.colors.palette):[];}
+ paintColour(index:number){return this.catalog&&carPaintRgb(this.catalog.colors.palette,index);}
+ /** CHANGE_CAR_COLOUR and SET_EXTRA_CAR_COLOURS each write one pair. */
  recolourCar(car:WorldCar,primary:number,secondary:number,first:0|2=0){
-  const palette=this.catalog?.colors.palette;if(!palette)return false;
-  const colors=car.assets.colors;if(!colors)return false;
-  const rows=colors.map(rgb=>[...rgb] as [number,number,number]);
-  for(const [slot,index] of [primary,secondary].entries()){
-   const rgb=palette[index]?.rgb;if(rgb)rows[first+slot]=[...rgb] as [number,number,number];
-  }
-  const next=[rows[0],rows[1],rows[2],rows[3]] as const,indices=car.assets.colourIndices;
-  if(indices){const kept=[...indices] as [number,number,number,number];kept[first]=palette[primary]?primary:indices[first];kept[first+1]=palette[secondary]?secondary:indices[first+1];car.assets.colourIndices=kept;}
-  car.assets.colors=next as unknown as typeof colors;car.car.setColors(car.assets.colors);return true;
+  return this.paintCar(car,[primary,secondary],first);
  }
  /** A Pay 'n' Spray's new paint (CGarage::Update's respray, iOS 0x1001b4c30): ChooseVehicleColour once, and the car
   * takes the colours when any of its four differs. (re3's III and VC case asked again up to ten times for new main
@@ -768,8 +816,8 @@ export class WorldFleet {
   // looked for from two units up, under the base of its model.
   if(placeOnRoad){
    const hit=this.sim.world.castRay(new RAPIER.Ray({x:at.x,y:at.y+2,z:at.z},{x:0,y:-1,z:0}),20,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-   const min=vehicle instanceof WorldCar?vehicle.assets.collision.bounds.min[2]:vehicle.assets.collision?.bounds.min[2]??0;
-   if(hit)at={...at,y:at.y+2-hit.timeOfImpact-min};
+   const lift=vehicle instanceof WorldCar?-vehicle.assets.collision.bounds.min[2]:vehicle.baseOffset;
+   if(hit)at={...at,y:at.y+2-hit.timeOfImpact+lift};
   }
   vehicle.car.body.setTranslation(at,true);vehicle.car.body.setRotation(rotation,true);
   return vehicle;
@@ -876,13 +924,19 @@ export class WorldFleet {
   const otherId=this.catalog?.upgrades.linkedPart(id);
   return otherId!==undefined?[id,otherId]:[id];
  }
- /** A car's four paint slots set to these palette entries (an entry the palette lacks leaves its slot as it was). */
- paintCar(car:WorldCar,indices:readonly number[]){
-  const palette=this.catalog?.colors.palette,colors=car.assets.colors;if(!palette||!colors)return;
-  const rows=colors.map(rgb=>[...rgb] as [number,number,number]),before=car.assets.colourIndices;
-  for(let slot=0;slot<4;slot++){const rgb=palette[indices[slot]]?.rgb;if(rgb)rows[slot]=[...rgb] as [number,number,number];}
-  if(before)car.assets.colourIndices=[0,1,2,3].map(slot=>palette[indices[slot]]?indices[slot]:before[slot]) as unknown as typeof before;
-  car.assets.colors=[rows[0],rows[1],rows[2],rows[3]] as unknown as typeof colors;car.car.setColors(car.assets.colors);
+ /** Keep the script indices and displayed paint in sync. Missing or invalid
+  * entries leave the old colour intact, including during a partial repaint. */
+ paintCar(car:WorldCar,indices:readonly number[],first:0|2=0){
+  const palette=this.catalog?.colors.palette,colors=car.assets.colors;if(!palette||!colors)return false;
+  const rows:[...typeof colors]=[...colors];
+  const before=car.assets.colourIndices,kept=before&&[...before] as [number,number,number,number];
+  for(let i=0;i<indices.length&&first+i<4;i++){
+   const rgb=carPaintRgb(palette,indices[i]);if(!rgb)continue;
+   rows[first+i]=[...rgb];
+   if(kept)kept[first+i]=indices[i];
+  }
+  if(kept)car.assets.colourIndices=kept;
+  car.assets.colors=rows;car.car.setColors(rows);return true;
  }
  /** CWorld::UseDetonator's vehicle pass (0x5660B0) for the player: every car carrying a sticky bomb he had fitted
   * loses it and blows up half a second on, his doing. */

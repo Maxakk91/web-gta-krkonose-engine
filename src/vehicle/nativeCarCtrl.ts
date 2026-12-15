@@ -17,7 +17,6 @@ import {WindowsCrtRandom} from '../core/WindowsCrtRandom';
  * speeds (units per frame × 60). */
 
 export const LANE_WIDTH=5.4,GAME_SPEED_TO_CARAI_SPEED=60;
-export const BMX_MODELS:ReadonlySet<number>=new Set([481,509,510]);
 export const DISTANCE_TO_NEXT_NODE_TO_CONSIDER_SLOWING_DOWN=40,
  DISTANCE_TO_NEXT_NODE_TO_SELECT_NEW=5,DISTANCE_TO_FACING_NEXT_NODE_TO_SELECT_NEW=8,MIN_LOWERING_SPEED_COEFFICIENT=.4,MAX_ANGLE_FOR_SPEED_LIMITING=1.2,
  MIN_ANGLE_FOR_SPEED_LIMITING=.4,MIN_ANGLE_FOR_SPEED_LIMITING_BETWEEN_NODES=.1;
@@ -513,7 +512,7 @@ export function slowCarDownForPeds(car:{position:V3;forward:V3;right:V3;moveSpee
 
 /** CAutoPilot temporary actions a cruising car can be given. */
 export type CarRecoveryAction='reverse'|'reverseLeft'|'reverseRight';
-export type TempAction='wait'|'brake'|'swerveStop'|CarRecoveryAction|'handbrakeStraight';
+export type TempAction='headOn'|'wait'|'brake'|'swerveStop'|CarRecoveryAction|'handbrakeStraight';
 /** CCarAI::MakeWayForCarWithSiren (0x41D660, reversed) for one random car against one car sounding its siren:
  * a car more than 0.8 inside the siren's line of travel that faces along it (or nearly straight against it)
  * swerves and stops for 2.5 s (TEMPACT_SWIRVELEFT_STOP; the right-hand variant, taken by cars facing the siren,
@@ -548,7 +547,8 @@ export function swirvePedals(right:boolean,remainingMs:number):Pedals{
 export const SWIRVE_STOP_WAIT_MS=4000;
 /** CCarCtrl::SteerAICarWithPhysics for a temporary action. TEMPACT_WAIT holds the brake at 0.2, TEMPACT_BRAKE at 1;
  * `swerveStop` is TEMPACT_SWIRVELEFT_STOP. */
-export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?:Pedals;forwardSpeed?:number}={}):Pedals{
+export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?:Pedals;forwardSpeed?:number;angle?:number;dt?:number}={}):Pedals{
+ if(action==='headOn')return headOnCollisionPedals(o.angle??0,o.dt??0,remainingMs<0);
  if(action==='wait')return {swerve:0,accel:0,brake:.2,handbrake:false};
  if(action==='brake')return {swerve:0,accel:0,brake:1,handbrake:false};
  // TEMPACT_HANDBRAKESTRAIGHT (VC; the SA steerer is a stub): wheel straight, no pedals, the handbrake on.
@@ -559,6 +559,14 @@ export function tempActionPedals(action:TempAction,remainingMs:number,o:{follow?
   return {swerve,accel:rolling?0:-.5,brake:rolling?.5:0,handbrake:false};
  }
  return swirvePedals(false,remainingMs);
+}
+/** SteerAICarWithPhysics action 19, iOS 0x100198b08–0x100198b78 and 0x100198c88–0x100198cc8.
+ * Continue turning in the direction of the current wheel angle (zero takes the
+ * negative branch). Apply the brake only on the step that clears the action. */
+function headOnCollisionPedals(angle:number,dt:number,expired:boolean):Pedals{
+ const previous=Math.fround(angle),delta=.05*Math.fround(dt*50);
+ const swerve=Math.fround(previous>0?Math.min(.5,previous+delta):Math.max(-.5,previous-delta));
+ return {swerve,accel:0,brake:expired?1:0,handbrake:false};
 }
 export interface CarAIJamState{
  timeToStartMission:number;timeSwitchedToRealPhysics:number;lastRecovery:number;recoveryMode:number;

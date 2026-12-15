@@ -1,3 +1,9 @@
+/** First visit in the Ryder sweep. BARBER 2846–2896 and JFUD 1682–1744 check the balance separately. */
+export function expectedRyderBalance(cash:number,haircutCost:number,mealCost:number){
+ const afterHaircut=cash+(cash<50?52:0)-haircutCost;
+ return afterHaircut+(afterHaircut<2?2:0)-mealCost;
+}
+
 export const deniseLowerHall=[
  [2326.65,-1178.44],[2328.05,-1175.84],[2330.25,-1173.44],[2336.65,-1173.64],
  [2337.25,-1176.04],[2337.85,-1176.44],[2347.05,-1177.04],[2347.5,-1178.7],
@@ -1530,7 +1536,10 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
    if(lag&&(mem.lagFor=(mem.lagFor??0)+dtSeconds)<20){if(mem.lagFor>4&&glide(lag.q,4))return {action:'back to homie',target:lag.h};return {action:'wait for homie',target:lag.h};}
    if(!lag&&members.every((h:number)=>{try{const q=world.pedPosition(h);return Math.hypot(q.x-me.x,q.y-me.y)<6&&Math.abs(q.z-me.z)<2;}catch{return true;}}))mem.lagFor=0;
   }
-  if(!over&&glide(p.position,1))return {action:'go to place'};
+  // An outdoor blip is in a different coordinate space from an interior.
+  // Trying to walk straight to it also resets the exit approach every tick.
+  const outsideGoal=!vehicle&&me.z>500&&p.position.z<500;
+  if(!over&&!outsideGoal&&glide(p.position,1))return {action:'go to place'};
   // On a weapon pickup that stays (CJ holding another weapon of its slot: CPickup::Update's PU_CF1 gate), a player
   // presses the collect button (PED_ANSWER_PHONE, Tab), which the sweep does for this action.
   if(!vehicle&&p.type===BLIP_PICKUP&&distance(p.position)<1.5){
@@ -1550,7 +1559,17 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
     const exit=g.interiorExitNear?.(me.x,me.y,me.z);
     // The last step is onto the marker at its own height: walked onto in steps, CJ met the closed door behind Binco's
     // and the physics stood him on top of it, out of the marker's reach.
-    if(exit){if(distance(exit)<1.5){world.setPedCoordinates(1,exit.x,exit.y,exit.z);return {action:'into exit'};}if(glide(exit,0))return {action:'leave interior'};return {action:'at exit'};}
+    if(exit){
+     if(distance(exit)<1.5){world.setPedCoordinates(1,exit.x,exit.y,exit.z);return {action:'into exit'};}
+     // The straight line from the back room in LACRAK crosses a void.
+     // Use the same floor and capsule checks as the companion.
+     const route=g.pedestrians?.()?.planNodeRouteFrom?.({x:me.x,y:me.z-1,z:-me.y},
+      {x:exit.x,y:exit.z,z:-exit.y},{},r.game.currentArea);
+     const q=route?.points[route.resumeAt];
+     const next=q?{x:q.x,y:-q.z,z:q.y}:exit;
+     if(glide(next,0))return {action:'leave interior',next};
+     return {action:'blocked on way to exit',next};
+    }
    }
   }else mem.idleIndoors=0;
   // Ten seconds at the place with nothing happening and a homie no longer following: a player goes back for him.
@@ -1682,6 +1701,17 @@ export function missionBotTick(dtSeconds:number,crewStandoff=false,recoverBike?:
   if(!a||Math.hypot(f.position.x-a.x,f.position.y-a.y)>3)anchors[f.handle]={x:f.position.x,y:f.position.y,for:0};else a.for+=dtSeconds;
   // On foot he walks right up to him (SWEET7: CJ within two units of Sweet in the cemetery).
   if(anchors[f.handle].for>5){
+   // A rider can stop beside the destination but outside the marked area. Finish the approach
+   // using the visible marker while the companion is nearby, without replacing a moving target.
+   if(vehicle&&distance(f.position)<15){
+    const finish=m.highlightedAreas?.().filter((h:any)=>!h.sphere&&distance(h)<15&&
+     Math.hypot(h.x-f.position.x,h.y-f.position.y)<15&&Math.abs((h.z??me.z)-me.z)<5)
+     .sort((a:any,b:any)=>distance(a)-distance(b))[0];
+    if(finish){
+     const moving=glide({x:finish.x,y:finish.y,z:finish.z??me.z},1,false,true);
+     return {action:moving?'drive to marked area':'in marked area',target:f.handle};
+    }
+   }
    // Beside him for twenty seconds with nothing moving on, and the script still asking about an area or a point CJ is
    // not in (CRASH1's landing at the top of the stairs, which the bot's steps went past on the way to the girl): a
    // player would be there, so the bot goes.

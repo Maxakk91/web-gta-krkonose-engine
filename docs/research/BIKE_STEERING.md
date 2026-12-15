@@ -74,8 +74,10 @@ audio and wheel rotation. It reuses the existing suspension hits and feeds the
 front tire's response into the rear tire's speed calculation. The caller
 supplies the road material, wetness, handling biases, and pedal pressure.
 The handling initializer at `0x1002f4ec8–0x1002f4ed0` sets wheel friction to
-`0.9`. The bike wheel routine uses one fifth of that coefficient below a mass
-of 500 for the ordinary motorcycle coast-brake path.
+`0.9`. Bike base type 9 uses 0.6 times wheel friction divided by mass plus
+200. Pedal bikes below 5 m/s use 0.5 instead and bypass rolling resistance
+while accelerating. See the [wheel and lean checks](gameplay-audit/bike-cornering.md)
+for the revised braking branch and the scope of the older tyre captures.
 
 All 3,200 samples from the pinned iOS executable matched linear velocity,
 angular velocity, and wheel state. Applying those velocity changes to the

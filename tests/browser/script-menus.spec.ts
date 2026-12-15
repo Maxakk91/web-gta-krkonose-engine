@@ -34,3 +34,37 @@ test('a script menu is drawn and the pad chooses from it',async({page})=>{
  await expect(menu).toBeHidden({timeout:10000});
  expect(errors).toEqual([]);
 });
+
+test('holding sprint before a menu appears cannot accept a row until a fresh press',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ const waitCross=(held:boolean)=>page.waitForFunction(down=>{
+  const g=(window as any).__game.missionForProfiling().runtime.game;
+  return !!g.pads.pads[0].cross===down;
+ },held);
+ const open=()=>page.evaluate(()=>{
+  const menus=(window as any).__game.missionForProfiling().runtime.game.menus;
+  const id=menus.create(0,'IE09',29,170,180,1,true,true,1);
+  menus.insertMenu(id,0,undefined,['IE16','IE10','IE11']);
+  return id;
+ });
+ const accepted=(id:number)=>page.evaluate(i=>(window as any).__game.missionForProfiling().runtime.game.menus.checkForAccept(i),id);
+ await page.keyboard.down('ShiftLeft');await waitCross(true);
+ const first=await open();
+ await expect(page.locator('.script-menus')).toBeVisible();
+ expect(await accepted(first)).toBe(-99);
+ await page.keyboard.up('ShiftLeft');await waitCross(false);
+ await page.keyboard.down('ShiftLeft');
+ await expect.poll(()=>accepted(first)).toBe(0);
+ await page.evaluate(i=>(window as any).__game.missionForProfiling().runtime.game.menus.switchOff(i),first);
+ await page.keyboard.up('ShiftLeft');await waitCross(false);
+ const second=await open();
+ await expect(page.locator('.script-menus')).toBeVisible();
+ expect(await accepted(second)).toBe(-99);
+ await page.keyboard.down('ShiftLeft');
+ await expect.poll(()=>accepted(second)).toBe(0);
+ await page.keyboard.up('ShiftLeft');
+});

@@ -1,3 +1,4 @@
+import {SHARED_AREA} from './areaCode';
 import {requireAsset} from '../assets/binary';
 import {physicalCanBeDamaged} from '../combat/nativePhysicalProofs';
 import {objectDetachMotion,type DetachBasis,type DetachVector} from './nativeObjectDetach';
@@ -179,7 +180,7 @@ export class ScmObjects {
   requireAsset(Number.isFinite(position.x)&&Number.isFinite(position.y)&&Number.isFinite(position.z),'Invalid script object position.');
   const handle=this.nextHandle++;
   const object:ScmObject={handle,model,position:{...position},heading:0,rotation:{x:0,y:0,z:0},velocity:{x:0,y:0,z:0},turnSpeed:{x:0,y:0,z:0},scale:1,usesCollision:true,
-   objectType:options.external?OBJECT_MISSION2:OBJECT_MISSION,areaCode:0,colDamageEffect:COL_DAMAGE_EFFECT_NONE,dontApplySpeed:false,isStatic:true,
+   objectType:options.external?OBJECT_MISSION2:OBJECT_MISSION,areaCode:SHARED_AREA,colDamageEffect:COL_DAMAGE_EFFECT_NONE,dontApplySpeed:false,isStatic:true,
    health:DEFAULT_OBJECT_HEALTH,damaged:false,visible:true,lastWeaponDamage:-1,renderDamaged:false,broken:false,targetable:false,onlyDamagedByPlayer:false,
    colDamageMultiplier:1,smashMultiplier:1,mass:99999,
    proofs:{bullet:false,fire:false,explosion:false,collision:false,melee:false},missionCleanup:options.missionCleanup};

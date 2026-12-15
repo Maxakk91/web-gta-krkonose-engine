@@ -1,3 +1,4 @@
+import {fitTouchRows,type TouchBox} from './touchRows';
 import type {Input} from './Input';
 import {gyroLook} from './gyroAim';
 import {ANALOG_SENSITIVITY_RANGE,BUTTON_SCALE_RANGE,DEFAULT_TOUCH,DRAW_DISTANCE_RANGE,LAYOUT_RANGE,LOOK_SPEED_RANGE,tiltSteering,type LayoutEntry,type TouchSettings} from './touchSettings';
@@ -43,7 +44,7 @@ export function offerInstall(button:HTMLButtonElement,target:EventTarget=window)
 }
 /** The touch buttons' glyphs by the name help text gives them (gxt's touch naming): the mobile ports draw a widget's own
  * symbol in the help text where the PC prints its key. Fire shows the weapon in hand, so it keeps its word alone. */
-const HELP_ICONS:Readonly<Record<string,TouchIcon>>={ENTER:'car',SPRINT:'run',JUMP:'jump',CROUCH:'crouch',AIM:'target',GAS:'up',BRAKE:'down',
+const HELP_ICONS:Readonly<Record<string,TouchIcon>>={ENTER:'car',SPRINT:'run',JUMP:'jump','BUNNY HOP':'jump',CROUCH:'crouch',AIM:'target',GAS:'up',BRAKE:'down',
  'H-BRAKE':'parking',HORN:'horn',RADIO:'music','LOOK BACK':'eye',CAMERA:'camera','ZOOM +':'zoomIn','ZOOM −':'zoomOut',ROCKET:'rocket',
  '◀ YAW':'left','YAW ▶':'right','◀ LOOK':'shootLeft','LOOK ▶':'shootRight','LEFT ARROW':'left','RIGHT ARROW':'right',YES:'thumbUp',NO:'thumbDown',SELECT:'check',BACK:'close',
  // The stick, one direction or the whole of it (a run of its directions is "the STICK").
@@ -79,7 +80,9 @@ export function showHelpIcons(box:HTMLElement,text:string,named:readonly string[
   if(i%2===0)return document.createTextNode(part);
   const key=document.createElement('span');
   if(pad){const {glyph,colour}=pad[part];key.className='help-key pad';key.textContent=glyph;key.style.color=colour;key.setAttribute('role','img');key.setAttribute('aria-label',part);return key;}
-  key.className='help-key';const art=HELP_ART[part];key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
+  key.className='help-key';
+  if(HELP_ICONS[part]==='stick')key.dataset.control='stick';
+  const art=HELP_ART[part];key.innerHTML=art?touchWidgetArtHtml(art):touchIconSvg(HELP_ICONS[part]);key.append(part);return key;
  }));
 }
 /** What the player is doing, which picks the buttons shown. */
@@ -142,6 +145,13 @@ function portLayout(file:PortLayoutFile):Readonly<Record<LayoutGroup,Readonly<Re
   aircraft:{gas:w.ACCELERATE,reverse:w.BRAKE,fire:w.HANDBRAKE_AND_AIR_SHOOT,rocket:w.CAR_SHOOT,jump:w.HYDRAULICS,enter:w.ENTER_CAR,'yaw-left':[inner,upper,size],'yaw-right':[inner,lower,size]}};
 }
 export const PORT_LAYOUTS=Object.fromEntries((Object.keys(PORT_WIDGETS) as PortLayoutFile[]).map(file=>[file,portLayout(file)])) as Readonly<Record<PortLayoutFile,ReturnType<typeof portLayout>>>;
+export function fittedPad(file:PortLayoutFile,group:LayoutGroup|'store',width:number,height:number,scale:number){
+ // Shop actions replace the driving pad. They must fit as a separate row.
+ const slots=Object.entries(PORT_LAYOUTS[file][group==='store'?'vehicle':group])
+  .filter(([name])=>group==='store'?name.startsWith('store-'):!/^(reply-|store-|rhythm-|skip$)/.test(name))
+  .map(([name,[x,y,size]])=>({name,x,y,radius:PORT_SIZE[size]}));
+ return fitTouchRows(slots,width,height,scale);
+}
 /** The enter widget's art (arm64 0x1004afd8c): a vehicle the button would enter shows its kind (a car fitted with
  * hydraulics its own), one the player sits in its kind too, and a jetpack the drop. The Vortex hovercraft (539) is a
  * boat. vehicles.ide's types stand for eVehicleType; f_heli is a car, as its jump table gives it. */
@@ -161,13 +171,10 @@ export function enterWidgetArt(vehicle:{type:string|null|undefined;modelId:numbe
   default:return 'hud_car';
  }
 }
-/** What the CSS lays round the buttons by the layout in use: the innermost column's place and size (the subtitles,
- * pills and prompts keep left of it), the enter row (the pills stand level with it), the stick's region and the steering
- * arrows' outer edge. */
+// The floating stick uses the authored region. Context buttons align with Enter.
 export function portLayoutFrame(file:PortLayoutFile):Readonly<Record<string,number>>{
- const w=PORT_WIDGETS[file],layout=PORT_LAYOUTS[file].foot,[inner,,size]=layout.crouch,right=w.VEHICLE_STEER_RIGHT;
- return {'--touch-inner':inner,'--touch-inner-r':PORT_SIZE[size],'--touch-row':w.ENTER_CAR[1],'--touch-stick-w':w.PED_MOVE[0],'--touch-stick-top':w.PED_MOVE[1],
-  '--touch-arrows-x':right[0],'--touch-arrows-r':PORT_SIZE[right[2]]};
+ const w=PORT_WIDGETS[file];
+ return {'--touch-row':w.ENTER_CAR[1],'--touch-stick-w':w.PED_MOVE[0],'--touch-stick-top':w.PED_MOVE[1]};
 }
 /** A button: its label, the key or mouse button it holds, whether a tap latches it (aim) rather than holds it, the
  * modes it shows in (all of them when unset), whether it shows only while the game offers it (setOffered), as the
@@ -223,7 +230,7 @@ const BUTTONS:ButtonSpec[]=[
  {label:'Nitrous',code:'ControlLeft',className:'nitro',modes:['vehicle'],contextual:true,icon:'bolt',art:'hud_nitro'},
  // A cutscene, or a scripted scene in the widescreen bars: the cluster gives way to Skip (CCutsceneMgr's skip is Space or
  // Return just pressed), offered while the scene can be skipped.
- {label:'Skip',code:'Space',className:'skip',modes:['cutscene'],contextual:true},
+ {label:'Skip',code:'SceneSkip',className:'skip',modes:['cutscene'],contextual:true},
  // The port's default steering: left and right arrows under the left thumb (A and D), in place of the stick.
  {label:'Steer left',code:'KeyA',className:'steer-left',modes:['vehicle'],icon:'left',art:'hud_left',steering:'arrows',driver:true,slide:true},
  {label:'Steer right',code:'KeyD',className:'steer-right',modes:['vehicle'],icon:'right',art:'hud_right',steering:'arrows',driver:true,slide:true},
@@ -288,6 +295,11 @@ export function portStickTravel(file:PortLayoutFile,mode:TouchMode,sensitivity=A
 /** A button centred at its place on the port's screen, at its size (the CSS lays the place over the safe area). */
 const portPlace=(element:HTMLElement,[x,y,size]:PortPlace)=>{
  for(const [name,value] of [['--x',x],['--y',y],['--r',PORT_SIZE[size]]] as const)if(element.style.getPropertyValue(name)!==String(value))element.style.setProperty(name,String(value));};
+function placeBox(element:HTMLElement,box:TouchBox){
+ element.style.setProperty('--pad-x',box.left+'px');
+ element.style.setProperty('--pad-y',box.top+'px');
+ element.style.setProperty('--pad-size',box.size+'px');
+}
 /** Keeps a finger's later events on the element it came down on; a pointer the browser no longer tracks throws. */
 const capture=(element:Element,pointerId:number)=>{try{element.setPointerCapture?.(pointerId);}catch{/* the pointer is already gone */}};
 const POINTER_END=['pointerup','pointercancel','lostpointercapture'] as const;
@@ -313,6 +325,7 @@ export class TouchControls {
  private mode?:TouchMode;
  /** A tablet takes the port's iPad layouts. */
  private readonly tablet=isTabletScreen();
+ private safeArea?:DOMRectReadOnly;
  private offered=new Set<string>();
  private abort=new AbortController();
  constructor(private readonly input:Input,parent:HTMLElement,actions:{pause:()=>void;arsenal?:()=>void;playOn?:()=>void},private settings:TouchSettings=DEFAULT_TOUCH,private readonly changeSettings:(settings:TouchSettings)=>void=()=>{}){
@@ -321,7 +334,9 @@ export class TouchControls {
   const look=document.createElement('div');look.className='touch-look';
   const stickZone=this.stickZone;stickZone.className='touch-stick-zone';
   this.stickBase.className='touch-stick';this.stickKnob.className='touch-stick-knob';this.stickBase.append(this.stickKnob);this.stickBase.hidden=true;
-  stickZone.append(this.stickBase);
+  // The lesson points to an example drag origin. Touches still start anywhere in PED_MOVE.
+  const guide=document.createElement('div');guide.className='touch-stick-guide';guide.setAttribute('aria-hidden','true');
+  stickZone.append(this.stickBase,guide);
   const pad=document.createElement('div');pad.className='touch-buttons';
   for(const spec of BUTTONS){
    const button=document.createElement('button');button.type='button';button.className=`touch-button ${spec.className}`;button.dataset.code=spec.code;button.setAttribute('aria-label',spec.label);
@@ -370,6 +385,17 @@ export class TouchControls {
   rotateDismiss.addEventListener('click',dismissRotate,options);
   rotate.addEventListener('keydown',event=>{if(event.key==='Tab')event.preventDefault();event.stopPropagation();},options);
   rotate.append(rotateText,rotateDismiss);this.rotateCard=rotate;
+  // After the tutorial a hold on the status readout still shows the bars.
+  // Use a separate hold so touching the HUD cannot collect or replace a pickup.
+  const readout=parent.querySelector<HTMLElement>('.status-numbers');
+  if(readout){
+   readout.addEventListener('pointerdown',e=>{
+    if(this.element.hidden||this.editing||e.pointerType!=='touch')return;
+    e.preventDefault();e.stopPropagation();capture(readout,e.pointerId);
+    this.holdButton(e.pointerId,readout,'VitalStats');
+   },options);
+   for(const type of POINTER_END)readout.addEventListener(type,e=>this.releaseButton(e.pointerId,false),options);
+  }
   const context=document.createElement('div');context.className='touch-context';
   for(const {action,label,code,name,widget} of CONTEXT){
    const button=document.createElement('button');button.type='button';button.dataset.code=code;button.hidden=true;
@@ -474,6 +500,14 @@ export class TouchControls {
   this.element.addEventListener('contextmenu',e=>e.preventDefault(),options);
   this.setMode('foot');
   // The screen's shape picks the layout file, and a turn or the browser's bars change it.
+  // A change to the safe area need not fire a window resize. Observe the
+  // content box inside the pad's inset padding, never its moving children.
+  const area=new ResizeObserver(([entry])=>{
+   if(!entry.contentRect.width||!entry.contentRect.height)return;
+   this.safeArea=entry.contentRect;this.place();
+  });
+  area.observe(pad);
+  this.abort.signal.addEventListener('abort',()=>area.disconnect(),{once:true});
   window.addEventListener('resize',()=>this.place(),options);
   const interrupt=()=>{this.releaseButtonsAndStick();this.releaseLook();};
   window.addEventListener('blur',interrupt,options);
@@ -489,11 +523,15 @@ export class TouchControls {
    if(!turn.yaw&&!turn.pitch)return;input.gyroYaw+=turn.yaw*this.settings.lookSpeed;input.gyroPitch+=turn.pitch*this.settings.lookSpeed;input.touches++;},options);
   this.apply(settings);
  }
+ // Arrow steering leaves the left thumb area above the arrows free for
+ // vertical weight shifts. Never let that drag take over the steering axis.
+ private leanOnly=false;
  private moveStick(x:number,y:number){
-  let dx=x-this.stickOrigin.x,dy=y-this.stickOrigin.y;const length=Math.hypot(dx,dy);
+  let dx=this.leanOnly?0:x-this.stickOrigin.x,dy=y-this.stickOrigin.y;const length=Math.hypot(dx,dy);
   const travel=this.stickTravel;
   if(length>travel){dx*=travel/length;dy*=travel/length;}
   this.stickKnob.style.transform=`translate(${dx}px,${dy}px)`;
+  if(this.leanOnly){this.input.bicycleLean=Math.abs(dy/travel)>.12?-dy/travel:0;return;}
   const stick={x:dx/travel,y:-dy/travel};this.input.stick=stick;this.input.stickFromPad=false;
   // A light push walks (the PC's walk key); past half way CJ runs.
   if(Math.hypot(stick.x,stick.y)<.55)this.input.hold('AltLeft');else this.input.release('AltLeft');
@@ -607,6 +645,12 @@ export class TouchControls {
  private showButtons(){
   const mode=this.mode??'foot';
   const scriptButtons=this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
+  const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&this.offered.has('hop')&&this.settings.steering==='arrows';
+  if(leanOnly!==this.leanOnly){
+   this.releaseStick();
+   this.leanOnly=leanOnly;
+   this.stickZone.classList.toggle('lean-only',leanOnly);
+  }
   for(const {spec,element} of this.buttons){
    // Adjusting, a layout's every button shows, the ones it offers only now and then too.
    // (The Hydraulics button rides on the radio's place, and is moved with it.)
@@ -624,7 +668,7 @@ export class TouchControls {
  setPrompts(actions:Iterable<string>){
   const asked=new Set(actions);
   // A script menu up (its arrows asked): the menu's own lines take taps, and its buttons move under the left thumb.
-  const menu=asked.has('MENU_SELECT'),menuChanged=(this.element.dataset.menu==='on')!==menu;
+  const menu=asked.has('MENU_SELECT')||asked.has('MENU_BACK'),menuChanged=(this.element.dataset.menu==='on')!==menu;
   if(menuChanged){if(menu){this.element.dataset.menu='on';this.cancelWeaponPress();this.releaseStick();this.releaseLook();}else delete this.element.dataset.menu;}
   // A rhythm game's arrows stand where the pad's buttons do, which give way while they are up, as a menu's do.
   const rhythm=asked.has('RHYTHM_UP'),rhythmChanged=(this.element.dataset.rhythm==='on')!==rhythm;
@@ -670,7 +714,7 @@ export class TouchControls {
  }
  private releaseLook(){this.lookPointer=this.pinch=undefined;this.lookFingers.clear();}
  private releaseStick(){
-  this.stickPointer=undefined;this.stickBase.hidden=true;this.stickKnob.style.transform='';
+  this.input.bicycleLean=0;this.stickPointer=undefined;this.stickBase.hidden=true;this.stickKnob.style.transform='';
   if(!this.input.stickFromPad)this.input.stick=undefined;
   this.input.cancel('AltLeft');
  }
@@ -691,8 +735,15 @@ export class TouchControls {
   const file=portLayoutFile(innerWidth,innerHeight,this.tablet);
   if(this.element.dataset.layout!==file){this.element.dataset.layout=file;
    for(const [name,value] of Object.entries(portLayoutFrame(file)))document.documentElement.style.setProperty(name,String(value));}
+  const {width,height}=this.safeArea??{width:innerWidth,height:innerHeight};
+  const fitted=fittedPad(file,group,width,height,this.settings.buttonScale);
+  const frame=document.documentElement.style;
+  const rightEdge=Math.min(...[...fitted].filter(([name])=>PORT_LAYOUTS[file][group][name][0]>=320).map(([,box])=>box.left));
+  const arrow=fitted.get('steer-right');
+  frame.setProperty('--touch-pad-right',(width-rightEdge)+'px');
+  if(arrow)frame.setProperty('--touch-pad-left',(arrow.left+arrow.size)+'px');
   // The stick's travel by the layout and what it steers, on the screen's width (no wider than 16:9, as the buttons).
-  const travel=Math.round(portStickTravel(file,this.mode??'foot',this.settings.analogSensitivity)*Math.min(innerWidth,innerHeight*16/9)/640);
+  const travel=Math.round(portStickTravel(file,this.mode??'foot',this.settings.analogSensitivity)*Math.min(width,height*16/9)/640);
   if(travel!==this.stickTravel||!this.stickZone.dataset.travel){this.stickTravel=travel;this.stickZone.dataset.travel=String(travel);this.stickBase.style.setProperty('--stick-r',`${travel}px`);}
   // In a car with hydraulics their button takes the radio's place and the radio the horn's (which gives way), each with
   // whatever Adjust controls did to that place.
@@ -700,10 +751,16 @@ export class TouchControls {
   for(const {spec,element} of this.buttons){const o=layout[`${group}:${spec.slot??slot(spec.className)}`];const translate=o?`${o[0]}vmin ${o[1]}vmin`:'',scale=o?.[2]?String(o[2]):'';
    if(element.style.translate!==translate)element.style.translate=translate;if(element.style.scale!==scale)element.style.scale=scale;
    // The port's place for it in this layout (PORT_LAYOUTS), which the CSS lays over the safe area.
-   const at=PORT_LAYOUTS[file][group][spec.slot??slot(spec.className)];
-   if(at)portPlace(element,at);}
-  // The asked buttons that are widgets of their own stand at theirs, at the wheel's layout.
-  for(const {element} of this.context){const at=PORT_LAYOUTS[file].vehicle[element.classList[1]];if(at)portPlace(element,at);}
+   const key=spec.slot??slot(spec.className),at=PORT_LAYOUTS[file][group][key];
+   const fit=fitted.get(key);
+   if(fit)placeBox(element,fit);
+   else if(at)portPlace(element,at);}
+  const shop=fittedPad(file,'store',width,height,this.settings.buttonScale);
+  for(const {element} of this.context){
+   const key=element.classList[1],at=PORT_LAYOUTS[file].vehicle[key],fit=shop.get(key);
+   if(fit)placeBox(element,fit);
+   else if(at)portPlace(element,at);
+  }
   this.showSize();
  }
  private editing?:{layout:Record<string,LayoutEntry>;mode:TouchMode;done:()=>void;selected?:ButtonSpec};

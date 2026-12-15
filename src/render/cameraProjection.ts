@@ -3,6 +3,14 @@ import type {PerspectiveCamera} from 'three';
 // Chosen baseline, not a reconstruction of the unreversed follow-ped/vehicle modes.
 export const GAME_CAMERA_FOV = 70;
 
+/** CDraw::CalculateAspectRatio uses 5:4 for the original letterboxed camera.
+ * Keep that shot's height on wider displays by showing more to either side. */
+export function letterboxedCameraFov(sourceFov:number,aspect:number){
+  const reference=5/4;
+  if(aspect<=reference)return sourceFov;
+  return Math.atan(Math.tan(sourceFov*Math.PI/360)*aspect/reference)*360/Math.PI;
+}
+
 /** CameraSize's non-exclusive viewport branch. The source FOV belongs to the
  * larger viewport axis; Three.js expects a vertical angle instead. */
 export function windowedCameraProjection(width:number,height:number,sourceFov:number){

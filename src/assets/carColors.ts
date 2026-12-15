@@ -4,6 +4,27 @@ import type {NativeCarColors,NativePaintRGB} from '../render/nativeCarPaint';
 export interface CarPaletteEntry {line:number;raw:string;rgb?:NativePaintRGB;issues:string[]}
 export interface CarColorDefinition {line:number;raw:string;model:string;slots:2|4;variants:[number,number,number,number][];issues:string[]}
 export interface CarColorData {palette:CarPaletteEntry[];definitions:CarColorDefinition[]}
+const BLACK:NativePaintRGB=[0,0,0];
+/** The retail table has 128 slots. Stock CARCOLS fills only the first
+ * 127, so the last grid entry can refer to a zero-initialized slot. */
+export function carPaintRgb(palette:readonly CarPaletteEntry[],index:number){
+ return palette[index]?.rgb??(index===127&&palette.length===127?BLACK:undefined);
+}
+
+/** FillGridWithCarColours (mobile 0x1002b5104). The first colour is
+ * unconditional. Each further pick also compares against the next empty
+ * black cell. If no new shade qualifies, the search stops at slot 127. */
+export function carPaintGrid(palette:readonly CarPaletteEntry[]){
+ const result:number[]=[],used:NativePaintRGB[]=[BLACK];
+ for(let index=0;index<128&&result.length<64;index++){
+  const rgb=carPaintRgb(palette,index)??BLACK;
+  if(index&&used.some(other=>rgb.every((v,i)=>Math.abs(v-other[i])<15)))continue;
+  result.push(index);used.push(rgb);
+ }
+ while(result.length<64)result.push(127);
+ return result;
+}
+
 /** Bounded raw CARCOLS import. Malformed palette rows retain their slot, so later
  * indices never shift. No malformed decimal separator or byte overflow repair. */
 export function readCarColors(text:string):CarColorData {

@@ -60,9 +60,11 @@ const CAPPED_STATS=new Set([65,66,67,21,22,23,24,25,69,70,71,72,73,74,75,76,77,7
 /** CStats value storage: StatTypesFloat[82] and StatTypesInt[223]. Stats at or
  * above FIRST_UNUSED_STAT but below FIRST_INT_STAT have no storage in PC 1.0. */
 /** The player CStats::IncrementStat reads and heals for the food stats. */
-export interface ScmStatsPlayer {health():number;maxHealth():number;addHealth(value:number):void;
- /** m_nNumHoursDidntEat = 0. */
- ateEnough():void}
+export interface ScmStatsPlayer {
+ body:{health:number};
+ info:{readonly maxHealth:number};
+ hunger:{hoursDidntEat:number};
+}
 const STAT_FAT=21,STAT_ENERGY=165,STAT_LUNG_CAPACITY=225;
 export const STAT_MONEY_SPENT_ON_PROPERTY=15;
 /** STAT_COST_OF_PROPERTY_DAMAGED: the dollars of property the player wrecked. */
@@ -127,18 +129,42 @@ export class ScmStats {
   if(ScmStats.isFloat(stat))this.setFloat(stat,value);
   else{const truncated=Math.trunc(value);requireAsset(truncated>=-2147483648&&truncated<=2147483647,'Stat value overflows int32.');this.setInt(stat,truncated);}
  }
- /** CStats::IncrementStat (0x55C1B0): nothing happens for a value at or below zero, a capped stat stops at a
-  * thousand. Food (STAT_CALORIES) heals through the health stat and turns what the player could not take into
-  * half as much fat; the health stat adds to the player's health and, when it fills him, ends his hunger. */
+ /** UpdateStatsAddToHealth is a session counter. Only the earned stat is saved.
+  * Keep the shipped AR_STATS defaults until the async configuration arrives. */
+ foodHealthCredit=0;
+ private foodHealthLimit=1000;
+ private foodHealthIncrease=20;
+ configureFood(values:readonly number[]){
+  this.foodHealthLimit=Math.fround(values[58]??1000);
+  this.foodHealthIncrease=Math.fround(values[11]??20);
+ }
+ /** Mobile IncrementStat (0x100260a24–0x100260bbc). Both meal types share
+  * healing and hunger. Only calories convert the excess into fat. */
+ private eat(calories:boolean,amount:number){
+  const player=this.player;
+  requireAsset(!!player,'Calorie and health stat increments need the player.');
+  const {body,info,hunger}=player!;
+  const f=Math.fround,health=f(body.health);
+  // The script measures the missing health in whole points, before healing.
+  const gap=Math.trunc(f(info.maxHealth-health));
+  const restored=Math.min(gap,amount);
+  hunger.hoursDidntEat=amount>=gap?0:Math.trunc(Math.max(0,Math.min(36,f(hunger.hoursDidntEat-f(amount/2)))));
+  body.health=f(health+restored);
+  this.foodHealthCredit=(this.foodHealthCredit+Math.max(0,Math.trunc(restored)))>>>0;
+  if(f(this.foodHealthCredit)>this.foodHealthLimit){
+   this.foodHealthCredit=0;
+   const increase=this.foodHealthIncrease;
+   this.increment(STAT_MAX_HEALTH,increase);
+   if(increase>1&&this.get(STAT_MAX_HEALTH)<1000)this.onUpdateMessage?.(true,STAT_MAX_HEALTH,increase);
+  }
+  if(calories&&amount>gap)this.increment(STAT_FAT,f(amount-gap)/2);
+ }
+ /** CStats::IncrementStat (0x55C1B0). Nonpositive amounts have no effect. */
  increment(stat:number,value:number){
   requireAsset(Number.isFinite(value),'Stat increments must be finite.');
   if(value<=0)return;
   if(stat===STAT_CALORIES||stat===STAT_RIOT_MISSION_ACCOMPLISHED){
-   const player=this.player;requireAsset(!!player,'Calorie and health stat increments need the player.');
-   const gap=player!.maxHealth()-player!.health();
-   if(stat===STAT_CALORIES){this.increment(STAT_RIOT_MISSION_ACCOMPLISHED,value);if(value>gap)this.increment(STAT_FAT,(value-gap)/2);return;}
-   if(value>=gap)player!.ateEnough();
-   player!.addHealth(value);return;
+   this.eat(stat===STAT_CALORIES,Math.fround(value));return;
   }
   this.check(stat);
   if(ScmStats.isFloat(stat)){
@@ -416,7 +442,7 @@ export class ScmGameState {
   * counters are up. The browser's HUD draws both anyway; the flag is kept for the script. */
  forceBigMessageAndCounter=false;
  /** CHud::m_ItemToFlash raw eHudItem value. */
- hudItemToFlash=0;
+ hudItemToFlash=-1;
  /** CRestart's restart tables and override state, filled by the script's ADD_HOSPITAL_RESTART and
   * ADD_POLICE_RESTART calls in INITIAL. */
  readonly restart=new NativeRestart();

@@ -134,6 +134,12 @@ export class ScmHelpMessage {
  revision=0;
  /** Conditions the HUD reads from other systems; each defaults to inactive. */
  blocked?:()=>boolean;
+ /** Discard the old interaction even when the fade blocks new help. */
+ resetForRecovery(){
+  this.revision++;
+  this.message=this.toPrint=this.last='';this.state=0;
+  this.permanent=this.quick=false;this.statId=this.statUpdateValue=0;this.maxStatValue=1000;
+ }
  /** CHud::SetHelpMessage. The three buffers are blanked before the
   * permanent-message comparison, so a null text never survives the call
   * even when the early return leaves the state flag set. */

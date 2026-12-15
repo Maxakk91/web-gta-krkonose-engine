@@ -7,12 +7,12 @@ import { ProgramWarmer } from './programWarmer';
 import { setCompressedTextureSupport } from '../assets/nativeTexture';
 import {nativeContactBrightness,nativeContactLightMultiplier,nativePlayerGroundBrightness,type VehicleContactLighting} from '../simulation/nativeContactLighting';
 import {DEFAULT_CONTACT_SURFACE_BRIGHTNESS} from '../world/nativePostEffects';
-import {applyWindowedCameraProjection, GAME_CAMERA_FOV} from './cameraProjection';
+import {applyWindowedCameraProjection, GAME_CAMERA_FOV, letterboxedCameraFov} from './cameraProjection';
 import { NativeCharacter, type CharacterSource } from './NativeCharacter';
 import {NativeCharacterShadow,type ShadowReceiverQuery} from './NativeCharacterShadow';
 import * as THREE from 'three';
 import { cameraNominalDistance, nextCameraMode, readCameraSettings, saveCameraSettings, vehicleZoomScale } from './cameraSettings';
-import { cameraGlance, coronaLookMask, glanceOrientation, type CameraGlance } from './cameraLook';
+import { bikeFollowAngle, bikeFramingDistance, cameraGlance, coronaLookMask, glanceOrientation, type CameraGlance } from './cameraLook';
 import { WorldLighting } from './WorldLighting';
 import type { Simulation } from '../simulation/Simulation';
 import type { Input } from '../input/Input';
@@ -22,6 +22,7 @@ import {MOUSE_ACCEL_DEFAULT} from '../input/mouseSettings';
 import {AIM_ASSIST_SETTLE as LOOK_SETTLE,aimAssistTurn} from '../input/aimAssist';
 
 const PLAYER_CAMERA_CLEARANCE = .75;
+const FOLLOW_PITCH = .22;
 const PLAYER_CAMERA_HEIGHT_CLEARANCE = 1;
 
 export class GameRenderer {
@@ -61,6 +62,8 @@ export class GameRenderer {
   cameraFocus?:{x:number;y:number;z:number};
   vehiclePose?:{frame:Parameters<NativeCharacter['updateVehicle']>[0];pose:Parameters<NativeCharacter['updateVehicle']>[1]};
   vehicleView=false;
+  bikeView=false;
+  mountHeading?:number;
   /** Where the follow camera itself sat last frame, before any fixed or first-person camera took the view. */
   private followPosition=new THREE.Vector3();
   /** CPed::PreRenderAfterTest's drawRealTimeShadow for the player (see drawsRealTimeShadow). */
@@ -70,6 +73,8 @@ export class GameRenderer {
   fixedCamera?:{position:THREE.Vector3;target:()=>THREE.Vector3;roll?:number;
     /** Native mode applied with this transform, distinct from a pending script camera request. */
     nativeMode?:number;
+    /** Fixed script shots with the HUD's top and bottom cinema borders. */
+    letterboxed?:boolean;
     /** CAMERA_SET_LERP_FOV's field of view while it runs (or persists); 70 otherwise. */
     fov?:number;
     /** The view's up (CCam::Up), for a camera that sets its own: the cutscene's fly-by. */
@@ -89,6 +94,7 @@ export class GameRenderer {
   get bumperView(){return this.vehicleView&&this.cameraSettings.vehicle==='bumper'&&!!this.bumper&&this.bumperAllowed;}
   /** CCamera::m_fCamShakeForce left this frame, for the shake below. */
   shake?:()=>number;
+  scriptShake?:()=>{pitch:number;yaw:number;roll:number}|undefined;
   /** CCamera::m_fNearClipScript while m_bUseNearClipScript holds (SET_NEAR_CLIP, until a restore). */
   scriptNearClip?:number;
   /** CCamera::m_bCamDirectlyBehind, which SET_CAMERA_BEHIND_PLAYER sets: the string camera swings straight
@@ -125,7 +131,7 @@ export class GameRenderer {
     this.nativeCharacter?.dispose(); this.nativeCharacter = character; this.scene.add(character.root);
   }
   yaw = 0.15;
-  pitch = 0.22;
+  pitch = FOLLOW_PITCH;
   viewYaw = this.yaw;
   viewPitch = this.pitch;
   glance: CameraGlance = 'none';
@@ -137,10 +143,54 @@ export class GameRenderer {
   private desired = new THREE.Vector3();
   private camDir = new THREE.Vector3();
   private cameraReady = false;
+  private doorView?:{yaw:number;side:number;start:number};
+  private doorShift=new THREE.Vector3();
+  private doorRay=new THREE.Vector3();
+  private shoulderVisibility=0;
+  /** Reset follow smoothing at the jump cut, even for nearby doors on the same floor. */
+  arriveAtDoor(heading:number){
+    this.yaw=heading+Math.PI;
+    this.pitch=FOLLOW_PITCH;
+    this.doorView={yaw:this.yaw,side:1,start:this.lastElapsed};
+    this.cameraReady=false;
+  }
+  /** A doorway can pin the camera inside the player's silhouette until they move.
+   * Slide the lens without rotating the controls or the follow reference. Keep
+   * the chosen shoulder through the pullback so passing geometry can't swap sides. */
+  private frameDoor(){
+    this.shoulderVisibility=0;
+    const door=this.doorView;
+    if(!door)return;
+    const near=cameraNominalDistance('near');
+    const turn=Math.hypot(angleDelta(door.yaw,this.viewYaw),this.viewPitch-FOLLOW_PITCH);
+    if(this.distance>=near-.005||turn>=.5||this.aiming||this.fixedCamera||this.vehicleView||
+       this.firstPerson||this.cameraFocus||this.glance!=='none'){
+      this.doorView=undefined;
+      return;
+    }
+    if(this.distance<PLAYER_CAMERA_CLEARANCE)return;
+    const weight=clamp((near-this.distance)/.48,0,1)*(1-2*turn);
+    const side=.35*weight*Math.min(1,this.camera.aspect);
+    // The floor and the smoothed follow target settle while the screen is black.
+    // Once the fade is underway don't jump to the other side of the player.
+    const attempts=this.lastElapsed-door.start<.35?2:1;
+    for(let i=0;i<attempts;i++){
+      const sign=i===0?door.side:-door.side;
+      const shift=this.doorShift.set(Math.cos(this.viewYaw)*side*sign,.24*weight,-Math.sin(this.viewYaw)*side*sign);
+      const ray=this.doorRay.subVectors(this.camera.position,this.target).add(shift);
+      const length=ray.length();
+      if(this.sim.cameraDistance(this.target,ray.normalize(),length)<length)continue;
+      door.side=sign;
+      this.camera.position.add(shift);
+      this.shoulderVisibility=clamp(1-2*turn,0,1);
+      break;
+    }
+  }
   private lastLook = 0;private lastElapsed = 0;
   /** Whether a look (a drag, the mouse, a glance) turned the camera a moment ago: the aim assist waits it out. */
   get lookingAround(){return this.lastElapsed-this.lastLook<=LOOK_SETTLE;}
   private wasVehicleView=false;
+  private wasMounting=false;
   readonly lighting: WorldLighting;
   readonly pointLights=new NativePointLights();
   private observer: ResizeObserver;
@@ -262,9 +312,19 @@ export class GameRenderer {
     }
     // Process_FollowCar_SA is a retail stub; authored from play: the car camera swings behind the vehicle as soon as
     // the ped is in (also when it stands still), and returns there two seconds after the last look.
-    if(this.vehicleView&&!this.wasVehicleView)this.lastLook=-Infinity;
+    const previousYaw=this.yaw;
+    const enteringVehicle=this.vehicleView&&!this.wasVehicleView;
+    const mountHeading=this.vehicleView?undefined:this.mountHeading;
+    const mounting=mountHeading!==undefined;
+    // Start the follow transition when the mount animation owns the rider.
+    // Keep a deliberate look through the frame that hands control to the bike.
+    if((mounting||enteringVehicle)&&!this.wasMounting&&this.lastLook!==elapsed)this.lastLook=-Infinity;
+    this.wasMounting=mounting;
     this.wasVehicleView=this.vehicleView;
-    if(this.vehicleView&&elapsed-this.lastLook>2)this.yaw+=angleDelta(this.yaw,p.heading-Math.PI)*(1-Math.exp(-2*dt));
+    if(mounting&&!paused&&!fp&&!this.fixedCamera&&!this.cameraFocus&&!this.aiming&&this.glance==='none'&&elapsed-this.lastLook>2){
+      this.yaw+=angleDelta(this.yaw,mountHeading-Math.PI)*(1-Math.exp(-3*dt));
+    }
+    else if(this.vehicleView&&elapsed-this.lastLook>2)this.yaw+=angleDelta(this.yaw,p.heading-Math.PI)*(1-Math.exp(-2*dt));
     // A touch or controller stick lets the camera trail the player's movement. Keyboard directions use the
     // current view as a fixed reference so a held sideways key does not steer itself into a turn.
     else if(!paused&&input.activeStick&&!this.vehicleView&&!fp&&!this.aiming&&!this.targetHeld&&this.glance==='none'&&elapsed-this.lastLook>1&&p.speed>.5&&this.cameraReady){
@@ -280,12 +340,30 @@ export class GameRenderer {
     if (!this.cameraReady || this.target.distanceTo(desired) > 25) { this.target.copy(desired); this.cameraReady = true; }
     this.target.lerp(desired, 1 - Math.exp(-12 * dt));
     const nominal = this.aiming?2.4:this.vehicleView?this.vehicleDistance*vehicleZoomScale(this.cameraSettings.vehicle):cameraNominalDistance(this.distanceMode);
+    const followBike=this.bikeView && carLooks && !paused && !fp && !this.fixedCamera && !this.cameraFocus &&
+      !this.aiming && !this.bumperView && this.glance==='none' && elapsed-this.lastLook>2;
+    // The walking camera starts too close to see the rear wheel on wide screens.
+    // Start both dampers at riding range, still subject to this frame's wall check.
+    if(enteringVehicle&&followBike){
+      const start=Math.min(nominal,bikeFramingDistance(this.camera.fov));
+      this.boomLength=Math.max(this.boomLength,start);
+      this.distance=Math.max(this.distance,start);
+    }
     this.boomLength = damp(this.boomLength, nominal, 5, dt);
-    const direction = this.camDir.set(Math.sin(this.viewYaw) * Math.cos(this.viewPitch), Math.sin(this.viewPitch), Math.cos(this.viewYaw) * Math.cos(this.viewPitch));
-    const allowed = this.sim.cameraDistance(this.target, direction, this.boomLength);
+    const direction = this.camDir, horizontal = Math.cos(this.viewPitch);
+    const orient = (yaw:number) => direction.set(Math.sin(yaw)*horizontal, Math.sin(this.viewPitch), Math.cos(yaw)*horizontal);
+    const clearance = (yaw:number) => this.sim.cameraDistance(this.target, orient(yaw), this.boomLength);
+    let allowed:number;
+    if (followBike) {
+      const follow = bikeFollowAngle(this.viewYaw, previousYaw, p.heading-Math.PI, this.boomLength, this.camera.fov, clearance);
+      this.viewYaw = this.yaw = follow.yaw;
+      orient(this.viewYaw);
+      allowed = follow.distance;
+    } else allowed = clearance(this.viewYaw);
     this.distance = allowed < this.distance ? allowed : damp(this.distance, allowed, 5, dt);
     this.camera.position.copy(this.target).addScaledVector(direction, this.distance);this.followPosition.copy(this.camera.position);
     this.camera.lookAt(this.target);
+    this.frameDoor();
     let bumperNear:number|undefined;
     const activeBumper=!this.fixedCamera&&this.bumperView;
     // Host mode-entry adapter for m_bResetStatics. Held redraws retain the state.
@@ -311,14 +389,24 @@ export class GameRenderer {
       this.camera.position.set(head.x+sin*o.forward-cos*o.right,head.y+o.up,head.z+cos*o.forward+sin*o.right);
       this.camera.lookAt(this.camera.position.x-direction.x,this.camera.position.y-direction.y,this.camera.position.z-direction.z);
     }
-    // CCamera::Process's shake (a stub here; re3's, GTA III's, is the port): the force left moves the source by
+    // Apply the scripted rotation once on top of this frame's authored view,
+    // preserving fly-by roll and leaving the player's control angles alone.
+    const rotation=this.scriptShake?.();
+    if(rotation){
+      this.camera.rotateX(rotation.pitch);
+      this.camera.rotateY(rotation.yaw);
+      this.camera.rotateZ(rotation.roll);
+    }
+    // CCamera::Process's positional shake. The force left moves the source by
     // force x 0.1 x (a random 0..15 less 7) on each axis.
     const shake=Math.min(2,Math.max(0,this.shake?.()??0));
     if(shake>0){const r=Math.floor(Math.random()*4096),o=shake*.1;this.camera.position.x+=o*((r&15)-7);this.camera.position.y+=o*(((r>>4)&15)-7);this.camera.position.z+=o*(((r>>8)&15)-7);}
     // The aimed third-person camera's 52 is authored (Process_AimWeapon and Process_FollowPedWithMouse are stubs).
     // CCam::Process_Fixed sets FOV 70 whatever mode the player was in.
     // Process_1stPerson in a vehicle sets FOV 60.
-    const fov=this.fixedCamera?this.fixedCamera.fov??70:this.bumperView?60:fp?this.zoom.update(fp,dt*50,this.zoomInput.notch,this.zoomInput.held,input.pinch):this.aiming?52:GAME_CAMERA_FOV;this.zoomInput.notch=0;input.pinch=1;
+    const requested=this.fixedCamera?this.fixedCamera.fov??70:this.bumperView?60:fp?this.zoom.update(fp,dt*50,this.zoomInput.notch,this.zoomInput.held,input.pinch):this.aiming?52:GAME_CAMERA_FOV;
+    const fov=this.fixedCamera?.letterboxed?letterboxedCameraFov(requested,this.camera.aspect):requested;
+    this.zoomInput.notch=0;input.pinch=1;
     // Process_Rocket's near clip plane is 0.15.
     const near=this.scriptNearClip??bumperNear??(fp&&isRocketMode(fp)?.15:.08);
     if(fov!==this.sourceFov||near!==this.camera.near){this.sourceFov=fov;this.camera.near=near;applyWindowedCameraProjection(this.camera,Math.max(1,this.renderer.getSize(this.drawSize).x),Math.max(1,this.drawSize.y),fov);}
@@ -353,9 +441,16 @@ export class GameRenderer {
     const draw=()=>this.renderer.render(this.scene,this.camera);
     const player=this.nativeCharacter?.root;
     // The player can cross the camera while its smoothed target lags behind. Test against the drawn body.
-    if(player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&
-       Math.abs(this.camera.position.y-player.position.y)<PLAYER_CAMERA_HEIGHT_CLEARANCE&&
-       Math.hypot(this.camera.position.x-player.position.x,this.camera.position.z-player.position.z)<PLAYER_CAMERA_CLEARANCE){
+    const close=player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&
+      Math.abs(this.camera.position.y-player.position.y)<PLAYER_CAMERA_HEIGHT_CLEARANCE;
+    const separation=close?Math.hypot(this.camera.position.x-player.position.x,this.camera.position.z-player.position.z):Infinity;
+    // A wall can hold the camera just outside the body while the torso still
+    // covers the road. Fade back in up to the closest normal walking zoom.
+    const near=cameraNominalDistance('near');
+    const fade=separation<near&&this.distance<near&&!this.aiming&&!this.cameraFocus;
+    const opacity=fade?(separation-PLAYER_CAMERA_CLEARANCE)/(near-PLAYER_CAMERA_CLEARANCE):1;
+    this.nativeCharacter?.setAlpha(Math.max(this.shoulderVisibility,opacity));
+    if(player&&separation<PLAYER_CAMERA_CLEARANCE){
       player.visible=false;
       try{draw();}finally{player.visible=true;}
     }else if(hiddenVehicle)withHiddenVehicle(hiddenVehicle,draw);

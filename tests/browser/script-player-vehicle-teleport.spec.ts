@@ -22,12 +22,20 @@ test('teleporting CJ on a frozen BMX then deleting it in the same script step ke
  const destination={x:-2244.669,y:132.167,z:34.320};
  const immediate=await page.evaluate(({h,destination})=>{
   const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
-  const before=w.pedPosition(1);w.setPedCoordinates(1,destination.x,destination.y,destination.z);
-  const body={...m.vehicles.entity(h).body.translation()},seated=w.pedPosition(1);
+  const before=w.pedPosition(1);
+  w.setVehicleCoordinates(h,before.x,before.y,before.z);
+  const vehicleLift=w.vehiclePosition(h).z-before.z;
+  w.setPedCoordinates(1,destination.x,destination.y,destination.z);
+  const bike=m.vehicles.entity(h),body={...bike.body.translation()},seated=w.pedPosition(1);
+  // The BMX frame ends above both solid tyres. Measure the clearance independently
+  // of the offset selected by the coordinate command, before the solver can lift it.
+  const clearance=Math.max(...bike.wheelSupports.map((wheel:any)=>wheel.radius-wheel.center.z));
   w.deleteVehicle(h);
-  return{before,body,seated,after:w.pedPosition(1),ride:w.pedVehicle(1)};
+  return{before,body,clearance,vehicleLift,seated,after:w.pedPosition(1),ride:w.pedVehicle(1)};
  },{h,destination});
  writeFileSync('artifacts/script-player-vehicle-teleport.json',JSON.stringify({destination,immediate,errors},null,2));
+ expect(immediate.vehicleLift).toBeCloseTo(immediate.clearance,4);
+ expect(immediate.body.y-destination.z).toBeCloseTo(immediate.clearance,4);
  expect(immediate.seated.x).toBeCloseTo(destination.x,3);
  expect(immediate.seated.y).toBeCloseTo(destination.y,3);
  expect(immediate.after.x).toBeCloseTo(destination.x,3);

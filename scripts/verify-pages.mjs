@@ -98,6 +98,13 @@ async function verifySafehouseSlots(){
   await touch.addInitScript(()=>{
    if(sessionStorage.getItem('verified-safehouse-seed'))return;
    sessionStorage.setItem('verified-safehouse-seed','1');
+   // The same branch counters can result from two different mission orders.
+   for(const [slot,lastPassed] of [[2,'SWEET_4'],[3,'SMOKE_2']]){
+    localStorage.setItem('web-gta.progress.v1.slot'+slot,JSON.stringify({version:1,savedLocation:{
+     x:2495.53,y:-1711.88,z:1013.26,heading:0,timeMinutes:600,area:3,
+     intro:{stage:7,smoke:2,tutorial:3,passes:9,progress:9,respect:35,attempts:11,lastPassed},
+    }}));
+   }
    localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,money:456,savedLocation:{
     x:2495.53,y:-1711.88,z:1013.26,heading:0,timeMinutes:600,area:3,intro:{tutorial:3,passes:1,progress:1,respect:3},
    }}));
@@ -108,6 +115,8 @@ async function verifySafehouseSlots(){
   await touch.getByRole('button',{name:'Load Game',exact:true}).tap();
   const existing=touch.getByRole('button',{name:'Slot 1 Saved game',exact:true});
   await expect(existing).toContainText('Big Smoke');
+  await expect(touch.getByRole('button',{name:'Slot 2 Saved game',exact:true})).toContainText('Drive-By');
+  await expect(touch.getByRole('button',{name:'Slot 3 Saved game',exact:true})).toContainText('Running Dog');
   await existing.tap();
   await touch.getByRole('button',{name:'Load selected game',exact:true}).tap();
   const save=touch.getByRole('dialog',{name:'Save game',exact:true});

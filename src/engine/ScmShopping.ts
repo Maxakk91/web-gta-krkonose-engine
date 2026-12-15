@@ -16,6 +16,7 @@ const SECTION_NAMES=['none','CarMods','CarPaintjobs','Furniture','Clothes','Hair
 const CHANGING_STATS=['fat','respect','sexy','health','stamina','calories'];
 const CHANGING_STAT_IDS=[21,66,80,335,22,245];
 const STAT={weaponBudget:13,fashionBudget:14,foodBudget:20,tattooBudget:30,hairdressingBudget:31,carModificationBudget:55,totalShoppingBudget:62,clothesRespect:66,appearance:80,mealsEaten:200} as const;
+export const SHOPPING_STAT_IDS=Object.values(STAT);
 const WEAPON_FLOWERS=14,WEAPON_ARMOUR=48;
 /** gPriceMultipliers (0x8A6204) by eLevelName. Exe data the reference does not hold: a price is the same in
  * every city and the countryside, so each is taken as 1. */
@@ -83,7 +84,28 @@ export class ScmShopping {
  /** ms_shopLoaded, ms_shopContents and ms_numItemsInShop. */
  shopLoaded='';readonly shopContents:number[]=[];numItemsInShop=0;
  /** shopping.dat, then CShopping::Init: every buyable item's key and stat changes (LoadStats). */
- load(text:string){this.lines=loadLines(text);this.keys=[];this.hasBought.length=0;this.statModifiers=[];this.statsLoaded=false;}
+ load(text:string){
+  this.lines=loadLines(text);this.keys=[];this.hasBought.length=0;this.statModifiers=[];this.statsLoaded=false;
+  if(this.pendingPurchases.length&&this.host)this.ensureStats();
+ }
+ // The checkpoint can arrive before shopping.dat. Keep stable item keys until the model table
+ // and price sections are available, including across a second save while the file is in flight.
+ private pendingPurchases:number[]=[];
+ purchasedKeys(){return this.statsLoaded?this.keys.filter((_,i)=>this.hasBought[i]):this.pendingPurchases.slice();}
+ restorePurchases(keys:readonly number[]){
+  this.pendingPurchases=keys.slice();
+  if(this.statsLoaded)this.applyPurchases();
+  else if(this.pendingPurchases.length&&this.lines&&this.host)this.ensureStats();
+ }
+ private applyPurchases(){
+  this.hasBought.fill(false);
+  for(const key of this.pendingPurchases){
+   // GetItemIndex and Buy use the first matching slot when the price file repeats a key.
+   const index=this.keys.indexOf(key);
+   if(index>=0)this.hasBought[index]=true;
+  }
+  this.pendingPurchases=[];
+ }
  private statsLoaded=false;
  private file(){requireAsset(this.lines,'shopping.dat is not loaded.');return new Cursor(this.lines!);}
  /** LoadStats (0x49B6A0). Model keys need the model table, so the host's first shopping call runs it. */
@@ -104,6 +126,7 @@ export class ScmShopping {
    }
   }
   this.statsLoaded=true;
+  if(this.pendingPurchases.length)this.applyPurchases();
  }
  /** GetPriceSectionFromName (0x49AAD0). */
  private sectionFromName(name:string){

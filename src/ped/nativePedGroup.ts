@@ -51,11 +51,33 @@ export class NativePedGroup{
  membersEnterLeadersVehicle=true;
  /** CPedGroupIntelligence's default task allocator (SET_GROUP_DEFAULT_TASK_ALLOCATOR): FOLLOW_ANY_MEANS (0),
   * FOLLOW_LIMITED (1), STAND_STILL (2), CHAT (3) or RANDOM (4). */
- defaultTaskAllocator:number=GROUP_ALLOCATOR.followAnyMeans;
+ private allocator:number=GROUP_ALLOCATOR.followAnyMeans;
+ get defaultTaskAllocator(){return this.allocator;}
+ set defaultTaskAllocator(type:number){this.allocator=type;this.followOrder=undefined;}
+ /** RANDOM normally has no formation task. A player command also tells the
+  * members whether to gather or wait and whether to enter the leader's car. */
+ private followOrder?:boolean;
+ private alwaysFollow=false;
+ private neverFollow=false;
+ acceptsOrder(follow:boolean){return follow?!this.neverFollow:!this.alwaysFollow;}
+ orderFollowers(follow:boolean){
+  if(!this.acceptsOrder(follow))return false;
+  this.membersEnterLeadersVehicle=follow;
+  this.defaultTaskAllocator=GROUP_ALLOCATOR.random;
+  this.followOrder=follow;
+  return true;
+ }
+ /** ForceGroupToAlwaysFollow / ForceGroupToNeverFollow issue an order on
+  * enable, even to an empty group. Disabling only lifts that restriction. */
+ forceOrder(follow:boolean,enable:boolean){
+  if(follow)this.alwaysFollow=enable;else this.neverFollow=enable;
+  return enable&&this.orderFollowers(follow);
+ }
+ get orderedToStay(){return this.followOrder===false;}
  /** The group decision maker SET_GROUP_DECISION_MAKER gives it (SetGroupDecisionMakerType), -1 for none. */
  decisionMaker=-1;
  /** Whether the default task has the followers keep with their leader: the two follow allocators. */
- get followsLeader(){return this.defaultTaskAllocator===GROUP_ALLOCATOR.followAnyMeans||this.defaultTaskAllocator===GROUP_ALLOCATOR.followLimited;}
+ get followsLeader(){return this.followOrder??(this.allocator===GROUP_ALLOCATOR.followAnyMeans||this.allocator===GROUP_ALLOCATOR.followLimited);}
  /** CPedGroupMembership::Process (0x5FBA60): the dead leave (a player leading stays), a group with followers but no
   * leader appoints one, and every follower further from the leader than the separation range leaves unless it never
   * leaves its group. */

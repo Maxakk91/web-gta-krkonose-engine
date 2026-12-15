@@ -31,12 +31,13 @@ test('the never-hungry cheat and a blocked frame count no hours',()=>{
 });
 
 test('food heals through the health stat, the rest turns to half as much fat, and a full meal ends hunger',()=>{
- const stats=new ScmStats(),player={health:70,max:100,ate:0};
- stats.player={health:()=>player.health,maxHealth:()=>player.max,addHealth:v=>{player.health=Math.min(player.max,player.health+v);},ateEnough:()=>{player.ate++;}};
+ const stats=new ScmStats(),player={health:70},hunger=new NativeHunger();
+ stats.player={body:player,info:{maxHealth:100},hunger};
+ hunger.hoursDidntEat=47;
  stats.increment(STAT_CALORIES,40);
- expect(player.health).toBe(100);expect(stats.get(21)).toBe(5);expect(player.ate).toBe(1);
- player.health=20;stats.increment(STAT_CALORIES,40);
- expect(player.health).toBe(60);expect(stats.get(21)).toBe(5);expect(player.ate).toBe(1);
+ expect(player.health).toBe(100);expect(stats.get(21)).toBe(5);expect(hunger.hoursDidntEat).toBe(0);
+ player.health=20;hunger.hoursDidntEat=47;stats.increment(STAT_CALORIES,40);
+ expect(player.health).toBe(60);expect(stats.get(21)).toBe(5);expect(hunger.hoursDidntEat).toBe(27);
 });
 
 test('CVehicle::SetDriver pays each freebie once, and the police car\'s shotgun comes as the player gets out',()=>{

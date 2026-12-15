@@ -3,7 +3,7 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {endStoryMission} from './freeRoam';
 import {launchIntro1AtJohnsonHouse,rideTutorialToJohnsonHouse,skipPrologueScene} from './introTutorial';
-import {deniseLowerHall,denisePortalApproach,missionBotTick} from './missionBot';
+import {deniseLowerHall,denisePortalApproach,expectedRyderBalance,missionBotTick} from './missionBot';
 import {smoke3RailEndY,smoke3RailKeys,smoke3RoadHandoff,type RailChaseSample} from './smoke3RailChase';
 import {sweepLiteralDestination,sweepEntranceForDestination} from './missionSweepTargets';
 import {ryder3CargoAim} from './ryder3CargoAim';
@@ -143,6 +143,8 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
  }else ids=list.split(',').map(Number).filter(Number.isInteger);
  test.setTimeout(ids.length*(seconds+180)*1000+(keyboardTutorial?120000:0));
  const errors:string[]=[];
+ const terrainWarnings:{sample:number;message:string}[]=[];
+ let lastSample=0;
  const intro1State=()=>page.evaluate(()=>{
   const m=(window as any).__game.missionForProfiling(),r=m.runtime;
   return {cash:r.game.money,passes:r.game.stats.get(147),respect:r.game.stats.get(224),control:m.playerControl,
@@ -210,7 +212,16 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   expect(launch).toEqual({id,offset});
   return launch;
  };
- const saveAndReloadAtJohnsonHouse=async(expected:{stage:number;passes:number;progress:number;respect:number})=>{
+ const saveAndReloadAtJohnsonHouse=async(expected:{stage:2|3;passes:number;progress:number;respect:number})=>{
+  const shoppingState=()=>page.evaluate(()=>{
+   const {clothes,shopping,stats}=(window as any).__game.missionForProfiling().runtime.game;
+   return {textures:[...clothes.textureKeys],models:[...clothes.modelKeys],purchased:shopping.purchasedKeys(),
+    counters:Object.fromEntries([14,20,30,31,62,66,80,200].map(id=>[id,stats.get(id)]))};
+  });
+  const purchases=await shoppingState();
+  expect(purchases.purchased.length).toBeGreaterThanOrEqual(2);
+  expect(purchases.purchased).toContain(purchases.textures[1]);
+  expect(purchases.counters[62]).toBeGreaterThanOrEqual(52);
   await page.evaluate(()=>{
    const g=(window as any).__game,r=g.missionForProfiling().runtime;
    if(r.world.pedVehicle(1)>0)r.world.warpPedFromCarToCoord(1,2495.7,-1689,13.5);
@@ -228,8 +239,18 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    if(floor===null)throw new Error('Johnson house save disc has no floor');
    r.world.setPedCoordinatesNoOffset(1,x,y,floor);
   });
-  await page.getByRole('button',{name:'Save checkpoint',exact:true}).click({timeout:25000});
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro)).toEqual({tutorial:3,...expected});
+  const save=page.getByRole('button',{name:'Save checkpoint',exact:true});
+  await save.waitFor({timeout:25000});
+  const calls=await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   return [['call19',5388],['call9',5396]].filter(([,offset])=>r.globals.getInt32(offset,true)===1).map(([name])=>name);
+  });
+  await save.click();
+  const intro=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+  const attempts=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(146));
+  const lastPassed=expected.stage===2?'INTRO_2':'SWEET_1';
+  expect(attempts).toBeGreaterThan(0);
+  expect(intro).toEqual({tutorial:3,...expected,attempts,lastPassed,...(calls.length?{flags:calls}:{})});
   await page.reload();
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
   await page.waitForFunction(()=>{
@@ -237,6 +258,13 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    return s?.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0&&
     r?.active.some(({thread}:any)=>thread.name==='SWEET');
   },undefined,{timeout:90000});
+  expect(await page.evaluate(()=>{
+   const {stats,missionPassedKey}=(window as any).__game.missionForProfiling().runtime.game;
+   return {attempts:stats.get(146),lastPassed:missionPassedKey};
+  })).toEqual({attempts,lastPassed});
+  const restored=await shoppingState();
+  console.log('shop checkpoint',JSON.stringify({stage:expected.stage,before:purchases,restored}));
+  expect(restored).toEqual(purchases);
  };
  const leaveJohnsonHouse=async()=>{
   await page.evaluate(()=>{
@@ -263,10 +291,16 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   const contactLaunch=earlySweetChain&&id===13;
   // Direct launches are independent, not a campaign. Terminating a prior thread leaves its pickups and blips behind.
   if(index&&!contactLaunch){await page.close();page=await browser.newPage({baseURL,viewport});}
-  const before=errors.length;
+  const before=errors.length,warningStart=terrainWarnings.length;
+  lastSample=0;
   if(!contactLaunch){
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{if(m.type()==='warning'&&m.text().startsWith('Removed Rapier'))errors.push(m.text().slice(0,300));});
+  page.on('console',m=>{
+   if(m.type()!=='warning')return;
+   const message=m.text().slice(0,300);
+   if(message.startsWith('Removed Rapier'))errors.push(message);
+   if(message.includes('installed without support confirmation'))terrainWarnings.push({sample:lastSample,message});
+  });
   await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
   if(freshIntro1){
    await skipPrologueScene(page,'PROLOG1');
@@ -323,6 +357,36 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    }
   },{cash:startCash??350,reloadIntro2:reloadIntro2||reloadSweet1});
   const intro2Before=verifyIntro2&&id===12?await intro2State():undefined;
+  // Observe the original FLASH_HUD_OBJECT pair without sending any HUD commands.
+  const healthCue=intro2Before?await page.evaluateHandle(()=>{
+   const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+   const bar=document.querySelector<HTMLElement>('.health-bar')!;
+   // Observe the actual purchase on either side of BUY_ITEM, before later
+   // instructions can change health or time. The driver never seeds health.
+   const {shopping,stats}=game,buy=shopping.buy;
+   const read=()=>({health:g.sim.player.health,limit:game.playerInfo.maxHealth,hours:stats.player.hunger.hoursDidntEat,
+    credit:stats.foodHealthCredit,fat:stats.get(21),meals:stats.get(200),cash:g.sim.money});
+   const meals:{before:ReturnType<typeof read>;after:ReturnType<typeof read>}[]=[];
+   shopping.buy=function(state:unknown,key:number){
+    const before=read();
+    buy.call(this,state,key);
+    if(stats.get(200)>before.meals)meals.push({before,after:read()});
+   };
+   const samples={shown:0,hidden:0,wrongPhase:0,cleared:false,meals};
+   let request=0;
+   const observe=()=>{
+    if(game.hudItemToFlash===4){
+     const hidden=getComputedStyle(bar).opacity==='0';
+     if(hidden)samples.hidden++;else samples.shown++;
+     if(hidden!==((g.gameFrame()&8)===0))samples.wrongPhase++;
+    }else if((samples.hidden||samples.shown)&&game.hudItemToFlash===-1&&getComputedStyle(bar).opacity==='1'){
+     samples.cleared=true;return;
+    }
+    request=requestAnimationFrame(observe);
+   };
+   observe();
+   return ()=>{shopping.buy=buy;cancelAnimationFrame(request);return samples;};
+  }):undefined;
   const sweet4Before=traceSweet4&&id===17?await sweet4State():undefined;
   const laterSweet=nativeState&&(id===18||id===19||id===20);
   const needsSweetState=id===13&&verifySweet1||verifySweet2||verifySweet3||laterSweet||nativeState&&id===14;
@@ -404,6 +468,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    if(id===29)sweep.smoke3Trace=undefined;
    if(id===11)sweep.intro1Failure=undefined;
    sweep.ryderExit=undefined;
+   sweep.ryderDoor=undefined;
    sweep.ryderRegroup=undefined;
    if(!freshIntro1&&!contactLaunch)r.loadAndLaunchMission(id);
    sweep.thread=contactLaunch?undefined:r.active.find(({thread}:any)=>thread.base>0&&thread.thisMustBeTheOnlyMissionRunning&&(!freshIntro1||thread.name==='INTRO1'))?.thread;
@@ -922,6 +987,21 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
       playerRide:r.world.pedVehicle(1)??null,cutscene:r.game.cutscene.running,area:r.game.currentArea};
      const key=JSON.stringify(state);
      if(trace.at(-1)?.key!==key)trace.push({key,gameMs:g.gameTimeMs(),...state});
+    }
+    if(id===14&&watchRyderExit&&fileOffset>=518000&&fileOffset<526000){
+     const handle=r.globals.getInt32(132*4,true),ped=m.peds.entity(handle),area=r.game.currentArea;
+     const trace=sweep.ryderDoor??=[];
+     const state={area,roomPeds:r.game.interiorPedsActive,rooms:g.terrainForProfiling()?.activeInteriorRooms().length,
+      playerDoor:g.entryExits().stack.at(-1)?.name??null,ryderDoor:ped?r.world.getNameOfEntryExitCharUsed(handle):null,
+      ryderArea:ped?.areaCode??null,cutscene:r.game.cutscene.running,
+      ambient:area?g.pedestrians().people.filter((p:any)=>p.areaCode===area&&!p.mission).length:0};
+     const key=JSON.stringify(state);
+     if(trace.at(-1)?.key!==key||g.gameTimeMs()-trace.at(-1).gameMs>=3000){
+      trace.push({key,fileOffset,gameMs:g.gameTimeMs(),...state,cj:r.world.pedPosition(1),
+       ryder:ped&&r.world.pedPosition(handle),waypoint:ped?.seekRoute?.points[ped.seekRoute.at],
+       grouped:m.groups.get(0)?.isFollower(handle)??false,stage:t.locals.getInt32(47*4,true)});
+      if(trace.length>160)trace.splice(60,1);
+     }
     }
     if(id===14&&watchRyderExit&&fileOffset>=514422&&fileOffset<516754){
      const trace=sweep.ryderRegroup??=[];
@@ -1564,7 +1644,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     }
     return {ended:false,offset,name:t.currentInstruction?.name??null,moved,gaveUp,loop,said:said(),bot:botAction,watched,hurt,railChase,intro1Keys,lowriderKeys,ryder3Keys,barberDeparture:sweep.intro2BarberDeparture};
    },[id,playerOnly,bot,nativeState,intro2Before,watch,globals,localInts,localFloats,traceSweet4,sweet4Standoff,smoke3RailEndY,smoke3RoadHandoff,watchRyderExit,skipCutscenes,intro1Keyboard,intro1WideTurn,intro1NorthRoute,intro1SouthRoute,intro1Reverse,sweet3CrewOnly,verifySweet3,stageCrash1Pickup,stageCrash1House,stageSweet5Rescue,stageLateSweetTravel,lowriderInput,stageDrugs3Docks,intro2LeaveBarber,intro2ThreatBarber] as const);
-   samples++;previous=last;last=s;
+   samples++;lastSample=samples;previous=last;last=s;
    const keys=s.lowriderKeys??s.ryder3Keys??(s.railChase?smoke3RailKeys(s.railChase):s.intro1Keys);
    const tapBmx=intro1PedalTaps&&s.intro1Keys?.includes('KeyW');
    keySampleMs=s.lowriderKeys?25:keys?70:500;
@@ -1620,6 +1700,8 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   if(intro2Before&&ended&&!intro2ThreatBarber&&!intro2LeaveBarber)
    await expect.poll(async()=>(await intro2State()).sweetContact).toBe(true);
   const intro2After=intro2Before?await intro2State():undefined;
+  const intro2HealthCue=await healthCue?.evaluate(stop=>stop());
+  await healthCue?.dispose();
   const barberThreat=intro2ThreatBarber?await page.evaluate(()=>(window as any).__sweep.barberThreat):undefined;
   const sweet4After=sweet4Before?await sweet4State():undefined;
   const sweetAfter=sweetBefore?await sweetState():undefined;
@@ -1660,9 +1742,9 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    const {intro1Stall,intro1ReverseInput}=(window as any).__sweep;
    return {intro1Stall,intro1ReverseInput};
   }):{};
-  const {ryderExit,ryderRegroup}=id===14&&watchRyderExit?await page.evaluate(()=>{
-   const {ryderExit,ryderRegroup}=(window as any).__sweep;
-   return {ryderExit:ryderExit?.map(({key,...state}:any)=>state),ryderRegroup};
+  const {ryderExit,ryderRegroup,ryderDoor}=id===14&&watchRyderExit?await page.evaluate(()=>{
+   const {ryderExit,ryderRegroup,ryderDoor}=(window as any).__sweep;
+   return {ryderExit:ryderExit?.map(({key,...state}:any)=>state),ryderRegroup,ryderDoor:ryderDoor?.map(({key,...state}:any)=>state)};
   }):{};
   const {sweet3Failure,sweet3Gates,sweet3Dropoffs,sweet3Attackers}=id===15?await page.evaluate(()=>{
    const {sweet3Failure,sweet3Gates,sweet3Dropoffs,sweet3Attackers}=(window as any).__sweep;
@@ -1673,12 +1755,12 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   const lowrider=id===19&&lowriderInput?await page.evaluate(()=>(window as any).__sweep.lowrider):undefined;
   const sweet7Failure=id===20?await page.evaluate(()=>(window as any).__sweep.sweet7Failure):undefined;
   const cat2Failure=id===42?await page.evaluate(()=>(window as any).__sweep.cat2Failure):undefined;
-  const result={id,name,started:start,ended,sweetContactLaunch,gaveUp:last?.gaveUp??[],skipped,pageErrors:errors.slice(before),cat2Failure,intro1SmokeMount,
-   intro1SurfaceReturn:id===11&&intro1SurfaceReturn?true:undefined,intro1Launch:freshIntro1?'johnson-house':undefined,
+  const result={id,name,started:start,ended,sweetContactLaunch,gaveUp:last?.gaveUp??[],skipped,pageErrors:errors.slice(before),terrainWarnings:terrainWarnings.slice(warningStart),cat2Failure,intro1SmokeMount,
+   intro2HealthCue,intro1SurfaceReturn:id===11&&intro1SurfaceReturn?true:undefined,intro1Launch:freshIntro1?'johnson-house':undefined,
    intro1TutorialTravel:freshIntro1?keyboardTutorial?'keyboard':'assisted':undefined,
    passed:last?.passed??null,said:last?.said??[],saidBefore:previous?.said??[],barberDeparture:last?.barberDeparture,barberThreat,
    reached:+(maxOffset/size*100).toFixed(1),waitingOn:last?.ended?null:last?.name??null,waitingAt:last?.ended?null:last?.offset??null,loop:last?.loop??[],teleports,botSamples,samples,
-   topWaits:[...waits].sort((a,b)=>b[1]-a[1]).slice(0,5),timeline:timeline.slice(0,80),intro1Failure,intro1Damage,intro1Stall,intro1ReverseInput,intro1FirstPlacement,intro1Gates,intro1ReturnStalls,intro1Before,intro1After,ryderExit,ryderRegroup,sweet1Spray,intro2Before,intro2After,sweetBefore,sweetAfter,sweet3Failure,sweet3Gates,sweet3Dropoffs,sweet3Attackers,sweet4Before,sweet4After,sweet4Trace,sweet5Rescue,lateSweetPlacement,lowrider,sweet7Failure,smoke3Before,smoke3After,smoke3Trace,crashBefore,crashAfter,crash1Milestones,drugs3Docks,guns1Crates,guns1Before,guns1After,ryder2Docks,ryder2Before,ryder2After,ryder3Compound,ryder3Before,ryder3After,justBusinessFight};
+   topWaits:[...waits].sort((a,b)=>b[1]-a[1]).slice(0,5),timeline:timeline.slice(0,80),intro1Failure,intro1Damage,intro1Stall,intro1ReverseInput,intro1FirstPlacement,intro1Gates,intro1ReturnStalls,intro1Before,intro1After,ryderExit,ryderRegroup,ryderDoor,sweet1Spray,intro2Before,intro2After,sweetBefore,sweetAfter,sweet3Failure,sweet3Gates,sweet3Dropoffs,sweet3Attackers,sweet4Before,sweet4After,sweet4Trace,sweet5Rescue,lateSweetPlacement,lowrider,sweet7Failure,smoke3Before,smoke3After,smoke3Trace,crashBefore,crashAfter,crash1Milestones,drugs3Docks,guns1Crates,guns1Before,guns1After,ryder2Docks,ryder2Before,ryder2After,ryder3Compound,ryder3Before,ryder3After,justBusinessFight};
   results.push(result);console.log(JSON.stringify(result));
   const report=earlySweetChain?'early-sweet-chain':intro2ThreatBarber?'intro2-threat-barber':intro2LeaveBarber?'intro2-leave-barber':verifyIntro2?'intro2-replay':verifySweet2?'sweet2-replay':verifySweet1?'sweet1-replay':verifySweet3?'sweet3-replay':verifySmoke3?'smoke3-replay':traceSweet4?sweet4Standoff?'sweet4-standoff-trace':'sweet4-trace':nativeState?'native-state-sweep':'sweep';
   const reportPath=process.env.SWEEP_REPORT_PATH??`artifacts/port/${report}.json`;
@@ -1762,14 +1844,26 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     passes:intro2Before.passes,respect:intro2Before.respect,hairdressing:intro2Before.hairdressing});
   }else if(intro2Before&&intro2After){
    expect(result).toMatchObject({started:true,ended:true,passed:'INTRO_2',gaveUp:[],skipped:[],pageErrors:[]});
+   expect(intro2HealthCue).toMatchObject({wrongPhase:0,cleared:true});
+   expect(intro2HealthCue!.shown).toBeGreaterThan(0);
+   expect(intro2HealthCue!.hidden).toBeGreaterThan(0);
    expect(intro2After).toMatchObject({passes:intro2Before.passes+1,respect:intro2Before.respect+3,control:true,area:0,missionRunning:false,
     storyStage:intro2Before.storyStage+1,sweetContact:true});
    const haircutCost=intro2After.hairdressing-intro2Before.hairdressing,mealCost=intro2After.food-intro2Before.food;
    expect(haircutCost).toBeGreaterThan(0);
    expect(mealCost).toBeGreaterThan(0);
-   // BARBER's streamed script grants $52 below $50 on the first mission haircut (2846–2896).
-   const haircutAllowance=intro2Before.cash<50?52:0;
-   expect(intro2After.cash).toBe(intro2Before.cash+haircutAllowance-haircutCost-mealCost);
+   expect(intro2HealthCue!.meals).toHaveLength(1);
+   const {before,after}=intro2HealthCue!.meals[0];
+   expect(after.cash).toBe(before.cash-mealCost);
+   expect(after.meals).toBe(before.meals+1);
+   if(mealCost===2){
+    const restored=Math.min(20,Math.trunc(before.limit-Math.fround(before.health)));
+    expect(after.health).toBe(Math.fround(Math.fround(before.health)+restored));
+    expect(after.credit).toBe(before.credit+Math.max(0,restored));
+    expect(after.fat).toBe(Math.min(1000,Math.fround(before.fat+(20-restored)/2)));
+    expect(after.hours).toBe(0);
+   }
+   expect(intro2After.cash).toBe(expectedRyderBalance(intro2Before.cash,haircutCost,mealCost));
    if(!earlySweetChain)await test.step('the contact created by INTRO2 starts SWEET1',async()=>{
     if(reloadIntro2){
      await saveAndReloadAtJohnsonHouse({stage:2,passes:intro2After.passes,progress:2,respect:intro2After.respect});

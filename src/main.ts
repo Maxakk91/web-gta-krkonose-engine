@@ -1,4 +1,5 @@
 import {playScriptRiderDeath,scriptRiderDeath} from './vehicle/scriptRiderDeath';
+import {CHEAT_ALL_TAXIS_NITRO} from './engine/ScmCheats';
 import {scriptRiderShot,type ScriptRiderDamageState} from './vehicle/scriptRiderShot';
 import {scriptPedDamage} from './ped/damage';
 import {physicalCanBeDamaged} from './combat/nativePhysicalProofs';
@@ -8,7 +9,7 @@ import {respondToVehicleDeath} from './simulation/nativeVehicleDied';
 import {nativeQuaternionBasis,vehicleQuaternionRotation,type NativeVehicleBasis} from './simulation/nativeVehicleQuaternion';
 import {taxiLights} from './render/taxiLights';
 import {objectAttachmentsIgnore} from './simulation/nativeObjectIntersection';
-import {ScmGarages,garageFootprint,isCarSprayable,BMX_CLASS_MODELS,STAT_VEHICLE_RESPRAYS,type StoredCar} from './engine/ScmGarages';
+import {ScmGarages,garageFootprint,isCarSprayable,STAT_VEHICLE_RESPRAYS,type StoredCar} from './engine/ScmGarages';
 import {giveScriptMeleeAttack} from './simulation/nativeMelee';
 import {carBombEvents} from './vehicle/nativeCarBomb';
 import {restoreStoredParts,storedPlacement,storeVehicle} from './simulation/storedVehicles';
@@ -17,6 +18,7 @@ import {nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {playerFootstepSoundLevel,type SoundQuietEvent} from './ped/nativeSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
 import {evaluateCarPosition} from './simulation/nativeCarChoice';
+import {VitalStats} from './ui/VitalStats';
 import {statUpdateBar,statNameKey} from './ui/nativeStatUpdate';
 import {nativeLungCapacity} from './simulation/nativeLungCapacity';
 import {nativeSprintCapacity,SPRINT_MODE} from './simulation/nativePlayerSprint';
@@ -45,6 +47,7 @@ import {NativeShinyTexts} from './render/NativeShinyTexts';
 import {pedSignalQuad,type ShinyQuad} from './world/nativeShinyTexts';
 import {nativeWeaponMovement} from './weapons/nativeWeaponMovement';
 import {Progression,readCheckpointSlot,type CheckpointSlot} from './simulation/Progression';
+import {captureShoppingCheckpoint,restoreShoppingCheckpoint} from './simulation/shoppingCheckpoint';
 import {captureIntroCheckpoint,hasIntroStoryProgress,restoreIntroCheckpoint} from './simulation/introCheckpoint';
 import type {RoadTrafficHazards,WeavePed,WeaveTraffic,WeaveVehicle} from './vehicle/nativeCarCtrl';
 /** A script heading, degrees clockwise from north, as the yaw the browser turns bodies by. */
@@ -151,7 +154,7 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
   if(rider.exitingSeat)continue;
   const deadPose=rider.diedInSeat?{clip:rider.seat==='driver'?'car_dead_lhs':'car_dead_rhs',
    seconds:rider.seatedDeathAt===undefined?1e6:Math.max(0,(nowMs-rider.seatedDeathAt)/1000)}:undefined;
-  // A scripted clip replaces the rider's default pose.
+  // A partial script gesture has no root or pelvis. Keep the live riding pose underneath it.
   const own=rider.clip?.animation,played=own&&rider.clip?{clip:rider.clip.name,animation:own,seconds:scriptRiderClipTime(rider.clip,own.duration,nowMs)}:undefined;
   const vehicle:unknown=rider.car;
   if(rider.offset&&vehicle instanceof WorldTrain){
@@ -168,8 +171,8 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
    continue;
   }
   if(!isScriptCar(rider.car)&&typeof bike.riderPose==='function'&&bike.car&&!rider.offset&&rider.seat==='driver'){
-   const pose=bike.riderPose(),clip=pose.seat&&bikeClip?.(pose.block,pose.idle);
-   if(pose.seat&&(clip||played))add({key:`script:${bike.car.body.handle}:driver`,car:bike as import('./render/VehicleOccupants').OccupantVehicle,model:rider.model,local:pose.seat,...(played??{clip:pose.idle,seconds:pose.baseTime??(clip!.duration>0?pose.time%clip!.duration:0),animation:clip!,partials:pose.partials?.flatMap(layer=>{const animation=bikeClip?.(pose.block,layer.clip);return animation?[{...layer,animation}]:[];})})});
+   const pose=bike.riderPose(),motion=seatedMotion(ridingMotion(pose,bikeClip),played);
+   if(pose.seat&&motion)add({key:scriptRiderPoseKey(rider),car:rider.car,model:rider.model,local:pose.seat,...motion});
    continue;
   }
   // The pillion (pPassengers[0]) sits at the model's ped_backseat (SetPedPositionInCar), holding the ride group's
@@ -184,7 +187,8 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
     const lean=pillionDriveByClip(Math.atan2(-f.x,-f.z),Math.atan2(-(aim.x-b.x),-(aim.z-b.z))),anim=lean?bikeClip?.('bike_dbz',lean):undefined;
     if(lean&&anim&&anim.duration>0){add({key:`script:${bike.car.body.handle}:pillion`,car:bike as import('./render/VehicleOccupants').OccupantVehicle,model:rider.model,local:seat,clip:lean,seconds:d.seconds%anim.duration,animation:anim,gun:rider.weapon?.asset});continue;}
    }
-   if(seat&&(clip||played))add({key:`script:${bike.car.body.handle}:pillion`,car:bike as import('./render/VehicleOccupants').OccupantVehicle,model:rider.model,local:seat,...(played??{clip:name,seconds:clip!.duration,animation:clip!})});
+   const motion=seatedMotion(clip?{clip:name,seconds:clip.duration,animation:clip}:undefined,played);
+   if(seat&&motion)add({key:scriptRiderPoseKey(rider),car:rider.car,model:rider.model,local:seat,...motion});
    continue;
   }
   // A boat's or an aircraft's rider sits where GetSeatPositionInVehicle (iOS 0x10032bd40) puts him, in the clip
@@ -196,7 +200,7 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
    const {vessel,local}=onVessel,boat=vessel instanceof WorldBoat,driver=rider.seat==='driver';
    const key=`script:${vessel.car.body.handle}:${rider.seat}`;
    if(deadPose)add({key,car:vessel,model:rider.model,local,...deadPose});
-   else add({key,car:vessel,model:rider.model,local,...(played??{clip:driver&&boat?(vessel.modelFlags&MODEL_FLAG.sitInBoat?'car_sit':'drive_boat'):sitClip(vessel.modelFlags,driver),seconds:0})});
+   else add({key,car:vessel,model:rider.model,local,...seatedMotion({clip:driver&&boat?(vessel.modelFlags&MODEL_FLAG.sitInBoat?'car_sit':'drive_boat'):sitClip(vessel.modelFlags,driver),seconds:0},played)!});
    continue;
   }
   if(!isScriptCar(rider.car))continue;
@@ -218,7 +222,7 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
    continue;
   }
   add({key:scriptRiderPoseKey(rider),car:rider.car,
-   model:rider.model,...seatFrame,...(played??{clip:rider.offset?(rider.stand?'idle_stance':'car_sit'):sitClip(rider.car.modelFlags,rider.seat==='driver'),seconds:0})});
+   model:rider.model,...seatFrame,...seatedMotion({clip:rider.offset?(rider.stand?'idle_stance':'car_sit'):sitClip(rider.car.modelFlags,rider.seat==='driver'),seconds:0},played)!});
  }
  return poses;
 }
@@ -227,6 +231,14 @@ function vesselSeat(ridden:unknown,seat:'driver'|number){
  if(!(ridden instanceof WorldBoat||ridden instanceof WorldPlane))return undefined;
  const frames=ridden.assets.model?.frames;
  return {vessel:ridden,local:nativeSeatPosition({front:modelDummy(frames,'ped_frontseat'),back:modelDummy(frames,'ped_backseat'),boat:ridden instanceof WorldBoat},seat)};
+}
+/** SET_CAR_COORDINATES and a seated SET_CHAR_COORDINATES both place the
+ * base on the requested floor. Solid bicycle tyres extend below the hull. */
+function scriptVehicleBaseOffset(vehicle:unknown){
+ if(isScriptBike(vehicle)||vehicle instanceof WorldPlane)return vehicle.baseOffset;
+ if(isScriptCar(vehicle))return -vehicle.nativeBody.boundsMin.z;
+ if(vehicle instanceof WorldBoat)return -vehicle.assets.collision!.bounds.min[2];
+ return 0;
 }
 /** The actual seated ped matrix; script coordinate/heading commands deliberately use the vehicle's instead. */
 function seatedPedMatrix(car:unknown,seat:'driver'|number){
@@ -246,11 +258,12 @@ function riderPedOrigin(rider:ScriptRider){
 const onFoot=(entity:unknown)=>asRider(entity)?undefined:entity as import('./simulation/WorldPedestrians').Pedestrian|undefined;
 import {canPedStepOutCar,dieInCarPlan,DIE_IN_CAR_OFFSET_MS,OCCUPANT_HEAD_LIFT} from './vehicle/nativeDieInCar';
 import {modelDummy,nativeSeatPosition} from './vehicle/nativeSeatPosition';
-import {VehicleOccupants} from './render/VehicleOccupants';
+import {VehicleOccupants,ridingMotion,seatedMotion} from './render/VehicleOccupants';
 import {SirenLights} from './render/SirenLights';
 import {Skidmarks} from './render/Skidmarks';
 import {BoatWakes} from './render/BoatWakes';
 import {CarEntry,nativeRideAnims,nativeSteerOverlay,type PopulationScriptSeat} from './simulation/CarEntry';
+import {BikeApproach} from './simulation/BikeApproach';
 import {BikeMount,bikeCanStepOut,bikeDoorApproachPoint,bikeTooFastToBoard} from './simulation/BikeMount';
 import {MODEL_FLAG,sitClip} from './simulation/nativeDoor';
 import {nativeSeatedPedMatrix} from './simulation/nativeSeatedPedMatrix';
@@ -329,7 +342,7 @@ const scriptVelocity = new Vector3(),scriptVehicleRotation = new Quaternion();
 import type {ScmSavePoint} from './assets/scmSavePoints';
 import type {FlightSchoolLayout} from './assets/scmFlightSchool';
 import {nativeSaveEffects} from './simulation/nativeSaveEffects';
-import {nativeVehicleAppearance} from './vehicle/nativeVehicleAppearance';
+import {BMX_MODELS,nativeVehicleAppearance} from './vehicle/nativeVehicleAppearance';
 import {AE_FRONTEND} from './audio/native/NativeFrontendAudio';
 import {VEHICLE_AUDIO_TYPE_FOR_NAME} from './audio/native/NativePoliceScanner';
 import {VEHICLE_AUDIO_SETTINGS} from './audio/native/vehicleAudioSettings';
@@ -337,6 +350,7 @@ import {HUD_COLOURS} from './ui/nativeHudColours';
 import {PICKUP_TYPE,pickupCategory,propertyKey} from './assets/pickupTypes';
 import {Arsenal} from './weapons/Arsenal';
 import {WorldTraffic} from './simulation/WorldTraffic';
+import {roadVehicleView,roadVehicles} from './simulation/roadTraffic';
 import type {WorldPedestrians,Pedestrian} from './simulation/WorldPedestrians';
 import type {DeferredScriptGround} from './simulation/fixedGround';
 import {bulletProofVestStops,isInstantHitGun} from './ped/bulletProofs';
@@ -363,6 +377,7 @@ import {CutscenePlayer} from './render/CutscenePlayer';
 import {weaponById} from './weapons/catalog';
 import {CAR_EXTINGUISHED_HEALTH} from './simulation/nativeCarDamage';
 import {fxIdentity} from './simulation/fx/NativeFx';
+import {showVehicleForArea,type VehicleVisibility} from './simulation/vehicleVisibility';
 import type {WorldCar as ScriptCar} from './simulation/WorldCar';
 import {carDamageHost} from './simulation/carDamageHost';
 import {pedEnteredVehicleLeaveDelay} from './simulation/nativePedEnteredVehicle';
@@ -379,7 +394,8 @@ import {WORLD_START} from './assets/worldStart';
 import {SceneRegionFollower,REGION_FAILURE_LIMIT,REGION_RETRY_MS} from './assets/sceneRegionFollower';
 import type {SceneRegion} from './assets/sceneRegion';
 import type {SceneDirection} from './assets/sceneDirection';
-import {REQUEST_COLLISION_REACH} from './assets/requestedCollision';
+import {REQUEST_COLLISION_REACH,type CollisionRequestPoint} from './assets/requestedCollision';
+import {inArea} from './engine/areaCode';
 import {RequestedSceneCollision} from './simulation/RequestedSceneCollision';
 import {readSurfaceMovementFlags,steepSlopeRefusesJump,surfaceBlocksSprint} from './simulation/nativeSurfaceMovement';
 import {rapierClimbWorld} from './simulation/climbProbe';
@@ -436,6 +452,7 @@ import {bindLocalObjectData} from './ui/localObjectData';
 import {bindLocalSunTexture} from './ui/localSunTexture';
 import { NativeMap } from './ui/NativeMap';
 import { Hud } from './ui/Hud';
+import {HUD_ITEM,hudFlashOff} from './ui/nativeHudBars';
 import {elementSize} from './ui/elementSize';
 import {CREDIT_LINES} from './engine/ScmCredits';
 import {CREDITS_IOS_TEXT} from './assets/creditsTable';
@@ -488,7 +505,7 @@ import {NativePermanentShadows,explosionScorch} from './render/nativePermanentSh
 import {NativeScriptShadows} from './render/NativeScriptShadows';
 import {NativeCullZones,fewerPedsLimits} from './world/nativeCullZones';
 import {heldPadActions,padStateFromActions} from './input/nativePadState';
-import {ScriptButtonReads,touchActionsForReads} from './input/scriptButtons';
+import {ScriptButtonReads,touchActionsForReads,touchMenuActions} from './input/scriptButtons';
 import {NativeHudBigMessages} from './ui/nativeHudBigMessages';
 import {ScriptCarRecordingStore} from './simulation/scriptCarRecordings';
 import {recordingVehicle,nativeMatrixOf,type RecordedVehicle} from './simulation/recordingBody';
@@ -517,6 +534,7 @@ const gameMenu = document.querySelector<HTMLElement>('#game-menu')!;
 if (import.meta.env.DEV) mountDeveloperMenu(gameMenu);
 const focusedMenuControl = document.activeElement;
 const hud = new Hud(app, canvas, gameMenu); hud.setMenu(true);
+const vitalStats = new VitalStats(hud.element);
 if (focusedMenuControl instanceof HTMLElement && gameMenu.contains(focusedMenuControl)) {
   focusedMenuControl.focus({ preventScroll: true });
 }
@@ -526,8 +544,6 @@ if(wantsTouchControls())offerInstall(hud.button('install'));
 {const storage=storagePanel(navigator.storage,typeof caches==='undefined'?undefined:caches);hud.element.querySelector('.controls-panel')!.append(storage.element);hud.button('controls').addEventListener('click',()=>void storage.refresh());}
 let cleanup = () => {};
 
-/** vehicles.ide's bmx class: the BMX, Chopper and Mountain Bike, every CBmx. */
-const BMX_MODELS:ReadonlySet<number>=new Set([481,509,510]);
 async function boot() {
   const parameters = new URLSearchParams(location.search);
   const sceneToken = import.meta.env.DEV ? parameters.get('sceneTest') : null;
@@ -684,8 +700,7 @@ async function boot() {
     let heading=render.yaw+Math.PI;
     if(a.limit<Math.PI){let d=Math.atan2(Math.sin(heading-base),Math.cos(heading-base));d=Math.max(-a.limit,Math.min(a.limit,d));heading=base+d;}
     const feet={x:centre.x,y:centre.y-1,z:centre.z};
-    sim.player.position={...feet};sim.player.previous={...feet};sim.player.heading=heading;sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.grounded=true;sim.player.jumpMomentum={x:0,z:0};
-    const at={x:feet.x,y:feet.y+sim.playerCenterHeight,z:feet.z};sim.playerBody.setTranslation(at,true);sim.playerBody.setNextKinematicTranslation(at);sim.playerCollider.setTranslation(at);
+    sim.placePlayerFeet(feet.x,feet.y,feet.z);sim.player.heading=heading;sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.grounded=true;sim.player.jumpMomentum={x:0,z:0};
   };
   /** CPed::DettachPedFromEntity for the player: he stands where he was; the weapon given for the ride is emptied and the
    * one he had before comes back with its ammo; his collision returns. */
@@ -710,8 +725,8 @@ async function boot() {
   const boneScratch=new Matrix4();
   /** The passenger steps out on his own side: his seat's point carried out past the body, set down on the ground. */
   /** CWorld::ClearExcitingStuffFromArea (0x56A0D0) in browser space: deletable peds (police crews too) and vehicles
-   * (police helicopters with them) within `radius`, fires, and every projectile. */
-  const clearExcitingStuff=(at:{x:number;y:number;z:number},radius:number)=>{
+   * (police helicopters with them) within `radius`, fires, temporary pickups and optional projectile cleanup. */
+  const clearExcitingStuff=(at:{x:number;y:number;z:number},radius:number,removeProjectilesAndShadows=true)=>{
    pedestrians?.clearPedsInArea({x:at.x,z:at.z},radius);
    fleet?.clearCarsInArea({x:at.x,z:at.z},radius);
    // The fleet's pass already took the police helicopters (they are planes nobody rides): the police let go of them.
@@ -719,7 +734,8 @@ async function boot() {
    weapons.fires.extinguishPoint({x:at.x,y:-at.z,z:at.y},radius);
    // CWorld::ExtinguishAllCarFiresInArea: CVehicle::ExtinguishCarFire lifts every car but a wreck within the sphere to 300 health.
    for(const car of fleet?.cars??[])if(!car.wrecked){const p=car.car.body.translation();if(Math.hypot(p.x-at.x,p.y-at.y,p.z-at.z)<=radius&&car.health<=CAR_EXTINGUISHED_HEALTH)car.health=CAR_EXTINGUISHED_HEALTH;}
-   weapons.removeAllProjectiles();
+   if(removeProjectilesAndShadows)weapons.removeAllProjectiles();
+   mission?.runtime.game.pickups.removeUnnecessary({x:at.x,y:-at.z,z:at.y},radius);
    // CPickups::RemoveUnnecessaryPickups: dropped weapons and cash in the sphere.
    drops.removeInSphere(at,radius);moneyDrops.removeInSphere(at,radius);pickups.removeUnnecessary(at,radius);
   };
@@ -817,7 +833,6 @@ async function boot() {
   setLaRiotsHere(riotsHere);
   /** The pause or menu was open since the script last ran: CPad::JustOutOfFrontEnd. */
   let padsAfterPause=false;
-  let allPedSpeechDisabled=false;void allPedSpeechDisabled;
   /** The script's pickups in the browser's world, by the handle the script holds them with. */
   const scriptPickupIds=new Map<number,string>();
   let scriptPickupRevision:number|undefined;
@@ -851,11 +866,11 @@ async function boot() {
    entityTarget:target=>{
     const state=mission?.driveByTarget(target);if(!state)return state;
     const {position,health,vehicle,targetIsPlayer}=state;
-    // TargetWeaponRangeMultiplier (PC 0x73B380) includes attached peds and tests IsBike, not IsBMX or IsQuad.
-    const motorbike=isScriptBike(vehicle)&&vehicle.motorbike&&!vehicle.quad;
+    // PC 0x73B380 tests the base type of the occupied or attached vehicle.
+    const bike=isScriptBike(vehicle)&&vehicle.isBike;
     const playerVelocity=targetIsPlayer&&vehicle?attachedBody(vehicle)?.linvel():undefined;
     const targetSpeed=targetIsPlayer?(playerVelocity?Math.hypot(playerVelocity.x,playerVelocity.y,playerVelocity.z):sim.player.speed)/50:undefined;
-    return {position,health,targetSpeed,rayRangeMultiplier:vehicle&&!motorbike?3:1};
+    return {position,health,targetSpeed,rayRangeMultiplier:vehicle&&!bike?3:1};
    },
    pedShotPosition:handle=>{
     const entity=mission?.pedByHandle(handle),rider=asRider(entity);
@@ -906,7 +921,7 @@ async function boot() {
     // CheckForShootingVehicleOccupant also reaches CJ: his physical collider is disabled while he rides.
     const vehicle=playerPassenger?.car??(worldCar?.occupied?worldCar:undefined)??fleet?.occupied??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
     const body=vehicle&&attachedBody(vehicle),canBeShot=sim.player.health>0&&mission?.playerCanBeShotInVehicle!==false;
-    const playerDirect=body&&isScriptBike(vehicle)&&!vehicle.quad?playerBikeHit({body,canBeShot,spheres:()=>render.nativeCharacter?.hitSpheres()??[]},from,direction,first?.distance??range,own):undefined;
+    const playerDirect=body&&isScriptBike(vehicle)&&vehicle.isBike?playerBikeHit({body,canBeShot,spheres:()=>render.nativeCharacter?.hitSpheres()??[]},from,direction,first?.distance??range,own):undefined;
     // Animated ped collision is part of the world trace. Only if no direct ped wins may a vehicle hit transfer.
     const seated=direct??(!playerDirect&&!first?.tyre?weapons.seatedHit(from,direction,range,hitBody,own):undefined);
     const head=!direct&&!playerDirect&&body&&(hitBody as {handle?:number}|undefined)?.handle===body.handle&&render.nativeCharacter?.headPosition();
@@ -1129,7 +1144,7 @@ async function boot() {
  let missionStarting = false;
  // The script's tasks on CJ's own ped (TASK_GO_STRAIGHT_TO_COORD, TASK_PLAY_ANIM... on scplayer).
  /** The cutscene skip button this frame, and the keys it reads as they were last frame. */
- let cutsceneSkipNow=false,skipKeysLast={enter:false,space:false};
+ let cutsceneSkipNow=false;
  const iosCarDensity=new IosMissionCarDensity(),iosMtbikerBike=new IosMtbikerBike();
  /** The player's car while a script's driving task has it. */
  let playerCarTask:{car:ScriptCar|import('./simulation/WorldBike').WorldBike;drive:import('./simulation/ScriptCarMissions').ScriptCarTaskHandle}|undefined;
@@ -1161,7 +1176,7 @@ async function boot() {
    const bike=car&&fleet?.bikes.has(car as never)?car as unknown as import('./simulation/WorldBike').WorldBike:undefined;
    if(bike){
     if(bike.disposed||bike.wrecked||bike.occupied||carEntry.active||bikeMount.active||bikeApproach)return false;
-    if(bike.distance()>bikeReach(bike))bikeApproach={bike,time:0,best:Infinity,stall:0};else boardBike(bike);
+    bikeApproach=BikeApproach.start(bike,bikeMount,bikeEntryBlocked);
     return !!bikeApproach||bikeMount.active||bike.occupied;
    }
    if(!car||typeof car.setPedInAsDriver!=='function'||car.disposed||carEntry.active)return false;
@@ -1259,8 +1274,7 @@ async function boot() {
   clearLookAt:()=>{pedestrians?.clearPlayerLookAt();},
   placeOnGround:(x,z,originY)=>{
    const ground=pedestrians?.groundUnder(x,z,(originY??sim.player.position.y+1+50)+.5);if(ground===undefined)return;
-   sim.flushPlayerTasks();sim.player.position={x,y:ground,z};sim.player.previous={x,y:ground,z};
-   sim.playerBody.setTranslation({x,y:ground+.9,z},true);sim.playerBody.setNextKinematicTranslation({x,y:ground+.9,z});sim.playerCollider.setTranslation({x,y:ground+.9,z});
+   sim.flushPlayerTasks();sim.placePlayerFeet(x,ground,z);
   },
  });
  // CCarAI's coordinate missions for the cars the script's own drivers take somewhere.
@@ -1278,7 +1292,7 @@ async function boot() {
  // The cars on the road for FindMaximumSpeedForThisCarInTraffic, in native axes.
  scriptCars.traffic=()=>{
   const views=[];
-  if(fleet)for(const car of fleet.cars)if(!car.disposed)views.push({vehicle:car,...car.dangerView()});
+  if(fleet)for(const vehicle of roadVehicles(fleet))views.push(roadVehicleView(vehicle));
   return views;
  };
  type DriveScanVehicle=ScriptCar|import('./simulation/WorldBike').WorldBike|WorldPlane|WorldBoat|WorldTrain;
@@ -1495,7 +1509,10 @@ async function boot() {
     // A later rebuild, a new scene or another character supersedes this one.
     if(!alive||playerBody!==body||body.ratios!==ratios||render.nativeCharacter!==body.character)return;
     if(!render.nativeCharacter.replaceBody(built.model,built.textures))body.ratios=was;
-   }catch{if(body.ratios===ratios)body.ratios=was;}
+   }catch(error){
+    if(body.ratios===ratios)body.ratios=was;
+    if(import.meta.env.DEV)console.warn('Player body rebuild failed',error);
+   }
   };
   const applyPlayerMotionGroup=()=>{
    const character=render.nativeCharacter;if(!character)return;
@@ -1518,21 +1535,18 @@ async function boot() {
   carEntry.scriptPassengerSeatTaken=(car,seat)=>scriptPassengerOccupies(car,seat)||pedestrians?.busSeatTaken(car,seat)===true;
   /** The player's bike mount and dismount through the bike's animation group (shares the clip library). */
   const bikeMount=new BikeMount(sim,carEntry.clips);
-  /** How near a bike CJ must stand to board it (WorldBike.enterCheck's reach). */
-  const bikeReach=(bike:import('./simulation/WorldBike').WorldBike)=>Math.max(4,bike.assets.collision?.bounds.radius??0);
-  /** The walk to a bike chosen from further off than that: its clock, the nearest CJ has come and how long he has not
-   * come nearer. */
-  let bikeApproach:{bike:import('./simulation/WorldBike').WorldBike;time:number;best:number;stall:number}|undefined;
-  /** How near the walk brings CJ before he boards. */
-  const BIKE_APPROACH_BOARD=1.6;
-  /** Board a bike within reach: through its jump-on clip once the animation group has loaded, the instant mount
-   * before that. With no standing room at either side (a wall on one, a kerb or a prop on the other) the clip cannot
-   * start, and CJ still gets on at once rather than the button doing nothing. */
-  const boardBike=(bike:import('./simulation/WorldBike').WorldBike)=>{
-    if(bike.enterCheck())return;
-    if(!bikeMount.ready(bike)){bike.interact();return;}
-    if(!bikeMount.mount(bike)){bikeMount.message=undefined;bike.interact();}
+  let bikeApproach:BikeApproach|undefined;
+  // The touch hint, the search on a press and the final mount must agree. Check the path
+  // from the player's torso to the saddle, including before the instant-mount fallback.
+  const bikeEntryBlocked=(bike:import('./simulation/WorldBike').WorldBike)=>{
+    const handle=mission?.vehicles.handleOf(bike);
+    if(handle!==undefined&&mission?.peds.seatTaken(handle,'driver'))return true;
+    const p=sim.player.position,q=bike.body.translation(),from={x:p.x,y:p.y+.9,z:p.z};
+    const dx=q.x-from.x,dy=q.y+.45-from.y,dz=q.z-from.z,length=Math.hypot(dx,dy,dz);
+    return length>.01&&!!sim.world.castRay(new RAPIER.Ray(from,{x:dx/length,y:dy/length,z:dz/length}),length,true,
+      RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   };
+  const entryBike=()=>fleet?.nearestBike(true,b=>b.disposed||b.wrecked||b.distance()>=10||bikeTooFastToBoard(b)||bikeEntryBlocked(b));
   const borrowedTrafficDrivers=new WeakMap<ScriptCar,ScriptRider>();
   const pendingRandomPassengers=new Set<{car:ScriptCar;model:string}>();
   type BorrowedPopulationSeat={rider:ScriptRider;entry?:{owner:NonNullable<typeof mission>;handle:number}};
@@ -2074,7 +2088,7 @@ async function boot() {
   // CRestart tables; the simulation's own timer only releases the seat.
   const nativeRestart=new NativeRestart(),gameLogic=new NativeGameLogic(nativeRestart),cameraFade=new ScmCameraFade();
   sim.externalDeathRecovery=true;
-  let arrested=false,gameTimeMs=0,previousGameTimeMs=0,gameTimeExact=0,bumperGameTime=0;
+  let arrested=false,gameTimeMs=0,previousGameTimeMs=0,gameTimeExact=0,gameFrameCounter=0,bumperGameTime=0;
   /** The game clock the script last ran at, and the mission it ran for (a new mission starts from the clock as it is). */
   let scriptGameTimeExact=0,scriptClockMission:unknown;
   /** The script stop last reported to the player. */
@@ -2108,6 +2122,7 @@ async function boot() {
     return body?.isValid()?body:undefined;
   };
   weapons.scriptParachute=()=>!!mission;
+  sim.taxiBoost=()=>!!mission?.runtime.game.cheats.isActive(CHEAT_ALL_TAXIS_NITRO);
   sim.neverTired=()=>!!mission?.runtime.game.playerInfo.doesNotGetTired;
   sim.indoors=()=>render.lighting.area!==0;
   // CPlayerInfo::m_bFastReload, which SET_PLAYER_FAST_RELOAD sets on the script's player info.
@@ -2210,23 +2225,26 @@ async function boot() {
     progression.savedLocation?.storyUnavailable===true||!!runtime&&hasIntroStoryProgress(runtime);
   function writeCheckpoint(point:ScmSavePoint|undefined,scripted:boolean,slot?:CheckpointSlot){
     const effects=nativeSaveEffects({health:sim.player.health,maxHealth:mission?.runtime.game.playerInfo.maxHealth??100,timeMinutes:sim.timeMinutes,sprintCapacity:sim.playerSprintCapacity()});
-    const {timeMinutes,weekDay}=sim.previewPassTime(effects.passedMinutes);
+    const {timeMinutes,weekDay,days}=sim.previewPassTime(effects.passedMinutes);
     const at=sim.player.position,[x,y,z]=point?.respawn??[at.x,-at.z,at.y];
     const heading=point?(point.heading*Math.PI/180+Math.PI)%(Math.PI*2):sim.player.heading;
     const area=render.lighting.area,enexStack=area>0&&entryExits?entryExits.stack.map(e=>entryExits!.pool.indexOf(e)).filter(i=>i>=0):undefined;
-    const runtime=mission?.runtime,intro=runtime&&captureIntroCheckpoint(runtime,scripted);
+    const runtime=mission?.runtime,intro=runtime&&captureIntroCheckpoint(runtime,scripted,gangWars?.timeTillNextAttack);
     const location={x,y,z,heading,timeMinutes,weekDay,armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
       ...(walkDemo?{weather:weather.saveCheckpoint(gameTimeMs),extraColour:{...localLighting.extraColour},
+        shopping:runtime&&startupStatsBound?captureShoppingCheckpoint(runtime.game):checkpoint?.location.shopping,
         intro,storyUnavailable:!intro&&storyCheckpointUnavailable(runtime)?true as const:undefined}:{})};
     const garages=mission?.runtime.game.garages.prepareHideoutSave();
     const dataset=importedScene?.datasetIdentity;
     const mapVisibility=dataset?.startsWith('static-world:')?mapVisibilitySwaps.snapshot(dataset):undefined;
-    const saved=progression.save({location,storedCars:garages?.storedCars,mapVisibility,
+    const saved=progression.save({location,daysPassed:days,storedCars:garages?.storedCars,mapVisibility,
       buildingSwaps:dataset?.startsWith('static-world:')?{datasetIdentity:dataset,rows:dataset===buildingSwapDataset?buildingSwaps.save(dataset).rows:[]}:undefined},slot);
     if(!saved)return false;
     garages?.commit();hunger.hoursDidntEat=0;
     // CGameLogic::PassTime hands CPickups::PassTime a second of timer for each game minute.
     sim.player.health=effects.health;sim.passTime(effects.passedMinutes);pickups.passTime(effects.passedMinutes);
+    // The checkpoint already counted midnight. Align the script clock before the next tick.
+    runtime?.game.clock.follow(sim.timeMinutes,sim.weekDay);
     law.setLevel(effects.wanted);sim.player.stamina=effects.stamina;sim.player.sprintExhausted=false;
     // PSAVE1 places CJ and restores the camera after its menu closes.
     if(!scripted&&point)restoreSavedLocation(location,true);
@@ -2239,7 +2257,7 @@ async function boot() {
     releaseLockForOverlay();
     const chooseSlot=!import.meta.env.DEV&&walkDemo;
     const runtime=mission?.runtime;
-    saveStoryLimit.hidden=!(chooseSlot&&storyCheckpointUnavailable(runtime)&&!(runtime&&captureIntroCheckpoint(runtime,scripted)));
+    saveStoryLimit.hidden=!(walkDemo&&storyCheckpointUnavailable(runtime)&&!(runtime&&captureIntroCheckpoint(runtime,scripted)));
     saveStoryLimit.textContent='This checkpoint keeps your location and supported stats, but cannot resume this part of the story.';
     let selected:CheckpointSlot|undefined;
     const showSlots=(focus:boolean)=>{
@@ -2290,6 +2308,10 @@ async function boot() {
    },point=>{const hit=sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+3,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?point.y+3-hit.timeOfImpact:undefined;});
    // CPed::CreateDeadPedMoney: wads of cash from dead peds (CPickups::CreateSomeMoney).
    const moneyDrops=new MoneyDrops(render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,point=>{const hit=sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+3,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?point.y+3-hit.timeOfImpact:undefined;});
+  // Mission contacts, save discs and entrance markers must all wait for the jump
+  // and landing tasks to release the player. Ground contact alone can precede that.
+  const playerInControlForMission=()=>sim.player.health>0&&!law.arrested&&!sim.knockdown&&sim.deathRemaining<=0&&
+    !sim.playerInAir&&!sim.fallLanding&&!render.nativeCharacter?.jumping;
   const pickups=new WorldPickups(sim,render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,{
     weaponForModel:model=>WEAPONS.find(w=>w.model?.toLowerCase()===model.toLowerCase())?.id,
     giveWeapon:(weapon,ammo)=>{const before=weapons.inventory.selected,given=weapons.inventory.give(weapon,ammo);if(given&&weapons.inventory.selected!==before)void weaponView.equip(weapons.inventory.selected);return given;},
@@ -2314,7 +2336,7 @@ async function boot() {
       // alive and in control, no physical response (a knockdown, a fall), no primary task (climbing, swimming, the
       // jetpack, a car entry) and no attack (aiming or a weapon mid-use).
       // CPlayerPed::CanPlayerStartMission (0x609590) also rejects a script-owned primary task, even while standing.
-      const canStartMission=()=>!(gameLogic.state!==0||sim.player.health<=0||law.arrested||sim.knockdown>0||!sim.player.grounded||sim.climb||sim.player.swimming||sim.jetPack||carEntry.active||playerTasks.active||weapons.aiming||weapons.inventory.cooldown>0);
+      const canStartMission=()=>!(gameLogic.state!==0||!playerInControlForMission()||!sim.player.grounded||sim.climb||sim.player.swimming||sim.jetPack||carEntry.active||playerTasks.active||weapons.aiming||weapons.inventory.cooldown>0);
       if(!canStartMission())return;
       const point=savePoints.find(p=>Math.hypot(p.pickup[0]-pickup.position[0],p.pickup[1]-pickup.position[1],p.pickup[2]-pickup.position[2])<2);
       if(!point)return;
@@ -2440,7 +2462,7 @@ async function boot() {
   };
   const scriptShadows=new NativeScriptShadows(render.scene);
   let scriptShadowFrameAt=-1,scriptShadowFrame:import('./render/nativeScriptShadow').ScriptShadow[]=[];
-  worldFx.collisionSources=()=>importedScene?.sources;weapons.fires.onSteam=(p,rise)=>worldFx.fireSteam([p.x,p.y,p.z],rise);weapons.fires.waterMultiplier=()=>iosWaterExtinguishMultiplier(mission?.runtime.headName,mission?.runtime.secondName);weapons.fires.frameCounter=()=>Math.floor(gameTimeExact*30/1000);worldFx.waterLevel=(x,y)=>render.lighting.water.levels?.level(x,y);
+  worldFx.collisionSources=()=>importedScene?.sources;weapons.fires.onSteam=(p,rise)=>worldFx.fireSteam([p.x,p.y,p.z],rise);weapons.fires.waterMultiplier=()=>iosWaterExtinguishMultiplier(mission?.runtime.headName,mission?.runtime.secondName);weapons.fires.frameCounter=()=>gameFrameCounter;worldFx.waterLevel=(x,y)=>render.lighting.water.levels?.level(x,y);
   weapons.waterLevel=(x,y,z,touchingWater)=>render.lighting.water.levels?.level(x,y,z,touchingWater);
   void afterStartPackage.then(()=>worldFx.load(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(()=>{if(alive&&worldFx.ready)weapons.fx=worldFx;}).catch(error=>{worldFx.error=String(error);});
   // CCamera::Find3rdPersonCamTargetVector: third-person shots go through the crosshair at (0.53, 0.4) of the screen;
@@ -2525,15 +2547,18 @@ async function boot() {
   law.onGoodCitizen=()=>{sim.money+=50;const text=gxtHudText(gxtText('GOODBOY',''));if(text)hud.bigMessage(text,'',5000);};
   // AR_STATS.DAT and the reversed CStats::UpdateStatsWhen* routines that read it.
   let statReactions:NativeStatReactions|undefined;
+  let reactionValues:readonly number[]|undefined;
   let drivingTraining:NativeDrivingTraining|undefined;
   let cyclingTraining:NativeCyclingTraining|undefined;
   let motorbikeTraining:NativeMotorbikeTraining|undefined;
   void fetch(new URL(`${import.meta.env.BASE_URL}play/world/files/data/ar_stats.dat`,location.href)).then(r=>r.ok?r.text():Promise.reject(new Error(`ar_stats.dat ${r.status}`))).then(text=>{
    const values=readActionReactionStats(text);
+   reactionValues=values;
+   mission?.runtime.game.stats.configureFood(values);
    drivingTraining=new NativeDrivingTraining(values);
    cyclingTraining=new NativeCyclingTraining(values);
    motorbikeTraining=new NativeMotorbikeTraining(values);
-   statReactions=new NativeStatReactions(values,(stat,value)=>{mission?.runtime.game.stats.increment(stat,value);displayStatUpdate(true,stat,value);});
+   statReactions=new NativeStatReactions(values,(stat,value,showAsIncrease=true)=>{mission?.runtime.game.stats.increment(stat,value);displayStatUpdate(showAsIncrease,stat,value);});
    const bodyExercise=new NativeBodyExercise(values);
    statReactions.onExercise=(timeStep,rate)=>{
     const game=mission?.runtime.game;if(!game)return;
@@ -2678,13 +2703,30 @@ async function boot() {
    },
    incrementStat:(stat,value)=>{mission?.runtime.game.stats.increment(stat,value);},
    endGangWar:()=>{gangWars?.endGangWar(false);},
-   resurrect:result=>restorePlayerDuringResurrection(result),
+   resurrect:result=>{
+    restorePlayerDuringResurrection(result);
+    mission?.restoreAfterResurrection();
+   },
    // CPlayerInfo's bust lines need the engine-wide CRT stream, which the
    // browser does not share yet, so no line is selected.
   };
+  // A timer can expire before the fade or be bypassed entirely. Release the actual
+  // seat, including camera exclusion and input, on either path.
+  function releaseRideForRecovery(){
+    const at={...sim.player.position};
+    if(playerPassenger)leavePassengerSeat(true);
+    carEntry.cancel();bikeApproach=undefined;bikeMount.abandon();
+    const car=worldCar?.occupied?worldCar:fleet?.occupied;
+    car?.setPedOut(at);
+    (fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane)?.finishExit(at);
+  }
   /** Shared restoration; scripted resets keep the current native origin and do not run the death/arrest prelude. */
   function restorePlayerDuringResurrection(result:import('./simulation/nativeRestart').RestartResult,scripted=false){
-    const arrestedInCar=law.arrested&&carEntry.seated&&carEntry.car?.occupied;
+    // Read the old health before resetPlayer fills it. The stat changes at
+    // resurrection and CPlayerInfo refreshes the health ceiling on its next tick.
+    if(mission)statReactions?.respawn(sim.player.health,mission.runtime.game.stats.get(STAT_MAX_HEALTH));
+    playerTasks.clear(playerTaskBody());
+    releaseRideForRecovery();
     arrested=false;law.clear();
     render.scriptPlayerHidden=false;playerAreaCode=0;weapons.lock=undefined;
     // RestorePlayerStuffDuringResurrection's MakePlayerSafe(false): no proofs, damageable again, cars too.
@@ -2703,14 +2745,6 @@ async function boot() {
     if(mission)mission.runtime.game.currentArea=0;
     // RestorePlayerStuffDuringResurrection: CTimeCycle::StopExtraColour(0), and AudioEngine.StopPoliceScanner(true).
     localLighting.stopExtraColour(false);sound.nativeEngine?.policeScanner.stopScanner(true);
-    // ResetForResurrectionAndFadeOut takes him out of a vehicle he sits in as a passenger, and the Teleport's
-    // FlushImmediately drops whatever fall, get-up or arrest hold was running (RestartNonPartialAnims).
-    if(playerPassenger)leavePassengerSeat(true);
-    if(arrestedInCar&&!scripted)carEntry.abandon();
-    if(scripted){
-     const at={...sim.player.position},car=worldCar?.occupied?worldCar:fleet?.occupied,other=fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-     carEntry.cancel();car?.setPedOut(at);other?.finishExit(at);bikeMount.abandon();
-    }
     if(playerAttached){playerAttached.savedWeapon=undefined;detachPlayer();}
     playerGetUp=0;playerStuckUnderCar=false;playerFallClip=undefined;render.nativeCharacter?.clearReaction();render.nativeCharacter?.resetLocomotion();
     // RestorePlayerStuffDuringResurrection teleports the ped's origin, a unit above its feet, to the restart point plus
@@ -2917,16 +2951,13 @@ async function boot() {
      sim.player.position={...body.translation()};sim.player.previous={...sim.player.position};
      render.yaw=yaw;
     }else{
-     const collider=sim.playerCollider;
      fleet?.clearSpaceFor(sim.playerBody,arrival);
      // UpdateSkip's on-foot branch calls FindGroundZForCoord (iOS 0x100275120): buildings and dummies, with a 20-unit fallback.
      const ground=findGroundZForCoord(sim.world,x,-y,isScriptGround);
      // The native ped origin is one unit above the feet. Simulation stores feet and places its capsule separately.
      sim.flushPlayerTasks();stopPlayerSwim(sim.player);swimJumpoutSeconds=undefined;
-     sim.player.position={x,y:ground,z:-y};sim.player.previous={...sim.player.position};
+     sim.placePlayerFeet(x,ground,-y);
      sim.player.speed=0;sim.player.moveBlend=0;sim.player.grounded=false;
-     const centre={x,y:ground+sim.playerCenterHeight,z:-y};
-     sim.playerBody.setTranslation(centre,true);sim.playerBody.setNextKinematicTranslation(centre);collider.setTranslation(centre);
     }
     fleet?.generateEvenIfClose();
    },
@@ -2971,6 +3002,14 @@ async function boot() {
   };
   render.afterRender=()=>pedestrians?.restoreCameraHidden();
   render.beforeRender = camera => {
+    // Player, pedestrian and occupant poses have now all been sampled for this draw.
+    const talk=pedestrians?.facialTalkClip;
+    if(talk)render.nativeCharacter?.applyChatFacialTalk(talk);
+    if(talk&&mission?.hasFacialTalk&&!mission.stopped)for(const {player,ped,seconds,weight} of mission.facialTalkPoses(gameTimeExact)){
+      const rider=asRider(ped);
+      if(rider)occupants.applyFacialTalk(scriptRiderPoseKey(rider),talk,seconds,weight);
+      else (player?render.nativeCharacter:onFoot(ped)?.view)?.applyFacialTalk(talk,seconds,weight);
+    }
     const night=nativeDayNightBalance(sim.timeMinutes),{nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier}=render.lighting;
     const localLights=render.pointLights;
     const standaloneCar=worldCar&&!worldCar.disposed&&!fleet?.cars.has(worldCar)?worldCar:undefined;
@@ -3012,11 +3051,11 @@ async function boot() {
      postEffects.update(postFx?.pass1,postFx?.pass2,{vision:(weapons.vision??null) as VisionMode,extraMult:colourFilterState.extraMult,timeStep,timeMs:gameTimeMs,underwaterness,waterDepth,drawingBufferWidth:gl.drawingBufferWidth,drawingBufferHeight:gl.drawingBufferHeight});}
     // CTimeCycle::m_FogReduction, stepped once a frame with the colours.
     // It moves by one per CTimeCycle::CalcColoursForPoint, once a 30 fps game frame.
-    {const frame=Math.floor(gameTimeExact*30/1000),steps=Math.min(6,Math.max(0,frame-lastFogFrame));lastFogFrame=frame;
+    {const frame=gameFrameCounter,steps=Math.min(6,Math.max(0,frame-lastFogFrame));lastFogFrame=frame;
      if(!paused)for(let i=0;i<steps;i++){fogReduction=stepFogReduction(fogReduction,{cameraForwardZ:camera.getWorldDirection(fogReductionForward).y,noRain:cullNoRain()});localLighting.stepExtraColour(50/30);}}
     if(weatherStarted)weatherEffects.update(camera,{rain:weather.rain,wind:weather.wind,windDir:weather.windDir,
       // CClouds::Render draws the rainbow only where the outside can be seen (CGame::CanSeeOutSideFromCurrArea).
-      rainbow:render.lighting.area===0?weather.rainbow:0,fov:render.fov,frame:Math.floor(gameTimeExact*30/1000),noRain:cullNoRain(),underwater:weather.underwaterness>0,fogReduction},render.lighting.sunTexture.texture,paused||!!navigation?.open||arsenal.open,{width:Math.max(1,elementSize(canvas).width),height:Math.max(1,elementSize(canvas).height)});
+      rainbow:render.lighting.area===0?weather.rainbow:0,fov:render.fov,frame:gameFrameCounter,noRain:cullNoRain(),underwater:weather.underwaterness>0,fogReduction},render.lighting.sunTexture.texture,paused||!!navigation?.open||arsenal.open,{width:Math.max(1,elementSize(canvas).width),height:Math.max(1,elementSize(canvas).height)});
     // CClouds::VolumetricCloudsRender: the puffy high clouds, created ahead of the player's vehicle (or the camera). It
     // runs once a 30 fps game frame: creation and the wind drift are per frame, the fader per time step.
     const cloudFrames=Math.floor(elapsed*30)-Math.floor(volumetricCloudElapsed*30);
@@ -3250,7 +3289,7 @@ async function boot() {
       // flame on each jet ball, at the thrust's key time.
       {
         const pack=sim.jetPack;
-        {const jetFrame=Math.floor(gameTimeExact*30/1000),due=jetFrame!==lastJetPackFrame;lastJetPackFrame=jetFrame;
+        {const jetFrame=gameFrameCounter,due=jetFrame!==lastJetPackFrame;lastJetPackFrame=jetFrame;
          jetPackView.frame(render.nativeCharacter?.hand(JETPACK_BONE),pack,sim.player.heading-Math.PI,gameTimeMs,pack&&!sim.player.grounded?pack.heading:sim.player.heading-Math.PI,due);}
         render.nativeCharacter?.setLegSwing(pack&&!sim.player.grounded?{fwd:pack.legSwingFwd,side:pack.legSwingSide}:undefined);
         const matrices=pack?jetPackView.ballMatrices():[];
@@ -3263,6 +3302,9 @@ async function boot() {
           system.setMatrix(fx);system.setOffsetPos(...JETBALL_OFFSET);system.setConstTime(true,pack!.fxKeyTime);
         });
         if(!matrices.length&&jetFlames.some(f=>f)){for(const system of jetFlames)system?.kill();jetFlames.length=0;}
+      }
+      if(fleet)for(const group of [fleet.cars,fleet.bikes,fleet.boats,fleet.planes,fleet.trains]){
+       for(const vehicle of group)showVehicleForArea(vehicle,render.lighting.area);
       }
       // CEntryExitManager::Update's marker pass, C3dMarkers::Update (CSpecialFX::Update), then C3dMarkers::Render.
       if(markersMesh.ready){
@@ -3296,8 +3338,6 @@ async function boot() {
         debugMarkers.forEach((q,i)=>markers3d.placeMarkerCone(0x10000+i,q,2,255,255,0,255,1024,1,5,false,cam,ctx));
         // CCheckpoints::Render: the script's race tubes and rings, placed as markers each frame.
         mission?.runtime.game.checkpoints.markers.render(markers3d,ctx,(x,y)=>render.lighting.water.levels?.levelNoWaves(x,y));
-        // A car a script put in an area other than the outside world shows only while that area does.
-        for(const car of fleet?.cars??[])if(car.areaCode)car.showForArea(render.lighting.area);
         markers3d.update(timeStep);markersMesh.frame([...markers3d.drawUserMarkers(),...markers3d.render(visible)],camera);markersMesh.frameArrows(markers3d.drawDirectionArrows());
       }
       // CEntity::CreateRwObject's CTagManager::ResetAlpha for a newly installed scene's tags.
@@ -3353,13 +3393,13 @@ async function boot() {
     occupants.setLighting(nativeWorldAmbient,nativeObjectAmbient,sunLightMultiplier,night,localLights);
     headlightBeams.frame([...(fleet?.cars??[])].some(car=>car.lightsOn)?[...(fleet?.cars??[])].filter(car=>car.lightsOn&&car.car.body.isEnabled()).map(car=>{const p=car.car.body.translation(),r=car.car.body.rotation(),d=car.car.nativeFramePosition('headlights');return {position:{x:p.x,y:p.y,z:p.z},rotation:{x:r.x,y:r.y,z:r.z,w:r.w},dummy:d?{x:d.x,y:d.y,z:d.z}:undefined,broken:[car.damageState.lights[0],car.damageState.lights[1]] as [boolean,boolean],tilt:car.modelId===530?.5:.15};}):[],{x:camera.position.x,y:camera.position.y,z:camera.position.z});
     // CCustomBuildingRenderer::Update steps its counter once a 30 fps game frame (CGame::Process).
-    importedScene?.setTime(sim.timeMinutes,nativeWorldAmbient,sunLightMultiplier,nativeObjectAmbient,Math.floor(gameTimeExact*30/1000));
+    importedScene?.setTime(sim.timeMinutes,nativeWorldAmbient,sunLightMultiplier,nativeObjectAmbient,gameFrameCounter);
     // CWeather::Wind drives grass bending (Windyness itself follows the reVC categories; see docs/research/NATIVE_WEATHER.md).
     // COcclusion::ProcessBeforeRendering: this frame's active occluders before the visibility pass culls behind them.
     occlusion.processBeforeRendering(occlusionCamera(),render.lighting.area===0);
     // CRenderer::ConstructRenderList's tunnel switches from CCullZones::FindTunnelAttributesForCoors at the camera.
     // CPlantMgr::Update runs once a 30 fps game frame.
-    const plantFrame=Math.floor(gameTimeExact*30/1000),plantDue=plantFrame!==lastPlantFrame;lastPlantFrame=plantFrame;
+    const plantFrame=gameFrameCounter,plantDue=plantFrame!==lastPlantFrame;lastPlantFrame=plantFrame;
     if(!paused&&plantDue)swimEffects();
     importedScene?.updateView(camera,render.lighting.lowLodScale,{milliseconds:Math.floor(elapsed*1000)>>>0,wind:weatherStarted?weather.windClipped:0,seed:0},!paused&&plantDue,cullZones.renderTunnels([camera.position.x,-camera.position.z,camera.position.y]));
   };
@@ -3464,7 +3504,7 @@ async function boot() {
    * or beat track's preload (its PreloadCutsceneTrack's flag, against the OS clock). */
   let cameraWater={distance:1e7,height:0},cameraWaterFrame=-1,ambienceHeldUntil=-Infinity;
   // CJ's pain cries in his PAIN_A voice, as the damage, the fall and the fire say them.
-  sim.onPlayerPain=context=>{sound.nativeEngine?.playerPain(context);};
+  sim.onPlayerPain=context=>{if(mission?.pedSpeechAllowed()!==false)sound.nativeEngine?.playerPain(context);};
   /** Each streamed window carries the same vegetation package; it is parsed once. */
   const readSceneVegetationOnce=sceneVegetationReader();
   // The sample fallback for combat sounds (banks 52 and 143) only plays without the native engine, which loads the
@@ -3487,9 +3527,8 @@ async function boot() {
   // The Display settings' Radar (FrontEndMenuManager.m_nRadarMode) is the HUD radar's.
   const displayChanged=(settings:DisplaySettings)=>{Object.assign(display,settings);saveDisplaySettings(display);navigation?.setRadarMode(display.radarMode);};
   hud.bindDisplay(display,displayChanged);navigation?.setRadarMode(display.radarMode);
-  // A phone keeps CTimer's cap on a frame's step (not under automation, whose software rendering would slow every
-  // run's world against the specs' real-time waits); a desktop, which keeps up, the browser's catch-up.
-  const clock = new FixedClock(touchScreen&&!navigator.webdriver?NATIVE_MAX_FRAME_SECONDS:undefined);
+  // Apply the same 60 ms catch-up limit to every touch session. Desktop retains the 100 ms default.
+  const clock = new FixedClock(touchScreen?NATIVE_MAX_FRAME_SECONDS:undefined);
   let paused = true, started = false, last = performance.now(), elapsed = 0, frame = 0, alive = true;
   let mapFromPause=false, graphicsLost=false, menuLoading=false, playUnavailable=false;
   /** One faulting population system must not freeze the frame: its step is skipped, the fault logged once per
@@ -3747,6 +3786,9 @@ async function boot() {
     const scene=importedScene,source=scene?.sources.get(other.handle),record=source&&(localObjectDefs??resolvedObjectDefs)?.get(source.modelName.toLowerCase());
     if(!scene||!record)return undefined;
     const values=record.values,effect=values.collisionDamageEffect??0,uprootLimit=values.uprootLimit??0,mass=values.mass??99999;
+    // Hinges have disabled move force. A loose-prop push sets linear
+    // velocity explicitly and would carry the door away from its jamb.
+    if(values.specialCollisionResponse===6||values.specialCollisionResponse===7)return undefined;
     // Neither damageable nor movable: an ordinary wall to ApplyCollision.
     if(!effect&&(mass>=99998||uprootLimit>=9999))return undefined;
     let state=propStates.get(other.handle);
@@ -3850,7 +3892,7 @@ async function boot() {
     sound.nativeEngine?.collisions?.reportGlassCollisionEvent('breakFast',{x:base[0],y:base[1],z:base[2]});
     return true;
   };
-  let explodedClock=0,breakClock=0,glassClock=0,glassShown=false,weatherClock=0,weatherFrame=0,statFrameClock=0;
+  let explodedClock=0,breakClock=0,glassClock=0,glassShown=false;
   /** CBirds, stepped on CTimer's 30 fps frames like the break pieces. */
   const birds=new NativeBirds();let birdClock=0,birdFrame=0,streakClock=0;
   let lastBulletLine:[{x:number;y:number;z:number},{x:number;y:number;z:number}]|undefined;
@@ -3908,7 +3950,11 @@ async function boot() {
   const missionAudioEntities=new Map<string,import('./audio/native/NativeSound').NativePhysicalEntity>();
   /** CTagManager, from the world's IPLs once the world worker is ready. */
   let tagManager:NativeTagManager|undefined,tagScene:unknown;
-  weapons.onSprayPaint=(point,radius)=>{if(!tagManager)return undefined;const state=tagManager.sprayPaint(point,radius,(key,alpha,message)=>{
+  weapons.onSprayPaint=(point,radius)=>{
+   if(!tagManager||!importedScene)return undefined;
+   const [x,y,z]=point;
+   const placements=importedScene.objectSearchPlacements(undefined,{point:{x,y,z},radius});
+   const state=tagManager.sprayPaint(point,radius,placements,(key,alpha,message)=>{
     importedScene?.setTagAlpha(key,alpha);progression.tags=tagManager!.saved();
     // CGarages::TriggerMessage("TAG_ONE"/"TAG_ALL") for 5 s, not in widescreen, with the counts put in its ~1~s.
     if(message&&!mission?.runtime.game.widescreenOn){if(message.message==='TAG_ALL')triggerGarageMessage('TAG_ALL',-1,-1);else triggerGarageMessage('TAG_ONE',message.tagged,message.total);}
@@ -4010,6 +4056,7 @@ async function boot() {
     if(source?.entityKind==='building'&&source.placement&&scriptObjectViews?.objectForCollider(handle)===undefined&&mission)
       mission.runtime.game.playerInfo.lastBuildingModelsShot[0]=source.placement.modelId;
   };
+  carEntry.playerCantBeDraggedOut=()=>mission?.playerCantBeDraggedOut??false;
   /** After CTaskComplexCarSlowBeDraggedOut the player lies where the jacked clip ends, then
    * CTaskComplexFallAndGetUp: a second down and the get-up, the fall a cop can arrest in. */
   carEntry.onPlayerDraggedOut=clip=>{
@@ -4286,6 +4333,7 @@ async function boot() {
   weapons.onPadShakeDirect=(time,frequency)=>{mission?.runtime.game.pads.startShake(0,time,frequency,0,gameTimeMs);};
   weapons.onCamShake=(strength,from)=>{const cam=mission?.runtime.game.camera;if(!cam)return;if(from){const c=render.camera.position;cam.camShake(strength,Math.hypot(from.x-c.x,from.y-c.y,from.z-c.z),gameTimeMs);}else cam.camShakeNoPos(strength,gameTimeMs);};
   render.shake=()=>mission?.runtime.game.camera.shakeLeft(gameTimeMs)??0;
+  render.scriptShake=()=>mission?.runtime.game.camera.scriptShakeAt(gameTimeExact);
   weapons.onExplosion=(point,params,byPlayer)=>{
     // The script's objects in the blast: ObjectDamage(WEAPON_EXPLOSION) from whoever set it off, 300 x falloff for
     // one the blast frees and the falloff alone for one it leaves static. The record keeps the object in place.
@@ -4469,7 +4517,7 @@ async function boot() {
    if(e instanceof KeyboardEvent&&GAME_KEY.test(e.code)&&!e.metaKey&&!(e.target instanceof HTMLElement&&e.target.closest('input[type=text],input[type=search],textarea,[contenteditable]')))lastKeyboardAt=lastKeyAt;};
   for(const type of ['keydown','mousedown'] as const)window.addEventListener(type,onKeyOrMouse,{passive:true,capture:true});
   /** The help's control names: a played controller's buttons until a key, a click or a touch, and an aircraft's flying. */
-  let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingJetpack=false,namingMenu=false;
+  let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingBicycle=false,namingJetpack=false,namingMenu=false;
   /** The D-pad moves between the open menu's controls (the arsenal's, the map's, or the pause menu's) and cross presses. */
   const padMenu=(move:number,select:boolean)=>{
    const root=saveDialog.open?saveDialog:campaignDialog.open?campaignDialog:arsenal.open?arsenal.element:navigation?.open?hud.element.querySelector<HTMLElement>('.world-map-panel'):hud.menu;if(!root)return;
@@ -4482,6 +4530,8 @@ async function boot() {
   // Phones and tablets: a stick, a camera drag and buttons over the game, feeding the same Input.
   /** Whether the touch controls' Enter has something to do, and the frame count it is looked at by. */
   let touchEnterNear=false,touchEnterTick=0;
+  // Use the same action for the live control and the tutorial when changing rides.
+  const offersBunnyHop=()=>!!fleet?.occupiedBike&&BMX_MODELS.has(fleet.occupiedBike.modelId);
   /** The ped the touch aim assist last eased onto, kept while it stays near the crosshair. */
   let aimAssistHandle:number|undefined;
   let touchPanel:{element:HTMLElement;display:HTMLElement;refresh():void}|undefined;
@@ -4587,9 +4637,9 @@ async function boot() {
       else applyCheat(name);
     }
   };
-  /** CTimer::ms_fTimeScale as the gameplay cheats set it; a unique stunt jump's 0.3 overrides it and ResetTimeScale
+  /** CTimer::ms_fTimeScale shared by scripts, recovery and cheats. A unique stunt jump's 0.3 overrides it and ResetTimeScale
    * afterwards puts it back to 1. */
-  let cheatTimeScale=1,stuntSlow=false;
+  let gameplayTimeScale=1,stuntSlow=false;
   /* CSpecialFX's snapshot after a photo (bSnapShotActive, SnapShotFrames): for 20 frames the game stands still
    * (SetTimeScale(0)), frames 1 to 9 add a white quad of 255 − 255 × frame / 10 over the screen (ONE / ONE), and then
    * ResetTimeScale puts the time scale back to 1. Counted in real frames of 1/30 s, since the game's own time stops. */
@@ -4600,11 +4650,11 @@ async function boot() {
   const stepSnapShot=(realSeconds:number)=>{
     if(snapShotClock===undefined)return;
     snapShotClock+=realSeconds;const frame=Math.floor(snapShotClock*30)+1;
-    if(frame>20){snapShotClock=undefined;cheatTimeScale=1;snapShotFlash.style.display='none';return;}
+    if(frame>20){snapShotClock=undefined;gameplayTimeScale=1;snapShotFlash.style.display='none';return;}
     const shade=frame<10?(255-Math.trunc(255*frame/10))&255:0;
     snapShotFlash.style.display=shade?'block':'none';if(shade)snapShotFlash.style.background=`rgb(${shade},${shade},${shade})`;
   };
-  const timeScale=()=>{if(snapShotClock!==undefined)return 0;const stunt=stuntJumps?.timeScale??1;if(stunt!==1){stuntSlow=true;return stunt;}if(stuntSlow){stuntSlow=false;cheatTimeScale=1;}return cheatTimeScale;};
+  const timeScale=()=>{if(snapShotClock!==undefined)return 0;const stunt=stuntJumps?.timeScale??1;if(stunt!==1){stuntSlow=true;return stunt;}if(stuntSlow){stuntSlow=false;gameplayTimeScale=1;}return gameplayTimeScale;};
   /** CCheat::ApplyCheat (0x438370): the cheat functions of Cheat.cpp for the systems this port has. Cheats without a
    * function, or whose effect is not ported, only toggle (CCheat::Toggle); fat, muscle, skinny, jetpack and max stamina
    * do nothing yet. */
@@ -4645,8 +4695,8 @@ async function boot() {
       case 'foggyWeather':weather.forceWeatherNow(WEATHER.foggySF);break;
       case 'thunderstorm':weather.forceWeatherNow(WEATHER.rainyCountry);weather.rain=1;weather.wind=1;break;
       case 'sandstorm':weather.forceWeatherNow(WEATHER.sandstormDesert);break;
-      case 'fasterGameplay':if(cheatTimeScale<4)cheatTimeScale*=2;break;
-      case 'slowerGameplay':if(cheatTimeScale>.25)cheatTimeScale/=2;break;
+      case 'fasterGameplay':if(gameplayTimeScale<4)gameplayTimeScale*=2;break;
+      case 'slowerGameplay':if(gameplayTimeScale>.25)gameplayTimeScale/=2;break;
       // MidnightCheat stops the clock at midnight; DuskCheat stops it where it is and puts it at 21:00 when turned off.
       case 'alwaysMidnight':cheats.toggle(cheat);if(cheats.isActive(cheat))sim.timeMinutes=0;break;
       case 'orangeSky':cheats.toggle(cheat);if(!cheats.isActive(cheat))sim.timeMinutes=21*60;break;
@@ -4657,7 +4707,7 @@ async function boot() {
       case 'parachute':inventory.give(46,0);inventory.select(46);break;
       // GivePlayerGoodiesWithPickUpMI(adrenaline) when turned on; ClearAdrenaline when turned off.
       // GivePlayerGoodiesWithPickUpMI reports AE_FRONTEND_PICKUP_ADRENALINE; ClearAdrenaline resets the time scale too.
-      case 'adrenaline':cheats.toggle(cheat);if(cheats.isActive(cheat)){player.adrenaline=20;sim.resetSprintEnergy();sound.frontend(AE_FRONTEND.pickupAdrenaline);}else{player.adrenaline=0;cheatTimeScale=1;}break;
+      case 'adrenaline':cheats.toggle(cheat);if(cheats.isActive(cheat)){player.adrenaline=20;sim.resetSprintEnergy();sound.frontend(AE_FRONTEND.pickupAdrenaline);}else{player.adrenaline=0;gameplayTimeScale=1;}break;
       // A Micro Uzi with 150 rounds when the SMG slot's weapon is WEAPON_UNARMED (an emptied SMG still fills it).
       case 'driveby':cheats.toggle(cheat);if(cheats.isActive(cheat)&&![28,29,32].some(id=>inventory.owned.has(id))){inventory.give(28,150);inventory.select(28);}break;
       case 'weaponSkills':for(let id=22;id<=31;id++)inventory.practice.set(id,1000);break;
@@ -4873,7 +4923,7 @@ async function boot() {
      for(const e of entryExits?.pool??[]){if(e.area!==render.lighting.area||enabledOnly&&!(e.flags&ENEX.ENABLE_ACCESS))continue;const [ex,ey,ez]=entryExitPosition(e),k=Math.hypot(ex-x,ey-y,ez-z);if(k<d){d=k;best={x:ex,y:ey,z:ez};}}
      return best;},
     /** The tags within `radius` of a native (x, y): position, the way the wall faces, and how far painted (255 done). */
-    tagsNear:(x:number,y:number,radius:number)=>((tagManager as unknown as {tags?:{position:number[];forward:readonly number[];alpha:number}[]})?.tags??[]).filter(t=>Math.hypot(t.position[0]-x,t.position[1]-y)<radius).map(t=>({x:t.position[0],y:t.position[1],z:t.position[2],forward:[...t.forward],alpha:t.alpha})),
+    tagsNear:(x:number,y:number,radius:number)=>(tagManager?.tags??[]).filter(t=>Math.hypot(t.position[0]-x,t.position[1]-y)<radius).map(t=>({x:t.position[0],y:t.position[1],z:t.position[2],forward:[...t.forward],alpha:t.alpha})),
     smashedProps:()=>smashedProps.slice(),
     /** The scene's OBJECT.DAT placements whose model matches, for specs. */
     propsNamed:(pattern:string)=>{const re=new RegExp(pattern,'i'),out:{handle:number;model:string;position:number[];present:boolean;solid:boolean}[]=[];for(const [handle,source] of importedScene?.sources??[])if(source.placement&&re.test(source.modelName))out.push({handle,model:source.modelName,position:[...source.placement.position],present:!!sim.world.getCollider(handle)?.parent()?.isEnabled(),solid:!!sim.world.getCollider(handle)?.isEnabled()});return out;},
@@ -4945,7 +4995,13 @@ async function boot() {
     glassNear:(radius=60)=>{const p=sim.player.position,out:{handle:number;model:string;position:number[];state:GlassState|null}[]=[];for(const [handle,source] of importedScene?.sources??[]){if(!source.placement)continue;const [x,y,z]=source.placement.position;if(Math.hypot(x-p.x,y+p.z)>radius)continue;const window=glassWindowAt(handle);if(window)out.push({handle,model:source.modelName,position:[x,y,z],state:glassStates.get(handle)??null});}return out;},
     glass:()=>({panes:glass.panes.length,cracked:[...glassStates.values()].filter(s=>s.hasBrokenGlass&&!s.brokenAltogether).length,broken:[...glassStates.values()].filter(s=>s.brokenAltogether).length}),
     attractorsNear:(radius=60)=>importedScene?.attractorsNear(sim.player.position.x,-sim.player.position.z,radius)??[],
-    placePlayer:(x:number,y:number,z:number)=>{sim.player.position={x,y,z};sim.playerBody.setTranslation({x,y:y+.9,z},true);sim.playerBody.setNextKinematicTranslation({x,y:y+.9,z});sim.playerCollider.setTranslation({x,y:y+.9,z});fleet?.generateEvenIfClose();return true;},
+    placePlayer:(x:number,y:number,z:number)=>{
+      sim.placePlayerFeet(x,y,z);
+      // A distant probe needs the same collision hold as a mission teleport, before the first falling step.
+      if(follower?.covers(sim.player.position)===false)requestScriptTeleportTerrain();
+      else fleet?.generateEvenIfClose();
+      return true;
+    },
     /** Stand a civilian still at a renderer-frame point. */
     placePed:(x:number,y:number,z:number,except?:number[])=>pedestrians?.debugPlace({x,y,z},0,except)??null,
     /** CPostEffects::m_bColorEnable. */
@@ -5092,6 +5148,7 @@ async function boot() {
     cutscene:()=>cutscenes&&{name:cutscenes.name,state:cutscenes.state,running:cutscenes.running,timeMs:Math.trunc(cutscenes.timerSeconds*1000),cast:cutscenes.castFrames(),effects:cutscenes.effectCounts(),hiddenObjects:cutsceneHiddenObjects,error:cutscenes.error},
     /** CTimer::m_snTimeInMilliseconds as the game frames count it. */
     gameTimeMs:()=>gameTimeMs,
+    gameFrame:()=>gameFrameCounter,
     /** The car recordings streamed so far, and the last failure. */
     carRecordings:()=>carRecordings,
     /** START_PLAYBACK_RECORDED_CAR on a script car, for a spec driving one along a recording. */
@@ -5157,7 +5214,7 @@ async function boot() {
     gangWars:()=>gangWars,
     police:()=>police,driveby:()=>driveby,
     emergency:()=>emergency,
-    state: () => ({ nativeScriptSprites:{ready:scriptText.spritesReady,initializationError:nativeScriptSpriteError??null,...scriptText.spriteState},nativeScriptFonts:{ready:scriptText.nativeFontsReady,...scriptText.fontState},frameLimiter:display.frameLimiter, escalators:escalators.snapshot(), volumetricClouds:volumetricClouds.snapshot(), roadsigns:roadsigns.snapshot(), colourFilter:{...postEffects.snapshot().colourFilter,extraMult:+colourFilterState.extraMult.toFixed(4)}, postEffects:postEffects.snapshot(), occlusion:{...occlusion.snapshot(),culled:importedScene?.occludedCount()??0}, shinyTexts:shinyTexts.drawn, waterCannon:{id:waterCannon.id,sections:waterCannon.sections().length,points:waterCannon.sections().map(s=>[+s.point.x.toFixed(1),+s.point.y.toFixed(1),+s.point.z.toFixed(1)]),drawn:waterCannonMesh.drawn,yaw:+cannonAim.yaw.toFixed(3),pitch:+cannonAim.pitch.toFixed(3)}, gangWars:gangWars?.snapshot()??null, headlightBeams:headlightBeams.drawn,searchlightBeams:searchlightBeamsMesh.drawn,searchlightPools:searchlightPools.drawn,tank:fleet?.occupied?.modelId===432?{yaw:+tankTurret.yaw.toFixed(3),pitch:+tankTurret.pitch.toFixed(3)}:null,carLightPools:carLightPoolsTwin.drawn+carLightPoolsSingle.drawn, jetPack:sim.jetPack?{worn:jetPackView.worn,balls:jetPackView.ballAngles(),error:jetPackView.error??null,flames:jetFlames.filter(f=>f&&!f.destroyed).length,thrustFwd:sim.jetPack.thrustFwd,strafe:+sim.jetPack.thrustStrafe.toFixed(3),angle:+sim.jetPack.thrustAngle.toFixed(3),fx:+sim.jetPack.fxKeyTime.toFixed(2),legs:[+sim.jetPack.legSwingFwd.toFixed(3),+sim.jetPack.legSwingSide.toFixed(3)]}:null, coronaFlares:{drawn:coronaFlaresMesh.drawn,sun:flareSun,world:worldFlareSprites}, coronaReflections:{drawn:coronaReflections.drawn,candidates:coronaReflectionCandidates}, setPieces:setPieces?{count:setPieces.pieces.length,generated:setPieces.lastGeneration.filter(t=>t>0).length,attempts:setPieceAttempts,error:setPieceError}:null, tags:tagManager?{total:tagManager.numTags,tagged:tagManager.numTagged,sprayed:tagManager.saved().length}:null, planeTrails:trailsMesh.drawn, bulletTraces:bulletTracesMesh.drawn/12, streaks:streaksMesh.drawn/6, money:sim.money, cheats:{times:cheats.timesCheated,active:[...cheats.active],timeScale:cheatTimeScale}, brightLights:{vertices:brightMesh.drawn,center:brightMesh.firstCenter}, sunReflection:sunReflectionMesh.visible, markers3d:{drawn:markersMesh.drawn,arrows:markersMesh.arrowsDrawn,active:markers3d.numActiveMarkers,error:markersMesh.error??null,center:markersMesh.firstCenter,first:(m=>m?{position:[...m.position],size:m.size}:null)(markers3d.markers.find(m=>m.hasAtomic)),list:markers3d.markers.filter(m=>m.hasAtomic&&m.type>=0).map(m=>({id:m.id,type:m.type,position:m.position.map(v=>+v.toFixed(2)),size:+m.size.toFixed(2),colour:[...m.color]}))}, scriptShadows:{drawn:scriptShadows.drawn,types:scriptShadows.types},coronas:{sceneFx:sceneFx.length,pools:lightPools.drawn,firstPool:lightPools.first,count:coronas.count,drawn:worldCoronas.drawn,types:worldCoronas.drawnTypes,lit:importedScene?.litPlacements().length??0,first:worldCoronas.firstCenter}, lastBulletLine:lastBulletLine??null, birds:{count:birds.count,drawn:birdsMesh.drawnBirds,shot:birds.shot??null,positions:birds.birds.filter(b=>b.created).map(b=>[...b.position])}, duck:{x:duck.x,y:duck.y,rolling:duck.rolling}, entryExits:entryExits?{state:entryExits.state,active:entryExits.active?.enex.name??null,loading:!!interiorTransfer,stack:entryExits.stack.map(e=>e.name),count:entryExits.pool.length}:null, skidmarks:skids.snapshot(), weather:{...weather.snapshot(gameTimeMs),effects:weatherEffects.snapshot(),movingFog:movingFog.snapshot()},fx:worldFx.snapshot(),police:police?.snapshot()??null,emergency:emergency?.snapshot()??null,driveby:driveby?.snapshot()??null,pickups:pickups.snapshot(),drops:drops.snapshot(),carEntry:carEntry.snapshot(),progression:progression.snapshot(),stuntJumps:stuntJumps?.snapshot()??null,occupants:occupants.snapshot(),wanted:law.snapshot(),weapons:{...weapons.snapshot(),error:weaponView.error??null,arsenal:arsenal.open,gunSpin:+weaponView.gunSpinSpeed.toFixed(3)}, traffic:traffic?.snapshot()??null, pedestrians:pedestrians?.snapshot()??null, aircraft:fleet?.occupiedPlane?.snapshot()??null, fleet:fleet?.snapshot()??null, nativeCar:worldCar&&!worldCar.disposed?{occupied:worldCar.occupied,colours:worldCar.assets.colourIndices??null,touchingSand:worldCar.touchingSand,boggedDown:worldCar.boggedDownInSand,wheelMaterials:worldCar.wheelGround.map(g=>g?.material??null),gas:worldCar.gasPedal,health:worldCar.health,wrecked:worldCar.wrecked,upsideDown:worldCar.upsideDownCounter,doors:worldCar.doors.map((door,i)=>({angle:door.angle,ratio:door.ratio,status:worldCar!.damageState.doors[i]})),debris:worldCar.debris.count,propsSmashed:worldCar.propsSmashed,propsUprooted:worldCar.propsUprooted,tyres:[...worldCar.damageState.wheels],wheels:worldCar.car.wheelSnapshot(),position:{...worldCar.car.body.translation()},velocity:{...worldCar.car.body.linvel()},spin:{...worldCar.car.body.angvel()}}:null, breakObjects:{active:breakManager.activeCount,drawn:breakPieces.count,groups:breakManager.objects.filter(o=>o.active).map(o=>o.groups.map(g=>({z:+g.matrix[11].toFixed(2),frames:g.framesToLive,stopped:g.stoppedMoving})))},proceduralCollisionSources:[...(importedScene?.sources.values()??[])].filter(source=>source.procedural).length, nativeVegetation:importedScene?.vegetation()??null, radar:navigation?.snapshot()??null,following:follower?{...follower.snapshot(),supportOverrides,lastSupportMiss:lastSupportMiss??null,lastSwap:lastSwap??null,holds:{...terrainHolds},latencyEma:Math.round(latencyEma),leadSeconds:follower.leadSeconds}:null,objectKinds: [...(importedScene?.sources.values()??[])].map(source=>source.entityKind), imported: sim.imported, importedInstances: importedScene?.instanceCount ?? 0, importedReusedColliders:importedScene?.reusedColliderCount??0,importedReusedPlacements:importedScene?.reusedPlacementCount??0, physics:{colliders:sim.world.colliders.len(),bodies:sim.world.bodies.len()},pooledModels:importedScene?.pooledModelCount??0, retiredModels:importedScene?.retiredModelCount??0, retiredModelMB:+(importedScene?.retiredModelMB??0).toFixed(1), frameProfile:{...frameProfile,renderSections:{...render.profile}}, uvAnimators:importedScene?.uvAnimatorCount??0, modelBuild:{...modelBuildStats}, subsystemFaults:[...subsystemFaults].map(([message,count])=>({message,count})), visibleImportedInstances: importedScene?.visibleInstanceCount ?? 0, visibleImportedModels: importedScene?.visibleModels() ?? [], paused, terrainHold:terrainPause, nativeShadow: render.nativeShadow.snapshot(), nativeContactLighting: render.contactLighting ?? null, nativeCharacter: render.nativeCharacter?.snapshot() ?? null, deathRemaining: sim.deathRemaining, knockdown: sim.knockdown, stuckUnderCar:playerStuckUnderCar, playerCarHits:{...playerCarHits,push:{...sim.collisionPush},stuck:sim.playerStuck}, gameLogicState: gameLogic.state, fadeAlpha: cameraFade.value, restartPoints: {hospitals:nativeRestart.hospitals.length,police:nativeRestart.police.length}, player: { ...sim.player, position: { ...sim.player.position } },moneyDrops:moneyDrops.snapshot(),climb:sim.climb?{clip:sim.climb.anim?.clip??null,time:sim.climb.anim?.time??0,blend:sim.climb.anim?.blend??0,heightForAnim:sim.climb.heightForAnim,heightForPos:sim.climb.heightForPos,hold:{...sim.climb.hold}}:null,climbReady:!!sim.climbDurations,
+    state: () => ({ nativeScriptSprites:{ready:scriptText.spritesReady,initializationError:nativeScriptSpriteError??null,...scriptText.spriteState},nativeScriptFonts:{ready:scriptText.nativeFontsReady,...scriptText.fontState},frameLimiter:display.frameLimiter, escalators:escalators.snapshot(), volumetricClouds:volumetricClouds.snapshot(), roadsigns:roadsigns.snapshot(), colourFilter:{...postEffects.snapshot().colourFilter,extraMult:+colourFilterState.extraMult.toFixed(4)}, postEffects:postEffects.snapshot(), occlusion:{...occlusion.snapshot(),culled:importedScene?.occludedCount()??0}, shinyTexts:shinyTexts.drawn, waterCannon:{id:waterCannon.id,sections:waterCannon.sections().length,points:waterCannon.sections().map(s=>[+s.point.x.toFixed(1),+s.point.y.toFixed(1),+s.point.z.toFixed(1)]),drawn:waterCannonMesh.drawn,yaw:+cannonAim.yaw.toFixed(3),pitch:+cannonAim.pitch.toFixed(3)}, gangWars:gangWars?.snapshot()??null, headlightBeams:headlightBeams.drawn,searchlightBeams:searchlightBeamsMesh.drawn,searchlightPools:searchlightPools.drawn,tank:fleet?.occupied?.modelId===432?{yaw:+tankTurret.yaw.toFixed(3),pitch:+tankTurret.pitch.toFixed(3)}:null,carLightPools:carLightPoolsTwin.drawn+carLightPoolsSingle.drawn, jetPack:sim.jetPack?{worn:jetPackView.worn,balls:jetPackView.ballAngles(),error:jetPackView.error??null,flames:jetFlames.filter(f=>f&&!f.destroyed).length,thrustFwd:sim.jetPack.thrustFwd,strafe:+sim.jetPack.thrustStrafe.toFixed(3),angle:+sim.jetPack.thrustAngle.toFixed(3),fx:+sim.jetPack.fxKeyTime.toFixed(2),legs:[+sim.jetPack.legSwingFwd.toFixed(3),+sim.jetPack.legSwingSide.toFixed(3)]}:null, coronaFlares:{drawn:coronaFlaresMesh.drawn,sun:flareSun,world:worldFlareSprites}, coronaReflections:{drawn:coronaReflections.drawn,candidates:coronaReflectionCandidates}, setPieces:setPieces?{count:setPieces.pieces.length,generated:setPieces.lastGeneration.filter(t=>t>0).length,attempts:setPieceAttempts,error:setPieceError}:null, tags:tagManager?{total:tagManager.numTags,tagged:tagManager.numTagged,sprayed:tagManager.saved().length}:null, planeTrails:trailsMesh.drawn, bulletTraces:bulletTracesMesh.drawn/12, streaks:streaksMesh.drawn/6, money:sim.money, cheats:{times:cheats.timesCheated,active:[...cheats.active],timeScale:gameplayTimeScale}, brightLights:{vertices:brightMesh.drawn,center:brightMesh.firstCenter}, sunReflection:sunReflectionMesh.visible, markers3d:{drawn:markersMesh.drawn,arrows:markersMesh.arrowsDrawn,active:markers3d.numActiveMarkers,error:markersMesh.error??null,center:markersMesh.firstCenter,first:(m=>m?{position:[...m.position],size:m.size}:null)(markers3d.markers.find(m=>m.hasAtomic)),list:markers3d.markers.filter(m=>m.hasAtomic&&m.type>=0).map(m=>({id:m.id,type:m.type,position:m.position.map(v=>+v.toFixed(2)),size:+m.size.toFixed(2),colour:[...m.color]}))}, scriptShadows:{drawn:scriptShadows.drawn,types:scriptShadows.types},coronas:{sceneFx:sceneFx.length,pools:lightPools.drawn,firstPool:lightPools.first,count:coronas.count,drawn:worldCoronas.drawn,types:worldCoronas.drawnTypes,lit:importedScene?.litPlacements().length??0,first:worldCoronas.firstCenter}, lastBulletLine:lastBulletLine??null, birds:{count:birds.count,drawn:birdsMesh.drawnBirds,shot:birds.shot??null,positions:birds.birds.filter(b=>b.created).map(b=>[...b.position])}, duck:{x:duck.x,y:duck.y,rolling:duck.rolling}, entryExits:entryExits?{state:entryExits.state,active:entryExits.active?.enex.name??null,loading:!!interiorTransfer,stack:entryExits.stack.map(e=>e.name),count:entryExits.pool.length}:null, skidmarks:skids.snapshot(), weather:{...weather.snapshot(gameTimeMs),effects:weatherEffects.snapshot(),movingFog:movingFog.snapshot()},fx:worldFx.snapshot(),police:police?.snapshot()??null,emergency:emergency?.snapshot()??null,driveby:driveby?.snapshot()??null,pickups:pickups.snapshot(),drops:drops.snapshot(),carEntry:carEntry.snapshot(),progression:progression.snapshot(),stuntJumps:stuntJumps?.snapshot()??null,occupants:occupants.snapshot(),wanted:law.snapshot(),weapons:{...weapons.snapshot(),error:weaponView.error??null,arsenal:arsenal.open,gunSpin:+weaponView.gunSpinSpeed.toFixed(3)}, traffic:traffic?.snapshot()??null, pedestrians:pedestrians?.snapshot()??null, aircraft:fleet?.occupiedPlane?.snapshot()??null, fleet:fleet?.snapshot()??null, nativeCar:worldCar&&!worldCar.disposed?{occupied:worldCar.occupied,colours:worldCar.assets.colourIndices??null,touchingSand:worldCar.touchingSand,boggedDown:worldCar.boggedDownInSand,wheelMaterials:worldCar.wheelGround.map(g=>g?.material??null),gas:worldCar.gasPedal,health:worldCar.health,wrecked:worldCar.wrecked,upsideDown:worldCar.upsideDownCounter,doors:worldCar.doors.map((door,i)=>({angle:door.angle,ratio:door.ratio,status:worldCar!.damageState.doors[i]})),debris:worldCar.debris.count,propsSmashed:worldCar.propsSmashed,propsUprooted:worldCar.propsUprooted,tyres:[...worldCar.damageState.wheels],wheels:worldCar.car.wheelSnapshot(),position:{...worldCar.car.body.translation()},velocity:{...worldCar.car.body.linvel()},spin:{...worldCar.car.body.angvel()}}:null, breakObjects:{active:breakManager.activeCount,drawn:breakPieces.count,groups:breakManager.objects.filter(o=>o.active).map(o=>o.groups.map(g=>({z:+g.matrix[11].toFixed(2),frames:g.framesToLive,stopped:g.stoppedMoving})))},proceduralCollisionSources:[...(importedScene?.sources.values()??[])].filter(source=>source.procedural).length, nativeVegetation:importedScene?.vegetation()??null, radar:navigation?.snapshot()??null,following:follower?{...follower.snapshot(),supportOverrides,lastSupportMiss:lastSupportMiss??null,lastSwap:lastSwap??null,holds:{...terrainHolds},latencyEma:Math.round(latencyEma),leadSeconds:follower.leadSeconds}:null,objectKinds: [...(importedScene?.sources.values()??[])].map(source=>source.entityKind), imported: sim.imported, importedInstances: importedScene?.instanceCount ?? 0, importedReusedColliders:importedScene?.reusedColliderCount??0,importedReusedPlacements:importedScene?.reusedPlacementCount??0, physics:{colliders:sim.world.colliders.len(),bodies:sim.world.bodies.len()},pooledModels:importedScene?.pooledModelCount??0, retiredModels:importedScene?.retiredModelCount??0, retiredModelMB:+(importedScene?.retiredModelMB??0).toFixed(1), frameProfile:{...frameProfile,renderSections:{...render.profile}}, uvAnimators:importedScene?.uvAnimatorCount??0, modelBuild:{...modelBuildStats}, subsystemFaults:[...subsystemFaults].map(([message,count])=>({message,count})), visibleImportedInstances: importedScene?.visibleInstanceCount ?? 0, visibleImportedModels: importedScene?.visibleModels() ?? [], paused, terrainHold:terrainPause, nativeShadow: render.nativeShadow.snapshot(), nativeContactLighting: render.contactLighting ?? null, nativeCharacter: render.nativeCharacter?.snapshot() ?? null, deathRemaining: sim.deathRemaining, knockdown: sim.knockdown, stuckUnderCar:playerStuckUnderCar, playerCarHits:{...playerCarHits,push:{...sim.collisionPush},stuck:sim.playerStuck}, gameLogicState: gameLogic.state, fadeAlpha: cameraFade.value, restartPoints: {hospitals:nativeRestart.hospitals.length,police:nativeRestart.police.length}, player: { ...sim.player, position: { ...sim.player.position } },moneyDrops:moneyDrops.snapshot(),climb:sim.climb?{clip:sim.climb.anim?.clip??null,time:sim.climb.anim?.time??0,blend:sim.climb.anim?.blend??0,heightForAnim:sim.climb.heightForAnim,heightForPos:sim.climb.heightForPos,hold:{...sim.climb.hold}}:null,climbReady:!!sim.climbDurations,
       camera: { mode: render.distanceMode, distance: render.followDistance, far: render.camera.far, fog: render.scene.fog?.toJSON(), yaw: render.yaw, viewYaw: render.viewYaw, pitch: render.viewPitch, glance: render.glance, position: render.camera.position.toArray(), firstPerson: render.firstPerson??null, fov: render.fov, verticalFov: render.camera.fov, near: render.camera.near },
       movementSurfaceDefinitions:surfaceSprint?.size??0,surfaceSprintBlocked,
       audio: {...sound.state(),surfaceDefinitions:surfaceAudio?.byId.size??0,ambience:{track:ambience.trackId,status:ambience.status,volume:+ambience.volume.toFixed(2),zones:mission?.runtime.game.audioZones.activeIds??[]}}, timeMinutes: sim.timeMinutes, lighting: { area: render.lighting.area, sunMultiplier: render.lighting.sunLightMultiplier, night: render.lighting.night, imported: localLighting.name, weather: localLighting.weather, extraColour:{...localLighting.extraColour}, regionalModifiers:localLighting.modifierCount, native: localLighting.sample(sim.timeMinutes,render.camera.position) },
@@ -5185,6 +5242,90 @@ async function boot() {
   const redrawHeld=()=>{heldRedraws=HELD_REDRAWS;};
   for(const type of ['pointerdown','keydown','input','change','resize'] as const)window.addEventListener(type,redrawHeld,{capture:true,passive:true});
   canvas.addEventListener('webglcontextrestored',redrawHeld);
+  // Sample the player, current script help and scene eligibility together.
+  // Scripts can enter or release a scene on the same tick that changes the HUD.
+  function syncPlayerControls(){
+    // The on-foot key hints (jump, crouch, enter car) do not apply in a vehicle.
+    const inVehicle=remoteMode()||!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedPlane||fleet?.occupiedBoat||fleet?.occupiedBike||playerPassenger);
+    hud.element.classList.toggle('in-vehicle',inVehicle);
+    if(!touch)return;
+    const asked=hud.shownPrompts().flatMap(controlsNamedIn);
+    // Keep the captured Action button until release if FUDHLP3 expires mid-hold.
+    if(!inVehicle&&input.down('Tab')&&!playerControlsDisabled())asked.push('PED_ANSWER_PHONE');
+    const ride=inVehicle?playerRide():undefined;
+    // A cutscene, or a scripted scene the widescreen bars frame (the intro's ride, a mission's opening), leaves the
+    // player nothing to drive or walk: the controls give way, to Skip while it can be skipped (a cutscene, or a script
+    // with SKIP_CUTSCENE_START's label set). The script holding the player (SET_PLAYER_CONTROL off) does not clear
+    // them: a gym's machine, a dance or a shop reads the pad's buttons itself while it holds him ("Press SPRINT
+    // rapidly to begin to pedal"). Held, he cannot lean out for a drive-by, though.
+    const game=mission?.runtime.game,scene=!!game&&(game.cutscene.running||game.widescreenOn),held=scene||playerControlsDisabled();
+    // Wasted or busted, nothing CJ could do answers until he is back on his feet: the controls give way, as in a scene,
+    // to the screen's own message and its fade.
+    const out=sim.player.health<=0||law.arrested;
+    // A side-mission vehicle (a taxi, an ambulance, a police car...) puts up Mission, the port's mission start and cancel.
+    if(!playerPassenger){
+     let model=ride?.modelId;
+     if(model===undefined&&fleet)for(const train of fleet.trains)if(train.occupied){model=train.modelId;break;}
+     if(model!==undefined&&SIDE_MISSION_VEHICLES.has(model))asked.push('TOGGLE_SUBMISSIONS');
+    }
+    const read=scriptReads.update(button=>game?.pads.reads(0,button)??0,performance.now());
+    const menus=game?.menus;
+    const currentMenu=menus?.inUse[menus.currentMenuInUse]?menus.menus[menus.currentMenuInUse]:undefined;
+    const menuActions=touchMenuActions(currentMenu,read,playerControlsDisabled());
+    asked.push(...menuActions);
+    // On foot, the group's buttons as the port's widgets show them: Recruit while targeting a Families member who would
+    // join, else Follow and Stay while a crew listens (the help text names them only the first time).
+    if(!inVehicle&&!held&&!carEntry.active&&pedestrians&&!mission?.runtime.game.playerInfo.groupStuffDisabled){
+     const offer=pedestrians.groupOffer(groupTarget());
+     if(offer.recruit)asked.push('GANG_RECRUIT');else if(offer.crew){
+      if(mission?.playerGroup.acceptsOrder(true)!==false)asked.push('GROUP_CONTROL_FWD');
+      if(mission?.playerGroup.acceptsOrder(false)!==false)asked.push('GROUP_CONTROL_BWD');
+     }
+    }
+    // Yes and No (the port's REPLY_YES and _NO, "Positive talk" and "Negative talk"): a script's conversation waiting
+    // for an answer, or, on foot with Aim held, someone CJ could talk to.
+    if(!inVehicle&&!carEntry.active&&!playerControlsDisabled()&&(mission?.runtime.game.conversations.waitingForInput||!held&&input.down('MouseAim')&&!!pedestrians?.canTalk(talkTarget())))
+     asked.push('CONVERSATION_YES','CONVERSATION_NO');
+    // A script waiting on a pad button the controls show only on call puts its button up while it reads it, though the
+    // help names it only the first time (scriptButtons): the phone's Action for a call or camera.scm's picture, Enter at
+    // a machine or a blackjack table, the arrows for a gym machine's level or the roulette chip, Look back for a hoop.
+    if(!carEntry.active)asked.push(...touchActionsForReads(read,{inVehicle,menu:menuActions.length>0,asked,held:playerControlsDisabled()}));
+    // A plane with retracting gear puts up Gear in the air, and the Hydra VTOL.
+    {const plane=fleet?.controlledPlane;if(plane?.retractableGear&&!plane.grounded)asked.push('AIRCRAFT_GEAR');if(plane?.modelId===520)asked.push('AIRCRAFT_VTOL');}
+    // Flying, the look keys are the rudder the Yaw buttons already are, and help names them so. In a road vehicle with a
+    // drive-by to fire (the driver's SMG, or a passenger's seat), looking out of either side comes up.
+    {const flying=!!fleet?.controlledPlane,inv=weapons.inventory;
+     if(flying){for(let i=asked.length-1;i>=0;i--)if(asked[i]==='VEHICLE_LOOKLEFT'||asked[i]==='VEHICLE_LOOKRIGHT')asked.splice(i,1);}
+     else if(inVehicle&&!held&&mission?.runtime.game.playerInfo.canDoDriveBy!==false&&(playerPassenger||inv.inSlot(inv.slotOf(28))!==undefined))asked.push('VEHICLE_LOOKLEFT','VEHICLE_LOOKRIGHT');
+    }
+    touch.setVisible(!paused&&!loadingCheckpoint()&&!navigation?.open&&!arsenal.open&&!(gamepad.lastUsed>lastTouchAt));
+    touch.setPassenger(!!playerPassenger);touch.setPrompts(out?[]:asked);
+    if(fleet)fleet.trafficScale=touchPopulation();
+    const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.offersSceneSkip)
+     &&!iosCutsceneSkipBlocked(mission!.runtime.headName);
+    touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':render.firstPerson?'scope':sim.player.swimming?'swim':'foot');
+    // Enter shows only when it would do something, as the mobile ports' does: in a vehicle, with a jetpack on, on the
+    // way to a car's door, when a prompt asks for it, or beside a vehicle (the box the enter button searches; looked
+    // at a few times a second).
+    const enterRequested=inVehicle||sim.jetPack||carEntry.active||!!bikeApproach||asked.includes('VEHICLE_ENTER_EXIT');
+    if(!enterRequested)touchEnterTick++;
+    const nearbyBike=!inVehicle&&touchEnterTick%8===0?entryBike():undefined;
+    if(enterRequested)touchEnterNear=true;
+    else if(touchEnterTick%8===0){const p=sim.player.position,near=(q:{x:number;y:number;z:number})=>Math.abs(q.x-p.x)<10&&Math.abs(q.z-p.z)<10&&Math.abs(q.y-p.y)<5;
+     touchEnterNear=[...(fleet?.cars??[])].some(c=>c.consideredByPlayer!==false&&near(c.car.body.translation()))||[fleet?.nearestPlane(true),fleet?.nearestBoat(true),nearbyBike].some(v=>!!v&&v.distance()<10);}
+    // The enter widget's art (enterWidgetArt): the vehicle he sits in, else the nearest one the button would take.
+    if(touchEnterNear&&(inVehicle||touchEnterTick%8===0)){
+     let target:{modelId:number;hydraulics?:unknown}|undefined=ride,best=10;
+     if(!ride)for(const v of [...(fleet?.cars??[]),fleet?.nearestPlane(true),fleet?.nearestBoat(true),nearbyBike]){
+      if(!v||v.consideredByPlayer===false)continue;const d=v.distance();if(d<best){best=d;target=v;}}
+     touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,hydraulics:!!target.hydraulics},!ride,!!sim.jetPack));
+    }
+    // The Fire button is the attack widget, whose art goes by the weapon in hand (attackWidgetArt), not the HUD's icon.
+    touch.setAttackArt(attackWidgetArt(weapons.inventory.selected));
+    // Radio, while the vehicle has a radio to tune (a bicycle has none, CAERadioTrackManager's RADIO_DISABLED).
+    const loader=worldCar?.occupied?({530:'Lift',486:'Blade',443:'Ramp',406:'Tipper',524:'Drum',544:'Ladder'} as Record<number,string>)[worldCar.modelId]:undefined;touch.setCarGunLabel(loader??'Hydraulics');
+    touch.setOffered([...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
+  }
   function animate(now: number) {
     if (!alive) return;
     frame = requestAnimationFrame(animate);
@@ -5205,11 +5346,11 @@ async function boot() {
      if(screenAwake&&started&&!paused){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
       const idle=screenIdle({fingers:fingersDown,lastActivity:Math.max(lastTouchActivityAt,lastKeyAt,gamepad.lastUsed),now,scene,idleMs:screenIdleMs});
       if(idle!==screenIdled){screenIdled=idle;void screenAwake.hold(!idle);}}
-     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed);
-     if(padNames!==namingPad||flying!==namingFlying||jetpack!==namingJetpack||keys!==keysPlayed){
+     const keys=!!touch&&lastKeyboardAt>Math.max(lastTouchAt,gamepad.lastUsed),bicycle=!!touch&&offersBunnyHop();
+     if(padNames!==namingPad||flying!==namingFlying||bicycle!==namingBicycle||jetpack!==namingJetpack||keys!==keysPlayed){
       if(keys!==keysPlayed)touch?.setKeyboard(keys);
-      namingPad=padNames;namingFlying=flying;namingJetpack=jetpack;keysPlayed=keys;
-      setControlNaming({pad:padNames,flying,jetpack,keys});hud.refreshHelp();
+      namingPad=padNames;namingFlying=flying;namingBicycle=bicycle;namingJetpack=jetpack;keysPlayed=keys;
+      setControlNaming({pad:padNames,flying,bicycle,jetpack,keys});hud.refreshHelp();
      }
      if(pad.start)input.onPause();else if(pad.menuMove||pad.menuSelect)padMenu(pad.menuMove,pad.menuSelect);}
     if(loadingCheckpoint()&&!paused)input.clear();
@@ -5256,7 +5397,7 @@ async function boot() {
      if(enabled&&(forward||back)){
       const result=pedestrians!.groupControl(forward?'forward':'back',groupTarget(),!stuffDisabled);
       // Recruiting shows no text in the original; the recruit answers with a line.
-      if(result==='joined'){const p=sim.player.position;sound.nativeEngine?.speech('greet',{x:p.x,y:-p.z,z:p.y});}
+      if(result==='joined'&&mission?.pedSpeechAllowed()!==false){const p=sim.player.position;sound.nativeEngine?.speech('greet',{x:p.x,y:-p.z,z:p.y});}
      }
      // CPad::ConversationYesJustDown and ConversationNoJustDown (Y and N here): CJ says something positive or negative
      // to the ped he targets (with the aim button, the crosshair's ped or the nearest ahead; without it, the nearest
@@ -5265,7 +5406,7 @@ async function boot() {
      // A script's conversation waiting for an answer takes it first (CConversationForPed::Update reads the same pad).
      const answered=(yes||no)&&!playerControlsDisabled()&&!!mission?.runtime.game.conversations.answer(yes?'yes':'no');
      if(!answered&&(yes||no)&&!playerControlsDisabled()&&sim.player.health>0&&sim.knockdown===0&&pedestrians){
-      if(pedestrians.converse(yes?'yes':'no',talkTarget())!=='none'){const p=sim.player.position;sound.nativeEngine?.speech(yes?'greet':'threat',{x:p.x,y:-p.z,z:p.y},Math.abs(Math.floor(p.x*13-p.z*7)));}
+      if(pedestrians.converse(yes?'yes':'no',talkTarget())!=='none'&&mission?.pedSpeechAllowed()!==false){const p=sim.player.position;sound.nativeEngine?.speech(yes?'greet':'threat',{x:p.x,y:-p.z,z:p.y},Math.abs(Math.floor(p.x*13-p.z*7)));}
      }
     }
     // Vehicle radio tuning (N cycles the 11 stations while driving).
@@ -5321,7 +5462,7 @@ async function boot() {
       });
       // CTimer::m_FrameCounter's 30 fps game frames, from game time, so frame-counted waits (the car generators' 20-frame
       // start window, CAudioZones' 16-frame cadence) keep their length whatever the display rate.
-      const gameFrame=Math.floor(gameTimeExact*30/1000),newGameFrames=Math.min(6,Math.max(0,gameFrame-lastGameFrame));lastGameFrame=gameFrame;
+      const gameFrame=gameFrameCounter,newGameFrames=Math.min(6,Math.max(0,gameFrame-lastGameFrame));lastGameFrame=gameFrame;
       if(newGameFrames)guard('fleet.populationZone',()=>{
        fleet?.updatePopulationZone();
        const zones=mission?.runtime.game.zones;
@@ -5363,7 +5504,9 @@ async function boot() {
       if(planeExitReady)fleet!.occupiedPlane!.exitPending=false;
       if(passengerExitPending){const ride=playerPassenger;if(!ride)passengerExitPending=false;else if(ride.car.disposed){passengerExitPending=false;leavePassengerSeat();}else if(ride.car.canStepOut()?leavePassengerSeat(false,true):ride.car.canJumpOut()&&leavePassengerSeat(false,true,true))passengerExitPending=false;}
       // CPad::DisablePlayerControls (SET_PLAYER_CONTROL off): every pad query answers 0, the exit button included.
-      exitJustDown=!sim.climbing&&input.consume('KeyF')&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
+      // A ledge drop uses the held level below. Retire the press here so it cannot board a vehicle on landing.
+      const clickBeforeEntry=input.pressedBefore('MouseClick','KeyF');
+      exitJustDown=input.consume('KeyF')&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
       if(!sim.climbing&&(exitJustDown||planeExitReady)&&!law.arrested){
         // CTaskSimpleJetPack reads the exit-vehicle button itself, to drop the pack.
         if(sim.jetPack){/* the jetpack task owns the button */}
@@ -5400,6 +5543,7 @@ async function boot() {
         else if(fleet?.occupiedBike){const bike=fleet.occupiedBike;if(bikeMount.active){}else if(!bikeMount.ready(bike))bike.interact();else if(!bikeMount.dismount(bike))bikeMount.message=undefined;}
         else if(carEntry.seated)carEntry.exit();
         else if(carEntry.phase==='approach')carEntry.cancel();
+        else if(bikeApproach)bikeApproach=undefined;
         else if(!carEntry.active&&sim.player.health>0){
           // CPlayerInfo::FindClosestCarSectorList (unreversed): the cars in a 10-unit box around the player, each scored
           // by the reversed EvaluateCarPosition, (1 - |angle off the player's facing| / 2π) × (10 - distance); the best
@@ -5407,23 +5551,20 @@ async function boot() {
           const p=sim.player.position,carScore=(c:{car:{body:{translation():{x:number;z:number}}};distance():number})=>{const q=c.car.body.translation();return evaluateCarPosition(sim.player.heading,Math.atan2(q.x-p.x,q.z-p.z),c.distance());};
           const car=[...(fleet?.cars??[])].filter(c=>{const q=c.car.body.translation();return c.consideredByPlayer!==false&&Math.abs(q.x-p.x)<10&&Math.abs(q.z-p.z)<10&&Math.abs(q.y-p.y)<5;}).sort((a,b)=>carScore(b)-carScore(a))[0];
           const boat=fleet?.nearestBoat(true);
-          // A bike a script ped rides (INTRO1's homies' BMXs, parked 2.5 units from CJ's) has its driver seat taken; the
-          // nearest free one is the one to board.
-          const scriptRidden=(b:import('./simulation/WorldBike').WorldBike)=>{const handle=mission?.vehicles.handleOf(b);return handle!==undefined&&!!mission?.peds.seatTaken(handle,'driver');};
-          const bike=fleet?.nearestBike(true,scriptRidden);
+          const bike=entryBike();
           if(plane&&(!car||plane.distance()<car.distance())&&(!boat||plane.distance()<boat.distance())&&(!bike||plane.distance()<bike.distance())&&plane.distance()<10){
-           // Planes, boats and bikes board without an approach to hold, so a press while the knockdown's fall and get-up
+           // The plane and boat board immediately, so a press while the knockdown's fall and get-up
            // own CJ boards nothing (a car's approach waits for the get-up instead).
            if(sim.knockdown===0&&!plane.enterCheck()){const steps=planeSteps(plane,'getin');if(steps){installPlaneSteps(steps);plane.beginEnter(steps);}else plane.finishEnter();}
           }
           else if(boat&&(!car||boat.distance()<car.distance())&&(!bike||boat.distance()<bike.distance())&&boat.distance()<10){if(sim.knockdown===0)boat.interact();}
           else if(bike&&(!car||bike.distance()<car.distance())&&bike.distance()<10){
-            // Out of boarding reach, CJ walks up to it first; within it, on he gets.
-            if(sim.knockdown>0||bikeMount.active){}
-            else if(bike.distance()>bikeReach(bike)){if(!bikeTooFastToBoard(bike)&&!bike.wrecked)bikeApproach={bike,time:0,best:Infinity,stall:0};}
-            else boardBike(bike);
+            if(sim.knockdown===0)bikeApproach=BikeApproach.start(bike,bikeMount,bikeEntryBlocked);
           }
           else if(car)carEntry.enter(car);
+          // An earlier camera click can still be queued when the walk starts.
+          // Only a subsequent click should interrupt the approach.
+          if(clickBeforeEntry&&(bikeApproach||carEntry.active))input.consume('MouseClick');
         }
         }
       }
@@ -5460,18 +5601,18 @@ async function boot() {
       }
       if(!scriptAim)aimCameraPrepared=render.prepareAimCamera(dt,input,elapsed);
       stepSnapShot(dt);
-      alpha = clock.advance(savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale(), step => {
+      alpha = clock.advance(savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale(), (step,endMs,endFrame) => {
+        const gameFrameDue=endFrame!==gameFrameCounter;
         sim.beginPlayerBreathFrame(step);
         if(walkDemo&&importedScene){
           if(!weatherStarted){weatherStarted=true;weather.setAppropriateNow(sim.player.position.x,-sim.player.position.z);}
           const today=((sim.timeMinutes%1440)+1440)%1440,angle=today*Math.PI/720,sun=[.7+Math.sin(angle),-.7,.2-Math.cos(angle)],camera=render.camera.position;
           // CGame::Process calls CWeather::Update once a frame: at the PC frame limiter's 30 fps, with CTimer's 50/30
           // step and m_FrameCounter counting those frames (its lightning odds are per call).
-          for(weatherClock+=step;weatherClock>=1/30;weatherClock-=1/30){
-            weatherFrame++;
+          if(gameFrameDue){
             const tunnelForward=cullZones.camTunnelLighting?render.camera.getWorldDirection(weatherCameraForward):undefined;
             if(tunnelForward)tunnelForward.y=-tunnelForward.z;
-            weather.update({clock:{hours:Math.floor(today/60),minutes:Math.floor(today%60),seconds:Math.floor(today%1*60)},timeMs:Math.floor(gameTimeExact+step*1000),frame:weatherFrame,timeStep:50/30,camera:{x:camera.x,y:-camera.z,z:camera.y},sunZ:sun[2]/Math.hypot(...sun),noRain:cullNoRain(),tunnelForward});
+            weather.update({clock:{hours:Math.floor(today/60),minutes:Math.floor(today%60),seconds:Math.floor(today%1*60)},timeMs:Math.floor(endMs),frame:endFrame,timeStep:50/30,camera:{x:camera.x,y:-camera.z,z:camera.y},sunZ:sun[2]/Math.hypot(...sun),noRain:cullNoRain(),tunnelForward});
             const sideLook=render.bumperView&&!render.fixedCamera&&render.glance!=='none';
             const ride=sideLook?playerRide():undefined,covered=ride&&(isScriptCar(ride)?ride.car.hasRoof:(ride.modelFlags&MODEL_FLAG.convertible)===0);
             worldFx.weather(weather,cullNoRain()||(mission?.runtime.game.currentArea??0)!==0||playerAreaCode!==0||!!covered);
@@ -5493,8 +5634,7 @@ async function boot() {
         // StreamParachuteWeapon while in a plane or helicopter, and GivePlayerParachute as the player leaves it.
         // The parachute timer and CStats' counters step once per game frame (30 fps), each truncating its frame's
         // milliseconds to 33 as CTimer::GetTimeStepInMS does; per 60 Hz step they lost 4%.
-        statFrameClock+=step;const statFrameDue=statFrameClock>=1/30;if(statFrameDue)statFrameClock-=1/30;
-        if(statFrameDue){
+        if(gameFrameDue){
          // CPad samples horn history once a game frame. The vehicle updates the siren traffic reads before audio service.
          const hornVehicle=(worldCar?.occupied?worldCar:fleet?.occupied)??fleet?.occupiedBike;
          const canUseHorn=!!hornVehicle&&!playerControlsDisabled();
@@ -5504,7 +5644,7 @@ async function boot() {
         }
         // CPlayerInfo::Process's two-wheel, wheelie and stoppie counters, once a game frame. A quad is CAutomobile there
         // (its two axles here stand in for the four lines); the port's boats, planes and helicopters count as other.
-        if(statFrameDue&&mission){
+        if(gameFrameDue&&mission){
          const car=worldCar?.occupied?worldCar:fleet?.occupied,bike=fleet?.occupiedBike,frame=1/30;
          const moved=(v:{x:number;y:number;z:number})=>Math.hypot(v.x,v.y,v.z)*frame;
          mission.runtime.game.wheelStats.process({timeStep:50*frame,vehicle:car?{kind:'car',compression:car.suspensionCompression,contactWheels:car.wheelsOnGround,
@@ -5514,7 +5654,7 @@ async function boot() {
            :{kind:'bike' as const,ratios,damageIntensity:0,movingSpeed};})()
           :fleet?.occupiedBoat||fleet?.occupiedPlane?{kind:'other'}:undefined});
         }
-        {const plane=playerAircraft();if(statFrameDue)parachuteTimer.step(1000/30,plane?{heightOverGround:plane.altitude}:undefined);
+        {const plane=playerAircraft();if(gameFrameDue)parachuteTimer.step(1000/30,plane?{heightOverGround:plane.altitude}:undefined);
          // GivePlayerParachute: GiveWeapon(PARACHUTE, 1, true) and SetSavedWeapon(PARACHUTE), so ReplaceWeaponWhenExitingVehicle
          // hands the parachute back rather than whatever was held before boarding.
          if(inAircraft&&!plane&&parachuteTimer.wantsParachute&&sim.player.health>0&&weapons.inventory.give(WEAPON_PARACHUTE,1)){weapons.inventory.select(WEAPON_PARACHUTE);if(driverSavedWeapon!==undefined)driverSavedWeapon=WEAPON_PARACHUTE;void weaponView.equip(WEAPON_PARACHUTE);}
@@ -5522,10 +5662,10 @@ async function boot() {
         {const game=mission?.runtime.game;
          if(game&&statReactions&&sim.player.health>0){
           const bike=fleet?.occupiedBike,onFoot=!worldCar?.occupied&&!fleet?.occupied&&!bike&&!fleet?.occupiedBoat&&!fleet?.occupiedPlane&&!playerPassenger;
-          if(statFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='sprint')statReactions.sprinting(1000/30);
-          else if(statFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
+          if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='sprint')statReactions.sprinting(1000/30);
+          else if(gameFrameDue&&onFoot&&!sim.player.swimming&&sim.footMove==='run')statReactions.running(1000/30);
           // CBike counts four wheel contact points; the quad's native appearance routes to automobile driving skill.
-          if(statFrameDue&&motorbikeTraining&&bike?.motorbike&&!bike.quad){
+          if(gameFrameDue&&motorbikeTraining&&bike?.motorbike&&!bike.quad){
            const v=bike.body.linvel(),f=Math.fround,velocity:[number,number,number]=[f(v.x/50),f(-v.z/50),f(v.y/50)];
            // The captured CPlayerInfo dispatch skips exact zero native squared speed.
            if(motorbikeTrainingMoving(velocity)){
@@ -5535,7 +5675,7 @@ async function boot() {
            }
           }
           const car=worldCar?.occupied?worldCar:fleet?.occupied,quad=bike?.quad?bike:undefined;
-          if(statFrameDue&&drivingTraining&&!law.arrested&&(car||quad)){
+          if(gameFrameDue&&drivingTraining&&!law.arrested&&(car||quad)){
            const v=(car?car.car.body:quad!.body).linvel(),f=Math.fround,velocity:[number,number,number]=[f(v.x/50),f(-v.z/50),f(v.y/50)];
            // The selected CPlayerInfo caller skips zero native squared speed; partial work pauses in a stopped car.
            if(f(f(f(velocity[0]*velocity[0])+f(velocity[1]*velocity[1]))+f(velocity[2]*velocity[2]))>0){
@@ -5546,25 +5686,21 @@ async function boot() {
            }
           }
          }
-         if(game&&sim.player.health>0)hunger.update(Math.floor(sim.timeMinutes/60)%24,cheats.isActive('neverHungry'),playerControlsDisabled()||game.widescreenOn||!!navigation?.open||arsenal.open||game.cutscene.running||!!playerAttached,{
+         if(game&&sim.player.health>0)hunger.update(Math.floor(sim.timeMinutes/60)%24,cheats.isActive('neverHungry'),playerControlsDisabled()||game.menus.numInUse>0||remoteMode()||game.widescreenOn||!!navigation?.open||arsenal.open||game.cutscene.running||!!playerAttached,{
           fat:()=>game.stats.get(21),muscle:()=>game.stats.get(23),decrementFat:v=>{game.stats.decrement(21,v);displayStatUpdate(false,21,v);},decrementMuscle:v=>{game.stats.decrement(23,v);displayStatUpdate(false,23,v);},
           hurt:v=>{sim.player.health-=v;},rumble:()=>{game.pads.startShake(0,400,110,0,gameTimeMs);},helpMessage:()=>hud.help(gxtHudText(gxtText('NOTEAT',"You're hungry. Eat something to keep your strength up."))),
          });}
         // CTimer game time drives the native hold, fade and respawn sequence.
         // CTimer::m_snTimeInMilliseconds: whole milliseconds of the time played. Flooring each 60 Hz step lost 4%.
         scriptQuaternionMatrices=undefined;
-        previousGameTimeMs=gameTimeMs;gameTimeExact+=step*1000;gameTimeMs=Math.floor(gameTimeExact);
+        previousGameTimeMs=gameTimeMs;gameTimeExact=endMs;gameTimeMs=Math.floor(endMs);gameFrameCounter=endFrame;
         // CEntity::PreRender: every animated material adds this step's seconds (MaterialUpdateUVAnimCB).
         importedScene?.advanceUvAnimations(step);
         cameraFade.process(step);sound.setFaderScalingFactor(cameraFade.faderScalingFactor);
         gameLogic.update(gameTimeMs,previousGameTimeMs,gameLogicWorld,cityUnlocked(),nativeLevelAt);
-        // CGameLogic::Update then UpdateSkip, with the D-pad right's edge for this frame; CHud::DrawTripSkip while a skip
-        // can be taken (SKIP_1's help the first time it shows).
+        // CGameLogic::Update then UpdateSkip, with the D-pad right's edge for this frame.
         {const down=!!mission&&mission.runtime.game.pads.pads[0].dpadRight>0;skipButtonPressed=down&&!skipButtonDown;skipButtonDown=down;}
         gameLogic.updateSkip(gameTimeMs,skipWorld);
-        {const canSkip=gameLogic.skipCanBeActivated(skipWorld);
-         if(canSkip&&!tripSkipHelpShown){tripSkipHelpShown=true;hud.help(()=>gxtHudText(gxtText('SKIP_1','')),5000);}else if(!canSkip)tripSkipHelpShown=false;
-         hud.tripSkip(canSkip,canSkip?gxtHudText(gxtText('FEC_TSK','TRIP SKIP')):'');}
         applyPlayerDamageEvents();
         const entryBusy=[...(fleet?.planes??[])].some(p=>p.entryBusy);
         const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!entryBusy&&!bikeMount.active&&(!carEntry.active||carEntry.phase==='approach');
@@ -5768,8 +5904,8 @@ async function boot() {
         weaveSamples=roadHazardSamples=pedTrafficSamples=undefined;
         // CWorld::Process distributes queued global events before the next entity update.
         guard('vehicleIgnition',deliverVehicleIgnitions);
-        guard('traffic.beforeStep',()=>traffic?.beforeStep(step,gameTimeMs));
-        guard('scriptCars.step',()=>{if(statFrameDue)stepDriveScans();scriptCars.step(step,sim.player.position,gameTimeMs);if(mission)scriptCars.pathAreas(sim.player.position);});
+        guard('traffic.beforeStep',()=>traffic?.beforeStep(step,gameTimeMs,gameFrameCounter));
+        guard('scriptCars.step',()=>{if(gameFrameDue)stepDriveScans();scriptCars.step(step,sim.player.position,gameTimeMs);if(mission)scriptCars.pathAreas(sim.player.position);});
         guard('searchlights',()=>{searchlightBeams=mission?mission.stepSearchlights(step*30,searchlightLineOfSight):[];});guard('police.beforeStep',()=>police?.beforeStep(step,worldCar?.occupied&&!worldCar.disposed?worldCar:undefined,gameTimeMs,playerPassenger?.car));guard('emergency.update',()=>emergency?.update(step));guard('driveby.beforeStep',()=>driveby?.beforeStep(step,worldCar?.occupied?worldCar:undefined));
         guard('groupDriveBys',()=>groupThreatDriveBys(step));
         guard('riderThreats',riderThreatDriveBys);
@@ -5830,6 +5966,7 @@ async function boot() {
           // The touch settings' Auto climb (the port's MOB_ATC, on by default): its check is the pad's left stick pushed
           // forward past half (LeftStickY under -64), the touch stick or a played pad's.
           autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.down('KeyF')&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
+          interactionPedBodies:controlsOff&&mission?.runtime.game.miniGameInProgress?pedestrians?.bodyHandles:undefined,
           meleeFacing:canFireOnFoot&&!controlsOff&&!gettingHit?weapons.meleeFacing(aimAssistHandle):undefined };
         // The renderer also uses fixed transforms for attached and fly-by cameras. SetRealMoveAnim's
         // 0.7 sprint override belongs only to the active native MODE_FIXED, including a stunt camera.
@@ -5843,7 +5980,7 @@ async function boot() {
           // CEventDamage::AffectsPed turns WEAPON_DROWNING away from a ped that does not drown.
           if(splash.damage>0&&sim.playerDrownsInWater)sim.damagePlayer(splash.damage,true,{weapon:WEAPON.drowning});
           // ProcessSwimAnims trains moving surface swimmers and underwater swimmers, once a game frame.
-          if(statFrameDue&&sim.player.health>0&&swimTrainingActive(sim.player.swimming,sim.player.swimBlend,sim.player.swimState))statReactions?.swimming(50/30,sim.player.swimState===SWIM.underwaterSprinting,sim.player.swimState===SWIM.sprinting);
+          if(gameFrameDue&&sim.player.health>0&&swimTrainingActive(sim.player.swimming,sim.player.swimBlend,sim.player.swimState))statReactions?.swimming(50/30,sim.player.swimState===SWIM.underwaterSprinting,sim.player.swimState===SWIM.sprinting);
           controls={...controls,swimWater,jump:sim.player.swimming?false:controls.jump};
           swimJumpoutSeconds=sim.player.swimming&&sim.player.swimState===SWIM.backToSurface?(swimJumpoutSeconds??0)+step:undefined;
         }
@@ -5854,13 +5991,10 @@ async function boot() {
         // The walk up to a bike the enter button chose from further off than the boarding reach, as the go-to-door
         // part of CTaskComplexEnterCar brings CJ to a car. Steering away, jumping or firing gives it up.
         if(bikeApproach){
-          const a=bikeApproach,b=a.bike,p=sim.player.position,t=b.body.translation(),dx=t.x-p.x,dz=t.z-p.z,d=Math.hypot(dx,dz);
-          const c=Math.cos(controls.cameraYaw),s=Math.sin(controls.cameraYaw),inX=axes.x*c-axes.y*s,inZ=-axes.x*s-axes.y*c;
-          a.time+=step;if(d<a.best-.05){a.best=d;a.stall=0;}else a.stall+=step;
-          if(b.disposed||b.occupied||!onFoot||carEntry.active||bikeMount.active||sim.knockdown>0||sim.player.health<=0||law.arrested||a.time>10||d>12||controls.jump||firing||Math.hypot(inX,inZ)>.1&&inX*dx+inZ*dz<0)bikeApproach=undefined;
-          // Beside it, or held up against it (a wall, the bike's own frame) within reach: on.
-          else if(d<=BIKE_APPROACH_BOARD||a.stall>.8&&d<=bikeReach(b)){bikeApproach=undefined;boardBike(b);}
-          else{const ax=dx/d,az=dz/d;controls={...controls,x:ax*c-az*s,y:-ax*s-az*c,walk:d<2.5,sprint:false,jump:false,facing:undefined};}
+          const move=onFoot&&!carEntry.active&&sim.knockdown===0&&sim.player.health>0&&!law.arrested&&!controls.jump&&!firing
+            ?bikeApproach.step(step,sim.player.position,{x:axes.x,y:axes.y,cameraYaw:controls.cameraYaw}):undefined;
+          if(move)controls={...controls,...move,sprint:false,jump:false,facing:undefined};
+          else bikeApproach=undefined;
         }
         if(carEntry.active&&(sim.player.health<=0||law.arrested&&!carEntry.seated))carEntry.abandon();
         for(const pl of fleet?.planes??[])if(pl.entry&&(sim.player.health<=0||law.arrested))pl.cancelEntry();
@@ -5974,9 +6108,10 @@ async function boot() {
         }
         for(const plane of fleet?.planes??[])if(plane.entry&&advancePlaneEntry(plane.entry,step)){const {phase,foot}=plane.entry;plane.entry=undefined;if(phase==='getin')plane.finishEnter();else plane.finishExit(foot);}
         const canDriveBoatOrBike=!controlsOff&&!law.arrested&&sim.player.health>0&&!remoteMode();
-        const pedals=canDriveBoatOrBike&&(fleet?.occupiedBoat||fleet?.occupiedBike)?input.vehiclePedals():undefined;
+        const cycling=fleet?.occupiedBike&&!fleet.occupiedBike.motorbike?input.bicycleControls():undefined;
+        const pedals=canDriveBoatOrBike&&(fleet?.occupiedBoat||fleet?.occupiedBike)?cycling?.pedals??input.vehiclePedals():undefined;
         const boatOrBikeInput=pedals?{throttle:pedals.accelerate-pedals.reverse,steer:steerAxes.x,brake:input.down('Space'),pedals}:undefined;
-        const acceleratePressed=input.consume('KeyW'),upPressed=input.consume('ArrowUp');
+        const acceleratePressed=input.consume('KeyW');
         for(const boat of fleet?.boats??[])boat.beforeStep(step,boat.occupied?boatOrBikeInput:undefined,render.camera.position);
         // ProcessDrivingAnims in a boat: the DRIVE_BOAT set, or a car's in a boat its driver sits in, steering and looking back.
         {const boat=fleet?.occupiedBoat;if(boat)boat.driving.step(step,{steer:boat.steerAngle,reversing:boat.gasPedal<0&&!(boat.modelFlags&MODEL_FLAG.low),idleFull:true,ride:boatRideAnims(boat,carEntry.drivingSkill),duration:name=>carEntry.clips.ped(name)?.duration});}
@@ -5990,15 +6125,14 @@ async function boot() {
          const held=!boatOrBikeInput||bikeMount.active&&bikeMount.bike===bike;
          // INTRO's bicycle help names Accelerate. Its digital buttons also feed the sprint controller, including
          // Cross and touch Gas which both emit KeyW. Shift remains an alternate way to pedal on a keyboard.
-         const arrowPedal=!input.activeStick&&input.tilt===undefined;
-         const pedalHeld=!bike.motorbike&&(input.down('KeyW')||arrowPedal&&input.down('ArrowUp'));
-         const pedalPressed=!bike.motorbike&&(acceleratePressed||arrowPedal&&upPressed);
+         const pedalHeld=!bike.motorbike&&input.down('KeyW');
+         const pedalPressed=!bike.motorbike&&acceleratePressed;
          bike.beforeStep(step,held?{throttle:0,steer:0,brake:true,disabled:!canDriveBoatOrBike,driveBy:bikeDriveBy}
-          :{...boatOrBikeInput,hop:carPad.carGun,sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources);
+          :{...boatOrBikeInput,leanForward:cycling?.lean,hop:carPad.carGun,sprint:controls.sprint||pedalHeld,sprintJustPressed:controls.sprintJustPressed||pedalPressed,sprintDisabled:controls.playerSprintDisabled,driveBy:bikeDriveBy},importedScene?.sources);
         }
         // CBmx::ProcessAI calls cycling immediately after its player pedal/boost decision. Preserve that frame's
         // gas and pre-integration velocity, and native 30-Hz counter scheduling shared by other training tasks.
-        if(statFrameDue&&cyclingTraining&&mission){
+        if(gameFrameDue&&cyclingTraining&&mission){
          const bike=fleet?.occupiedBike,frame=bike?.playerCyclingFrame;
          if(bike&&frame){const contacts=bike.wheelContacts(),game=mission.runtime.game;
           const result=cyclingTraining.step(50/30,{...frame,contactWheels:bikeContactPointCount(contacts.front,contacts.rear),skill:progression.cyclingSkill},game.stats,game.showUpdateStats);
@@ -6015,18 +6149,7 @@ async function boot() {
         if(riding){
           const view=render.nativeCharacter,animation=playerTasks.animation;
           if(view&&animation!==undefined&&view.reactionName===animation)view.stepReaction(step);
-          // CPlayerPed::ProcessControl: in any vehicle but a CBmx (the BMX, Chopper and Mountain Bike), sprint energy
-          // recovers as standing still.
-          if(!BMX_MODELS.has(fleet?.occupiedBike?.modelId??-1))sim.handlePlayerSprintEnergy(step);
-          sim.stepWorld();sim.advanceClock(step*sim.clockRate());
-          sim.advancePlayerDeath(step,()=>{
-            carEntry.abandon();bikeMount.abandon();
-            if(worldCar)worldCar.occupied=false;
-            for(const car of fleet?.cars??[])car.occupied=false;
-            for(const plane of fleet?.planes??[]){if(plane.occupied){plane.occupied=false;plane.throttle=0;}}
-            for(const boat of fleet?.boats??[]){if(boat.occupied){boat.occupied=false;boat.throttle=0;}}
-            for(const bike of fleet?.bikes??[])bike.occupied=false;
-          });
+          sim.stepRiding(step,BMX_MODELS.has(fleet?.occupiedBike?.modelId??-1),releaseRideForRecovery);
         }
         else if(carEntry.rolling||bikeMount.rolling){
           const rollMotion=sim.playerInAir?undefined:(carEntry.rolling?entryMotion:bikeMotion)??{x:0,z:0};
@@ -6159,7 +6282,7 @@ async function boot() {
           const p=sim.player.position;
           // CPlayerPed::CanPlayerStartMission: in control, no attack task, alive. Vehicles are not teleported yet.
           // CPlayerPed::CanPlayerStartMission also wants GAME_STATE_PLAYING and no script-given primary task.
-          const canStart=onFoot&&sim.player.health>0&&!law.arrested&&!sim.climbing&&sim.player.grounded&&!weapons.aiming&&!sim.player.swimming&&sim.knockdown===0&&sim.deathRemaining===0&&gameLogic.state===0&&!playerTasks.active;
+          const canStart=onFoot&&playerInControlForMission()&&!sim.climbing&&sim.player.grounded&&!weapons.aiming&&!sim.player.swimming&&gameLogic.state===0&&!playerTasks.active;
           entryExits.update({position:[p.x,-p.z,p.y+1],vehicle:onFoot?undefined:{type:'other',big:false},canStartMission:canStart},Math.floor(sim.timeMinutes/60)%24,playerControlsDisabled());
          }
         }
@@ -6169,7 +6292,7 @@ async function boot() {
         // CTaskComplexEnterCarAsDriver (the walk to the door included, and a bike's mount) or the mobile phone.
         const passenger=playerPassenger?.car,driven=worldCar?.occupied?worldCar:fleet?.occupied??(isScriptCar(passenger)?passenger:undefined),ridden=fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane??(passenger instanceof WorldPlane||isScriptBike(passenger)?passenger:undefined);
         const pickupsBusy=loadingCheckpoint()||carEntry.entering||!!bikeApproach||bikeMount.phase==='pickUp'||bikeMount.phase==='mount'||!!phones.get('player')?.active;
-        pickups.step(step,driven?(point,radius)=>driven.sphereTouches(point,radius):ridden?(point,radius)=>!!ridden.assets.collision&&sphereTouchingVehicle(ridden.body,ridden.assets.collision.bounds,point,radius):undefined,Math.floor(gameTimeExact*30/1000),!pickupsBusy);
+        pickups.step(step,driven?(point,radius)=>driven.sphereTouches(point,radius):ridden?(point,radius)=>!!ridden.assets.collision&&sphereTouchingVehicle(ridden.body,ridden.assets.collision.bounds,point,radius):undefined,gameFrameCounter,!pickupsBusy);
         if(!loadingCheckpoint())progression.tick(step);
         const onFootDrops=!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!pickupsBusy&&!carEntry.active&&!bikeMount.active;
         const cash=moneyDrops.step(step,{position:sim.player.position,alive:sim.player.health>0,onFoot:onFootDrops});
@@ -6225,6 +6348,8 @@ async function boot() {
     const drivenVehicle=occupiedCar??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
     render.contactVehicle=playerPassenger?.car??drivenVehicle;
     render.vehicleView=!!render.contactVehicle;
+    render.bikeView=!!fleet?.occupiedBike;
+    render.mountHeading=bikeMount.phase==='mount'?bikeMount.bike?.heading():undefined;
     {
       const p=sim.player,water=render.lighting.water.levels?.level(p.position.x,-p.position.z,p.position.y),entering=carEntry.active&&['approach','align','locked','open','pullout','getIn','closeInside','shuffle'].includes(carEntry.phase!);
       const inCar=!!worldCar?.occupied||!!fleet?.occupiedPlane||!!fleet?.occupiedBoat||carEntry.seated||carEntry.phase==='waitSlow'||carEntry.phase==='getOut';
@@ -6277,7 +6402,7 @@ async function boot() {
       else render.bumper=undefined;
       const selected=car??bike??boat,bumper=render.bumper;
       if(selected&&bumper){
-        const body=car?car.car.body:(bike??boat)!.body,type=boat?5:bike&&!bike.quad?9:0,appearance=type===5?4:type===9?2:1;
+        const body=car?car.car.body:(bike??boat)!.body,type=boat?5:bike?.isBike?9:0,appearance=type===5?4:type===9?2:1;
         bumper.upZ=nativeMatrixOf(body.rotation(),body.translation()).up[2];
         bumper.viewForCamera=(look,source)=>{
           const neck=boat&&render.nativeCharacter?.inVehiclePose&&render.vehiclePose?.frame.vehicle===boat.root?render.nativeCharacter.bonePosition(4,scratchSpine):undefined;
@@ -6285,76 +6410,6 @@ async function boot() {
           const point=(v:readonly number[])=>({x:v[0],y:v[2],z:-v[1]});return {source:point(result.source),front:point(result.front),up:point(result.up),near:result.near};
         };
       }
-    }
-    // The on-foot key hints (jump, crouch, enter car) do not apply in a vehicle.
-    hud.element.classList.toggle('in-vehicle',remoteMode()||!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedPlane||fleet?.occupiedBoat||fleet?.occupiedBike||playerPassenger));
-    if(touch){
-     const asked=hud.shownPrompts().flatMap(controlsNamedIn),inVehicle=hud.element.classList.contains('in-vehicle');
-     const ride=inVehicle?playerRide():undefined;
-     // A cutscene, or a scripted scene the widescreen bars frame (the intro's ride, a mission's opening), leaves the
-     // player nothing to drive or walk: the controls give way, to Skip while it can be skipped (a cutscene, or a script
-     // with SKIP_CUTSCENE_START's label set). The script holding the player (SET_PLAYER_CONTROL off) does not clear
-     // them: a gym's machine, a dance or a shop reads the pad's buttons itself while it holds him ("Press SPRINT
-     // rapidly to begin to pedal"). Held, he cannot lean out for a drive-by, though.
-     const game=mission?.runtime.game,scene=!!game&&(game.cutscene.running||game.widescreenOn),held=scene||playerControlsDisabled();
-     // Wasted or busted, nothing CJ could do answers until he is back on his feet: the controls give way, as in a scene,
-     // to the screen's own message and its fade.
-     const out=sim.player.health<=0||law.arrested;
-     // A side-mission vehicle (a taxi, an ambulance, a police car...) puts up Mission, the port's mission start and cancel.
-     if(!playerPassenger){
-      let model=ride?.modelId;
-      if(model===undefined&&fleet)for(const train of fleet.trains)if(train.occupied){model=train.modelId;break;}
-      if(model!==undefined&&SIDE_MISSION_VEHICLES.has(model))asked.push('TOGGLE_SUBMISSIONS');
-     }
-     // An interactive script menu up puts up its arrows, Select and Back (a grid of car colours left and right too).
-     {const menus=mission?.runtime.game.menus,current=menus?.numInUse&&menus.inUse[menus.currentMenuInUse]?menus.menus[menus.currentMenuInUse]:undefined;
-      if(current?.interactive[0])asked.push('MENU_UP','MENU_DOWN',...current.type===1?['MENU_LEFT','MENU_RIGHT']:[],'MENU_BACK','MENU_SELECT');}
-     // On foot, the group's buttons as the port's widgets show them: Recruit while targeting a Families member who would
-     // join, else Follow and Stay while a crew listens (the help text names them only the first time).
-     if(!inVehicle&&!held&&!carEntry.active&&pedestrians&&!mission?.runtime.game.playerInfo.groupStuffDisabled){
-      const offer=pedestrians.groupOffer(groupTarget());
-      if(offer.recruit)asked.push('GANG_RECRUIT');else if(offer.crew)asked.push('GROUP_CONTROL_FWD','GROUP_CONTROL_BWD');
-     }
-     // Yes and No (the port's REPLY_YES and _NO, "Positive talk" and "Negative talk"): a script's conversation waiting
-     // for an answer, or, on foot with Aim held, someone CJ could talk to.
-     if(!inVehicle&&!carEntry.active&&!playerControlsDisabled()&&(mission?.runtime.game.conversations.waitingForInput||!held&&input.down('MouseAim')&&!!pedestrians?.canTalk(talkTarget())))
-      asked.push('CONVERSATION_YES','CONVERSATION_NO');
-     // A script waiting on a pad button the controls show only on call puts its button up while it reads it, though the
-     // help names it only the first time (scriptButtons): the phone's Action for a call or camera.scm's picture, Enter at
-     // a machine or a blackjack table, the arrows for a gym machine's level or the roulette chip, Look back for a hoop.
-     {const read=scriptReads.update(button=>mission?.runtime.game.pads.reads(0,button)??0,performance.now());
-      if(!carEntry.active)asked.push(...touchActionsForReads(read,{inVehicle,menu:asked.includes('MENU_SELECT'),asked,held:playerControlsDisabled()}));}
-     // A plane with retracting gear puts up Gear in the air, and the Hydra VTOL.
-     {const plane=fleet?.controlledPlane;if(plane?.retractableGear&&!plane.grounded)asked.push('AIRCRAFT_GEAR');if(plane?.modelId===520)asked.push('AIRCRAFT_VTOL');}
-     // Flying, the look keys are the rudder the Yaw buttons already are, and help names them so. In a road vehicle with a
-     // drive-by to fire (the driver's SMG, or a passenger's seat), looking out of either side comes up.
-     {const flying=!!fleet?.controlledPlane,inv=weapons.inventory;
-      if(flying){for(let i=asked.length-1;i>=0;i--)if(asked[i]==='VEHICLE_LOOKLEFT'||asked[i]==='VEHICLE_LOOKRIGHT')asked.splice(i,1);}
-      else if(inVehicle&&!held&&mission?.runtime.game.playerInfo.canDoDriveBy!==false&&(playerPassenger||inv.inSlot(inv.slotOf(28))!==undefined))asked.push('VEHICLE_LOOKLEFT','VEHICLE_LOOKRIGHT');
-     }
-     touch.setVisible(!paused&&!loadingCheckpoint()&&!navigation?.open&&!arsenal.open&&!(gamepad.lastUsed>lastTouchAt));
-     touch.setPassenger(!!playerPassenger);touch.setPrompts(out?[]:asked);
-     if(fleet)fleet.trafficScale=touchPopulation();
-     const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.active.some(slot=>slot.thread.sceneSkipIp!==undefined));
-     touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':render.firstPerson?'scope':sim.player.swimming?'swim':'foot');
-     // Enter shows only when it would do something, as the mobile ports' does: in a vehicle, with a jetpack on, on the
-     // way to a car's door, when a prompt asks for it, or beside a vehicle (the box the enter button searches; looked
-     // at a few times a second).
-     if(inVehicle||sim.jetPack||carEntry.active||asked.includes('VEHICLE_ENTER_EXIT'))touchEnterNear=true;
-     else if(++touchEnterTick%8===0){const p=sim.player.position,near=(q:{x:number;y:number;z:number})=>Math.abs(q.x-p.x)<10&&Math.abs(q.z-p.z)<10&&Math.abs(q.y-p.y)<5;
-      touchEnterNear=[...(fleet?.cars??[])].some(c=>c.consideredByPlayer!==false&&near(c.car.body.translation()))||[fleet?.nearestPlane(true),fleet?.nearestBoat(true),fleet?.nearestBike(true)].some(v=>!!v&&v.distance()<10);}
-     // The enter widget's art (enterWidgetArt): the vehicle he sits in, else the nearest one the button would take.
-     if(touchEnterNear&&(inVehicle||touchEnterTick%8===0)){
-      let target:{modelId:number;hydraulics?:unknown}|undefined=ride,best=10;
-      if(!ride)for(const v of [...(fleet?.cars??[]),fleet?.nearestPlane(true),fleet?.nearestBoat(true),fleet?.nearestBike(true)]){
-       if(!v||v.consideredByPlayer===false)continue;const d=v.distance();if(d<best){best=d;target=v;}}
-      touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,hydraulics:!!target.hydraulics},!ride,!!sim.jetPack));
-     }
-     // The Fire button is the attack widget, whose art goes by the weapon in hand (attackWidgetArt), not the HUD's icon.
-     touch.setAttackArt(attackWidgetArt(weapons.inventory.selected));
-     // Radio, while the vehicle has a radio to tune (a bicycle has none, CAERadioTrackManager's RADIO_DISABLED).
-     const loader=worldCar?.occupied?({530:'Lift',486:'Blade',443:'Ramp',406:'Tipper',524:'Drum',544:'Ladder'} as Record<number,string>)[worldCar.modelId]:undefined;touch.setCarGunLabel(loader??'Hydraulics');
-     touch.setOffered([...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...fleet?.occupiedBike&&BMX_MODELS.has(fleet.occupiedBike.modelId)?['hop']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
     }
     const aircraft=fleet?.controlledPlane;hud.element.classList.toggle('flying',!!aircraft);flightInstruments.hidden=!aircraft;if(aircraft)flightInstruments.textContent=touch
      // A phone's short screen gets one line, a stall first: the name shows below and the buttons say what they do.
@@ -6424,7 +6479,8 @@ async function boot() {
     sim.playerHeld=!!cutscenes&&cutscenes.state!=='none'||cutsceneHoldUntil>0;
     if(mission&&!flyBy){
      const scripted=mission.scriptCamera();
-     if(scripted){scriptFixedCamera=render.fixedCamera={nativeMode:mission.runtime.game.camera.modeToGoTo,position:new Vector3(scripted.position.x,scripted.position.y,scripted.position.z),
+     if(scripted){scriptFixedCamera=render.fixedCamera={nativeMode:mission.runtime.game.camera.modeToGoTo,
+      letterboxed:mission.runtime.game.widescreenOn,position:new Vector3(scripted.position.x,scripted.position.y,scripted.position.z),
       target:()=>new Vector3(scripted.target.x,scripted.target.y,scripted.target.z),roll:'roll' in scripted?scripted.roll:undefined,fov:'fov' in scripted?scripted.fov:undefined};}
      else if(scriptFixedCamera&&render.fixedCamera===scriptFixedCamera){render.fixedCamera=undefined;scriptFixedCamera=undefined;}
     }
@@ -6526,7 +6582,7 @@ async function boot() {
     render.lighting.water.textureTimeMs=gameTimeMs;
     render.update(dt, alpha, input, elapsed, paused||terrainPause||!!navigation?.open||arsenal.open, aimCameraPrepared);
     frameProfile.render+=performance.now()-tRender;frameProfile.frames++;}
-    wantedHud.update(law,gameTimeMs);
+    wantedHud.update(law,gameTimeMs,gameFrameCounter);
     arsenal.update(weaponView.error,weaponView.crosshair);
     hud.weapon(weapons.inventory.weapon.name,weaponView.icon,weapons.inventory.selected===0);
     // CTaskSimplePlayerOnFoot::PlayIdleAnimations on CPad's untouched time (game time: it stops while paused). Ducking,
@@ -6579,18 +6635,24 @@ async function boot() {
     if(paused||navigation?.open||arsenal.open)padsAfterPause=true;
     // The script stops with the game: the pause menu, and the full map and the arsenal, which hold the simulation too.
     // A script or restart already put the player at this destination. Hold SCM with physics until its terrain arrives.
+    // Drain each edge even while the script is suspended. Brake, jump and
+    // a held accelerator changing contexts must never become scene skips.
+    const skipPressed=input.consume('SceneSkip');
+    cutsceneSkipNow=false;
     if(mission&&!paused&&!terrainPause&&!interiorTransfer&&!scriptAreaHold&&savedTransfer?.kind!=='script'&&savedTransfer?.kind!=='restart'&&!checkpointBuildings&&!navigation?.open&&!arsenal.open){
       // CPad::Update: the script reads the pad the held keys make, through the driving mapping while the player drives
       // with the controls on. JustOutOfFrontEnd holds for the first frame after the menu.
       // FrontEndMenuManager.m_bShowSubtitles, the Display settings' Subtitles.
       mission.runtime.game.showSubtitles=display.subtitles;
       {const pads=mission.runtime.game.pads;pads.invertMouseY=lookInverted();pads.mouseMoved={x:padsAfterPause?0:Math.fround(scriptMouseMovement.x),y:padsAfterPause?0:Math.fround(scriptMouseMovement.y*(pads.invertMouseY?-1:1))};const driving=mission.playerControl!==false&&!!(worldCar?.occupied||fleet?.occupiedPlane||fleet?.occupiedBoat||fleet?.occupiedBike);
-       padStateFromActions(heldPadActions(code=>input.down(code)),driving?'driving':render.firstPerson?'firstPerson':'thirdPerson',false,pads.pads[0]);
+       const cycling=driving&&fleet?.occupiedBike&&!fleet.occupiedBike.motorbike;
+       padStateFromActions(heldPadActions(code=>input.down(code),!!cycling),driving?'driving':render.firstPerson?'firstPerson':'thirdPerson',false,pads.pads[0]);
        // The touch stick is the pad's analog left stick (the script's menus and its stick checks read it), where no key
        // already pushes it: up is −128, as CPad's is.
        {const stick=input.stick,pad=pads.pads[0];if(stick&&Math.hypot(stick.x,stick.y)>.12){
         if(!pad.leftStickX)pad.leftStickX=Math.max(-128,Math.min(127,Math.round(stick.x*128)));
         if(!pad.leftStickY)pad.leftStickY=Math.max(-128,Math.min(127,Math.round(-stick.y*128)));}}
+       if(cycling&&input.bicycleLean&&!pads.pads[0].leftStickY)pads.pads[0].leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));
        // The touch controls' script-menu buttons press the pad's d-pad, cross (accept) and triangle (back).
        if(input.down('MenuUp'))pads.pads[0].dpadUp=255;if(input.down('MenuDown'))pads.pads[0].dpadDown=255;
        if(input.down('MenuLeft'))pads.pads[0].dpadLeft=255;if(input.down('MenuRight'))pads.pads[0].dpadRight=255;
@@ -6608,10 +6670,7 @@ async function boot() {
       mission.runtime.game.weatherHost??={forceWeather:w=>weather.forceWeather(w),forceWeatherNow:w=>weather.forceWeatherNow(w),releaseWeather:()=>weather.releaseWeather()};
       const clock=mission.runtime.game.clock;if(clock.follow(sim.timeMinutes,sim.weekDay))mission.runtime.game.stats.increment(STAT_DAYS_PASSED_IN_GAME,1);
       const set=[clock.hours,clock.minutes,clock.seconds,clock.currentDay];
-      // CCutsceneMgr::IsCutsceneSkipButtonBeingPressed: the left mouse button held, or Return or Space just pressed; on
-      // iOS nothing while one of five missions heads the script list (iosCutsceneSkipBlocked).
-      {const enter=input.down('Enter')||input.down('NumpadEnter'),space=input.down('Space');
-       cutsceneSkipNow=!iosCutsceneSkipBlocked(mission.runtime.headName)&&(input.down('MouseFire')||enter&&!skipKeysLast.enter||space&&!skipKeysLast.space);skipKeysLast={enter,space};}
+      cutsceneSkipNow=skipPressed&&!iosCutsceneSkipBlocked(mission.runtime.headName);
       // iOS CGame::Process: cprace and heist4 force the car density while the player is on a mission.
       {const forced=iosCarDensity.update(mission.runtime.playerOnAMission(),mission.runtime.headName);if(forced!==undefined)mission.runtime.game.carDensityMultiplier=forced;}
       // iOS CPad::Update: barb pins the car camera zoom (GET_PLAYER_IN_CAR_CAMERA_MODE reads it back).
@@ -6629,6 +6688,8 @@ async function boot() {
        const g=mission.runtime.game,wasRunning=cutscenes.running,m=mission;
        cutscenes.update(scriptStepMs/1000,scriptStepMs/20,(key,ms)=>{if(g.showSubtitles)g.messages.addMessageJump(key,ms,1,true,gameTimeExact);},ms=>m.fadeCamera(ms,0,gameTimeExact));
        if(!wasRunning&&cutscenes.running&&cutscenes.track>=0)g.cutsceneTrack.play();
+       // START_CUTSCENE already offers Skip before the first camera
+       // update. A press in that interval belongs to this scene.
        if(cutscenes.running&&cutsceneSkipNow)cutscenes.skip();
       }
       // CEventVehicleDied affects living occupants before the scripts read their health.
@@ -6643,15 +6704,17 @@ async function boot() {
         mission.updateInteriorFurnishings(importedScene?.activeInteriorRooms(),burglaryHouse);
       }
       mission.step(gameTimeExact,scriptStepMs);
+      streamMissionCollision(mission);
       playerTasks.releaseFinishedAnimation(render.nativeCharacter);
       const watchOpening=!startupStatsBound||openingHoldAt!==undefined||checkpoint&&!introSkipped;
       const openingActive=watchOpening&&mission.runtime.active.some(slot=>slot.thread.base>0&&slot.thread.name==='INTRO');
       const startupScriptsEnded=!startupStatsBound&&!mission.stopped&&mission.runtime.headName===undefined;
       if(!startupStatsBound&&(mission.stopped||openingActive||startupScriptsEnded)){
         restoreSavedMapVisibility();
+        if(checkpoint?.location.shopping)restoreShoppingCheckpoint(mission.runtime.game,checkpoint.location.shopping);
         progression.bindBodyStats(mission.runtime.game.stats);progression.bindDrivingStats(mission.runtime.game.stats);progression.bindCyclingStats(mission.runtime.game.stats);progression.bindBikeStats(mission.runtime.game.stats);progression.bindCityUnlocked(mission.runtime.game.stats);startupStatsBound=true;rebuildPlayerIfNeeded();
-        progression.bindVigilante(mission.runtime);
-        progression.bindKillStats(mission.runtime.game.stats);
+        progression.bindMissionRewards(mission.runtime);
+        progression.bindHistoryStats(mission.runtime.game.stats);
         restorePropertyProgress(mission);
         if(progression.bindScriptAssetRevenue(mission.runtime)){
           pickups.useScriptRevenueOnly();
@@ -6669,8 +6732,12 @@ async function boot() {
       // CPlayerInfo::Process reads the stat after scripts run and the saved training stats have been bound.
       const game=mission.runtime.game;
       game.playerInfo.updateMaxHealth(game.stats.get(STAT_MAX_HEALTH));
-      // The script runtime stops at a command the port cannot run: say so once, with the command, rather than leave the
-      // story silently frozen (the world and free roam go on).
+      // A failed mission can return control while MAIN and the rest of the world keep running.
+      if(!mission.stopped&&mission.interruptedMission&&scriptStopReported!==mission.interruptedMission){
+        scriptStopReported=mission.interruptedMission;
+        console.warn('Mission interrupted',mission.interruptedMission);
+        hud.message('Mission interrupted by a script error. You can keep exploring.',10000);
+      }
       if(mission.stopped&&scriptStopReported!==mission.stopped){scriptStopReported=mission.stopped;console.error('The mission script stopped',mission.stopped);
         hud.message(`The story script stopped (${mission.stopped.command}${mission.stopped.offset>=0?` at ${mission.stopped.offset}`:''}); free roam continues. Reloading the page starts it again.`,10000);}
       // Loading a game the player saved does not play the new game's opening again: once INITIAL has set the world up
@@ -6689,7 +6756,14 @@ async function boot() {
         // markers, the gyms, the shops, the camera's group photo) heard yes for the rest of the session.
         if(runtime.game.onAMissionFlag)new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,runtime.scriptSpace.byteLength).setUint32(runtime.game.onAMissionFlag,0,true);
         if(checkpoint.location.intro){
-          try{restoreIntroCheckpoint(runtime,checkpoint.location.intro,gameTimeMs);}
+          try{
+            const saved=checkpoint.location.intro;
+            restoreIntroCheckpoint(runtime,saved,gameTimeMs);
+            if(gangWars&&saved.territory){
+              gangWars.updateTerritoryUnderControlPercentage();
+              if(saved.territory.nextAttackMs!==undefined)gangWars.timeTillNextAttack=saved.territory.nextAttackMs;
+            }
+          }
           catch(error){
             console.error('Could not restore the story checkpoint',error);
             storyStartupMessage='Your save location loaded, but the story checkpoint could not be restored.';
@@ -6712,9 +6786,19 @@ async function boot() {
      }
      const revision=mission.scriptPickupRevision();
      if(revision!==scriptPickupRevision){
-      if(scriptPickupRevision===undefined&&pickups.totals.snapshot){
-       mission.runtime.game.stats.set(PICKUP_STAT.snapshotsTaken,pickups.counts().snapshot);
-       mission.runtime.game.stats.set(PICKUP_STAT.totalSnapshots,pickups.totals.snapshot);
+      if(scriptPickupRevision===undefined){
+       // Saved location IDs are stable across script restarts. Rebuild the matching stat
+       // counters once, before the next collection or MAIN's completion check.
+       const {stats}=mission.runtime.game,counts=pickups.counts(),{totals}=pickups;
+       for(const [kind,collected,total] of [
+        ['snapshot',PICKUP_STAT.snapshotsTaken,PICKUP_STAT.totalSnapshots],
+        ['horseshoe',PICKUP_STAT.horseshoesCollected,PICKUP_STAT.totalHorseshoes],
+        ['oyster',PICKUP_STAT.oystersCollected,PICKUP_STAT.totalOysters],
+       ] as const){
+        if(!totals[kind])continue;
+        stats.set(collected,counts[kind]);stats.set(total,totals[kind]);
+       }
+       if(totals.horseshoe)stats.set(PICKUP_STAT.luck,1000*counts.horseshoe/totals.horseshoe);
       }
       const wanted=mission.scriptPickups(),live=new Set(wanted.map(p=>p.handle));
       for(const [handle,id] of scriptPickupIds)if(!live.has(handle)){pickups.removeGenerated(id);scriptPickupIds.delete(handle);}
@@ -6736,7 +6820,7 @@ async function boot() {
         model:association.model,dictionary:association.dictionary,type:pickup.type,category:pickupCategory(association),
         ammo:pickup.ammo,position:pickup.position,
         ...(pickup.type===PICKUP_TYPE.assetRevenue?{revenueLimit:pickup.price,revenueRate:pickup.moneyPerDay}:{price:pickup.price}),text:pickup.text},Number.POSITIVE_INFINITY);
-       if(generated===false)mission.collectScriptPickup(pickup.handle);
+       if(generated===false)mission.runtime.game.pickups.restoreCollected(pickup.handle);
        else scriptPickupIds.set(pickup.handle,id);
       }
       scriptPickupRevision=revision;
@@ -6821,7 +6905,11 @@ async function boot() {
         player:{weapon:weapons.inventory.selected,swimming:sim.player.swimming,onFoot:!driven&&!fleet?.occupiedPlane&&!carEntry.active,inVehicle:!!radioDriven,attacking:input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'),radio:radioModel!==undefined}};
     });
     hud.audioStatus(sound.status());
-    hud.update(sim, render.viewYaw, {maxHealth:mission?.runtime.game.playerInfo.maxHealth??100,maxArmour:mission?.runtime.game.playerInfo.maxArmour??100});
+    const hudGame=mission?.runtime.game,flashOff=hudFlashOff(hudGame?.hudItemToFlash,gameFrameCounter);
+    hud.update(sim,{
+      maxHealth:hudGame?.playerInfo.maxHealth??100,maxArmour:hudGame?.playerInfo.maxArmour??100,
+      flashOff,frame:gameFrameCounter,
+    });
     // CGarages::PrintMessages, drawn by CHud::Draw each frame while its time runs.
     {const m=mission?.runtime.game.garageMessage.current(gameTimeMs);hud.garageMessage(m&&garageMessageText(m.id,m.number,m.number2));}
     // CHud::DrawVehicleName: TheText.Get of the model's game name (vehicles.ide's GXT key); the model name until the
@@ -6839,11 +6927,13 @@ async function boot() {
       if(radioModel!==undefined)engine.stopRadio(elapsed*1000,hour,sim.weekDay);
       radioDriven=driven;
       radioModel=model!==undefined&&engine.startRadio(model,elapsed*1000,hour,sim.weekDay)?model:undefined;
-      if(radioModel!==undefined){const label=engine?.radioLabel;if(label)hud.radioName(label);}
+      // A station queued behind widescreen belongs to the vehicle we just
+      // left. Clear it on foot and on vehicles without a station (e.g. BMX).
+      hud.radioName(radioModel!==undefined?engine.radioLabel:undefined);
      }}
     const radioVehicle=!!vehicleName;
     hud.names.setVehicleName(vehicleName);
-    const hudGame=mission?.runtime.game,checkpointPending=loadingCheckpoint();
+    const checkpointPending=loadingCheckpoint();
     const openingPending=openingHoldAt!==undefined;
     // Loading feedback is not a CMessages brief and must not consume a neighborhood title.
     hud.setLoadingNotice(checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS?'Loading your save point…':
@@ -6913,19 +7003,23 @@ async function boot() {
         const owner=mission;if(owner)sound.missionAudioAt(slot,{physical:missionPhysical(owner,at.kind,at.handle)});
       };
       {const menus=game.menus,draws:import('./ui/nativeHudMenus').MenuDraw[]=[];
-       if(menus.numInUse&&!game.messages.big[0][0]){
-        // AE_FRONTEND_SELECT, _BACK and _HIGHLIGHT.
-        menus.onSound??=which=>{sound.frontend(which==='select'?1:which==='back'?2:3);};
-        menus.process(game.pads.pads[0]);
+       // AE_FRONTEND_SELECT, _BACK and _HIGHLIGHT.
+       menus.onSound??=which=>{sound.frontend(which==='select'?1:which==='back'?2:3);};
+       const covered=!!game.messages.big[0][0];
+       menus.process(game.pads.pads[0],false,covered);
+       if(menus.numInUse&&!covered){
+        const paintColour=(index:number)=>fleet?.paintColour(index)??[0,0,0] as const;
         const menuText=(key:string,first:number,second:number)=>gxtHudText(insertNumbers(gxtText(key,key),first,second));
-        for(let id=0;id<menus.menus.length;id++){const menu=menus.menus[id];if(menus.inUse[id]&&menu&&id!==menus.currentMenuInUse)draws.push(layoutMenu(menu,false,menuText));}
-        const current=menus.menus[menus.currentMenuInUse];if(menus.inUse[menus.currentMenuInUse]&&current)draws.push(layoutMenu(current,true,menuText));
+        for(let id=0;id<menus.menus.length;id++){const menu=menus.menus[id];if(menus.inUse[id]&&menu&&id!==menus.currentMenuInUse)draws.push(layoutMenu(menu,false,menuText,paintColour));}
+        const current=menus.menus[menus.currentMenuInUse];if(menus.inUse[menus.currentMenuInUse]&&current)draws.push(layoutMenu(current,true,menuText,paintColour));
        }
        hud.menus(draws);}
       hud.bigMessages(hudBigMessages.draw(Math.max(0,gameTimeMs-hudBigMessagesClock),elementSize(hud.element).width||innerWidth,game.drawOddJobTitleBeforeFade,()=>{
        hud.names.hideZoneName();game.help.set(undefined,true,false,false,game.messages);}));
       hud.missionTitleShowing=hudBigMessages.missionTitleShowing;hudBigMessagesClock=gameTimeMs;
       // Each set is drawn afresh, the same text included; a stat update's "+" or "-" is drawn by displayStatUpdate itself.
+      // INTRO clears the brief queue on mounting, leaving the instruction to get on the bike in the help box.
+      if(fleet?.occupiedBike&&game.help.message==='HELP21')game.help.set(undefined,true,false,false,game.messages);
       const help=game.help.message,revision=game.help.revision;hud.helpBoxWidth(game.help.boxWidth);
       // On a touch screen a script menu's help names the menu's own buttons: a menu coming or going reads the help
       // shown again with the names it now has.
@@ -6938,6 +7032,7 @@ async function boot() {
        shownScript.help=help;shownScript.helpRevision=revision;
       }
      }}
+    syncPlayerControls();
     const fadeHeld=checkpointPending||openingPending;
     const fadeColour=hudGame?.fadeColour;
     if(fadeColour)hud.fadeColour(fadeColour.red,fadeColour.green,fadeColour.blue);
@@ -6959,7 +7054,21 @@ async function boot() {
     navigation?.setLiveBlips([...(mission?.radarBlips()??[]),...(gangWarBlip&&gangWarBlip.visible?[{x:gangWarBlip.position.x,z:-gangWarBlip.position.y,sprite:attackBlipSprite(gangWarBlip.gang)}]:[]),...(pedestrians?.attackWavePositions()??[]).map(p=>{const c=GANG_COLOURS[p.gang??0]??[255,255,255];return {x:p.x,z:p.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:2};}),
      // The drive-by car's driver: a char blip in the gang's colour, scale 3, cleared with his death.
      ...(driveby?.waveDrivers()??[]).map(d=>{const c=GANG_COLOURS[d.gang]??[255,255,255];return {x:d.position.x,z:d.position.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:3};})]);
-    if(navigation){navigation.indoors=render.lighting.area!==0;navigation.showRadar(hudGame?.displayRadar!==false,!paused&&!hudGame?.widescreenOn);}
+    const allowRadarOverlays=!paused&&!navigation?.open&&!arsenal.open&&!hudGame?.widescreenOn&&!hudGame?.cutscene.running&&hudGame?.displayRadar!==false;
+    // CPad::GetDisplayVitalStats uses the held shoulder button. Its down edge
+    // still belongs to CollectPickupJustDown, independently of this display.
+    const showVitals=!!mission?.displayVitalStatsButton&&(input.down('Tab')||input.down('VitalStats'))&&
+     allowRadarOverlays&&
+     !playerControlsDisabled()&&!remoteMode()&&!playerRide()&&!playerPassenger&&!(fleet&&[...fleet.trains].some(t=>t.occupied))&&
+     !weapons.aiming&&sim.player.health>0&&!law.arrested;
+    // CHud::Draw checks the radar and widescreen gates after the scripts have
+    // run. A trip can remain available while its touch target is off screen.
+    const showTrip=allowRadarOverlays&&!showVitals&&gameLogic.skipCanBeActivated(skipWorld);
+    if(showTrip&&!tripSkipHelpShown)hud.help(()=>gxtHudText(gxtText('SKIP_1','')),5000);
+    if(allowRadarOverlays)tripSkipHelpShown=showTrip;
+    hud.tripSkip(showTrip,showTrip?gxtHudText(gxtText('FEC_TSK','TRIP SKIP')):'');
+    vitalStats.show(showVitals?hudGame?.stats:undefined);
+    if(navigation){navigation.indoors=render.lighting.area!==0;navigation.showRadar(!showVitals&&hudGame?.displayRadar!==false,!paused&&!hudGame?.widescreenOn,flashOff===HUD_ITEM.radar);}
     navigation?.update(fleet?.remoteVehicle?sim.worldFocus:sim.player.position,fleet?.remoteVehicle?.heading()??sim.player.heading,
       // CRadar: the camera looks along viewYaw + pi; the range follows the vehicle's speed, or a plane's altitude (not a
       // helicopter's or the Vortex's, which go by speed).
@@ -7171,16 +7280,23 @@ async function boot() {
   // CColStore::HasCollisionLoaded: inside the installed window or its fixed-camera scene. In an interior nothing
   // follows and the scene is the interior alone, so only its own neighbourhood is in (Sweet's car outside the pizza place is not);
   // with no window following outside, everything counts. A script's waiting car or ped asks it.
-  sim.collisionLoaded=(x,z)=>{
+  sim.collisionLoaded=(x,z)=>sceneCoversCollision(x,z)||requestedCollision.covers(x,z,importedScene);
+  sim.holdVehicleForScene=(at,playersVehicle)=>{
+    if(playersVehicle&&render.lighting.area!==playerAreaCode)return true;
+    // INTRO1A is directly above the exterior street, roughly 1,000 m up.
+    if(render.lighting.area!==0&&interiorCentre)return Math.abs(at.y-interiorCentre.z)>SCRIPT_INTERIOR_DOOR_HEIGHT||
+      Math.hypot(at.x-interiorCentre.x,at.z+interiorCentre.y)>=INTERIOR_COLLISION_REACH;
+    return sim.collisionLoaded?.(at.x,at.z)===false;
+  };
+  function sceneCoversCollision(x:number,z:number){
     const view=installedScriptView;
-    if(requestedCollision.covers(x,z,importedScene))return true;
     if(view&&render.lighting.area===0&&Math.hypot(x-view.x,z+view.y)<view.radius)return true;
     if(follower?.snapshot().enabled)return follower.covers({x,z});
     if(render.lighting.area!==0)return Math.hypot(x-sim.player.position.x,z-sim.player.position.z)<INTERIOR_COLLISION_REACH;
     return true;
-  };
+  }
   /** The interior window's centre (native x, y), where its door or save put the player; none outside. */
-  let interiorCentre:{x:number;y:number}|undefined;
+  let interiorCentre:{x:number;y:number;z:number}|undefined;
   let scriptInteriorBounds=new Float64Array();
   /** CGame::currArea as last seen, and a script teleport of the player since the scene was last checked. */
   let lastScriptArea=0,scriptSceneDirty=false;
@@ -7234,6 +7350,29 @@ async function boot() {
     requestLiveTerrain({kind:'script',...here,z:height,heading:sim.player.heading,quiet:true,script:true,area,failures:0,
       allowEmptyExterior:area===0&&height>40&&!!playerAircraft()});
   }
+  /** LoadCutSceneFile processes the offset while the original road is still
+   * present. Set the player out before asking the streamer for a different
+   * street (PC CutsceneMgr.cpp, mobile 0x1002e765c–0x1002e76d8). */
+  function leaveVehicleForCutscene(){
+    const ride=playerRide();
+    if(!ride)return;
+    passengerExitPending=false;
+    if(driverWeaponLocked)driverWarpedOut=true;
+    if(playerPassenger){
+      if(!leavePassengerSeat(false,true))leavePassengerSeat();
+    }else{
+      bikeApproach=undefined;bikeMount.abandon();
+      if(isScriptCar(ride))carEntry.abandon(ride);
+      else{
+        carEntry.cancel();
+        ride.finishExit();
+        if(ride.occupied)ride.finishExit({...sim.player.position});
+      }
+      ride.engineRunning=false;
+    }
+    const p=sim.player.position;
+    sim.placePlayerFeet(p.x,p.y,p.z);
+  }
   /** LoadCutSceneFile's CStreaming::LoadScene at the offset: the interior of the area the script has made visible round
    * it, or the street there. The window is asked for by cutsceneScene, between transfers; the step is held while it
    * comes in, as the original's load blocks. Outside, the terrain then follows the offset until the cutscene is cleared. */
@@ -7279,7 +7418,9 @@ async function boot() {
   /** The cutscene's scene is in: no window on its way, and the installed one is its interior or a street window over
    * the offset. */
   function cutsceneSceneReady(){
-    const f=cutsceneFocus;if(!f||!importedScene||savedTransfer||savedTransferInstalling||terrainPause)return false;
+    const f=cutsceneFocus;
+    if(!f)return true; // No offset section means the current scene stays in use.
+    if(!importedScene||savedTransfer||savedTransferInstalling||terrainPause)return false;
     return f.area?importedScene.area===f.area:importedScene.area===0&&(!follower?.snapshot().enabled||follower.covers({x:f.x,z:-f.y}));
   }
   /** Where the terrain follows: a street cutscene's offset while it is loaded, else the player. */
@@ -7510,29 +7651,32 @@ async function boot() {
     fleet?.generateEvenIfClose();
     groundAfterStream=groundPending;
     scriptTeleported=true;scriptSceneDirty=true;
-    // Resolve the destination's interior before asking the outdoor follower for a window at the same XY.
-    if(importedScene?.area===0&&mission?.runtime.game.currentArea)scriptAreaHold=true;
+    // Scripts run after scriptSceneTransfer. Hold the next physics step in
+    // either direction so the old area cannot consume pendingPedPlacement.
+    const installed=importedScene?.area,wanted=mission?.runtime.game.currentArea;
+    if(installed!==undefined&&wanted!==undefined&&installed!==wanted)scriptAreaHold=true;
     else requestFollowingTerrain(true);
   }
+  const seatedScriptVehicle=()=>{
+   const vehicle=worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
+   if(!vehicle)return;
+   return {body:isScriptCar(vehicle)?vehicle.car.body:vehicle.body,lift:scriptVehicleBaseOffset(vehicle)};
+  };
   const settleGroundAfterStream=()=>{
    const at=groundAfterStream;if(!at)return;
-   const seated=worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car,car=isScriptCar(seated)?seated:undefined;
-   const other=car?undefined:seated??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-   const body=car?.car.body??other?.body;
-   const p=body?.translation()??sim.player.position;
+   const seated=seatedScriptVehicle();
+   const p=seated?.body.translation()??sim.player.position;
    if(Math.hypot(p.x-at.x,p.z-at.z)>1.5){groundAfterStream=undefined;return;}
    const y=resolveDeferredScriptGround(sim.world,at);
    if(y===undefined)return;
    groundAfterStream=undefined;
-   if(body){
-    const lift=car?-car.nativeBody.boundsMin.z:-other!.assets.collision.bounds.min[2],point={x:p.x,y:y+lift,z:p.z};
+   if(seated){
+    const {body,lift}=seated,point={x:p.x,y:y+lift,z:p.z};
     body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
     body.setLinvel({x:0,y:0,z:0},true);
     sim.player.position={...point};sim.player.previous={...point};return;
    }
-   sim.player.position={x:p.x,y,z:p.z};sim.player.previous={...sim.player.position};sim.player.verticalSpeed=0;
-   const center={x:p.x,y:y+sim.playerCenterHeight,z:p.z};
-   sim.playerBody.setTranslation(center,true);sim.playerBody.setNextKinematicTranslation(center);sim.playerCollider.setTranslation(center);
+   sim.placePlayerFeet(p.x,y,p.z);sim.player.verticalSpeed=0;
   };
   const playerMayTakeTerrain=()=>{
     const now=performance.now();
@@ -7586,6 +7730,9 @@ async function boot() {
       const car=worldCar?.occupied?worldCar:fleet?.occupied??(isScriptCar(passenger)?passenger:undefined);
       const bike=fleet?.occupiedBike??(isScriptBike(passenger)?passenger:undefined);
       const exteriorFollow=automatic&&importedScene.area===0;
+      // The cast and player can be on separate streets. A remote camera
+      // window cannot validate or replace the held player's return position.
+      const remoteScene=exteriorFollow&&sim.playerHeld&&!!cutsceneFocus&&!follower!.pendingCovers(sim.player.position);
       const at=groundAfterStream,p=sim.player.position;
       // A pending ground lookup still has the native fallback height. Install collision before testing it.
       const settling=exteriorFollow&&(at!==undefined&&Math.hypot(p.x-at.x,p.z-at.z)<=1.5||terrainPause&&!!playerRide()?.settleSpawnGround);
@@ -7595,8 +7742,10 @@ async function boot() {
       // During exterior streaming the controller can keep shallow floor contact, and deep water can support a swimmer.
       const retainedSupport=exteriorFollow&&sim.player.health>0&&!remoteMode()&&!car&&!bike&&!boat&&!aircraft&&!playerPassenger
        ?{allowRestingGroundContact:true,previousSources:importedScene.sources,
+         allowRaisedFloor:!checkPedClearance&&!sim.player.swimming&&!sim.climbing&&!sim.knockdown&&sim.playerCollider.isEnabled(),
          waterLevel:render.lighting.water.levels?.level(p.x,-p.z,p.y),swimming:sim.player.swimming}:undefined;
-      const retainedPosition=(handles:Iterable<number>)=>{
+      let raisedFloor:number|undefined;
+      const retainedPosition=(handles:Iterable<number>,committing=false)=>{
         if(aircraft)return {...sim.player.position};
         if(car){
           if(!scriptArrival)return car.car.assertTerrainSupport(handles);
@@ -7614,14 +7763,17 @@ async function boot() {
           assertInstalledBoatClearance(sim.world,handles,boat.body,boat.assets.collision!.bounds);
           return {...p};
         }
-        if(checkPedClearance)return assertInstalledPedClearance(sim.world,handles,sim.playerBody.translation(),sim.player.crouched,sim.recoverScriptedOrigin);
-        return assertInstalledSceneSupport(sim.world,handles,sim.playerBody.translation(),sim.player.crouched,retainedSupport);
+        if(checkPedClearance)return assertInstalledPedClearance(sim.world,handles,sim.playerBody.translation(),sim.player.crouched,sim.pendingPedPlacement);
+        const center=sim.playerBody.translation();
+        const foot=assertInstalledSceneSupport(sim.world,handles,center,sim.player.crouched,retainedSupport);
+        if(committing&&retainedSupport?.allowRaisedFloor&&foot.y+sim.playerCenterHeight>center.y+.001)raisedFloor=foot.y;
+        return foot;
       };
       // Only retry while physics can change the pose. A held frame would repeat the same query on the same candidate.
       const retrySupport=automatic&&!paused&&!terrainPause&&(data.supportRetries??0)<SUPPORT_RETRY_LIMIT;
       // A pre-built window lets the support check run against the colliders the next window will own before
       // anything is assembled; a miss then keeps the pre-built window for the retry instead of rebuilding it.
-      if(data.prebuilt&&retrySupport&&preserve&&!quiet&&!settling&&!aircraft){
+      if(data.prebuilt&&retrySupport&&preserve&&!quiet&&!remoteScene&&!settling&&!aircraft){
         const handles=importedScene.previewHandles(data.prebuilt);
         try{if(handles)retainedPosition(handles);}
         catch(error){throw new SupportRetry(error instanceof Error?error.message:String(error));}
@@ -7629,9 +7781,10 @@ async function boot() {
       const {payloadBytes,resident:residentCount}=data.transfer!;
       replacementStarted=true;
       const next=importedScene.replace(data.parts,candidate=>{
+        if(remoteScene)return;
         if(quiet||settling){spawn={...sim.player.position};return;}
         if(!preserve){spawn=nativeSceneDestination(data.parts,data.preferredSpawn);return;}
-        try{spawn=retainedPosition(candidate.sources.keys());}
+        try{spawn=retainedPosition(candidate.sources.keys(),true);}
         catch(error){
           if(!automatic)throw error;
           // The check is advisory: CStreaming never refuses a sector. A miss while the game runs (an airborne car,
@@ -7644,11 +7797,13 @@ async function boot() {
       },data.datasetIdentity,vegetation,data.prebuilt,data.emptyExterior);
       if(!automatic){stopFollowingTerrain();}
       importedScene=next;installedScriptView=data.scriptView;
+      if(raisedFloor!==undefined)sim.alignToStreamedFloor(raisedFloor);
       if(next.datasetIdentity===buildingSwapDataset)buildingSwaps.windowInstalled(data.parts);
       redrawHeld();reapplySmashedProps(next);prunePropStates(next);restoreMapFireDamage(next);localLighting.setModifiers(modifiers);render.lighting.area=next.area;
       lastSwap={ms:+(performance.now()-swapStart).toFixed(1),latencyMs:data.latencyMs??0,workerMs:+(data.workerMs??0).toFixed(0),timings:data.timings??{},parts:data.parts.length,placements:next.instanceCount,reusedPlacements:next.reusedPlacementCount,pooledModels:next.pooledModelCount,payloadMB:+(payloadBytes/1e6).toFixed(1),resident:residentCount,prebuiltMs:data.prebuiltMs??0,stages:Object.fromEntries(Object.entries(next.buildStages).map(([k,v])=>[k,+v.toFixed(1)]))};
       residentModels=residentModelsOf(data.parts);
-      sim.respawn=spawn!;if(!preserve&&!quiet){sim.resetPlayer();render.yaw=sim.player.heading+Math.PI;}if(!automatic&&!quiet)sound.reset(sim);
+      if(spawn)sim.respawn=spawn;
+      if(!preserve&&!quiet){sim.resetPlayer();render.yaw=sim.player.heading+Math.PI;}if(!automatic&&!quiet)sound.reset(sim);
       if(!menuQuiet){hud.button('play').hidden=false;hud.button('play').textContent='Walk imported scene';
       hud.menuMessage('Terrain updated. Current environment and character settings are retained.');}
       if(automatic)follower!.finish(data.followId!,true);completed=true;
@@ -7675,10 +7830,16 @@ async function boot() {
    * area (the game clock is suspended meanwhile), then the teleport. */
   /** Restore checkpoint armour and clock, and place the player once the saved terrain is ready. */
   function restoreSavedLocation(saved:NonNullable<typeof progression.savedLocation>,place:boolean){
+    if(place)playerAreaCode=saved.area??0;
     sim.timeMinutes=saved.timeMinutes;if(saved.weekDay)sim.weekDay=saved.weekDay;
+    if(mission)mission.runtime.game.clock.currentDay=sim.weekDay;
     if(saved.armour!==undefined)sim.player.armour=saved.armour;
     if(!place)return;
-    const position={x:saved.x,y:saved.z,z:-saved.y};
+    // Interior disc respawns can be slightly below the floor. Use nearby support only,
+    // after collision has loaded, so a ray cannot select a different storey.
+    const floor=saved.area?markerGround(saved.x,saved.y,saved.z+.65):undefined;
+    const height=floor!==undefined&&Math.abs(floor-saved.z)<=.65?floor:saved.z;
+    const position={x:saved.x,y:height,z:-saved.y};
     sim.flushPlayerTasks();sim.player.position={...position};sim.player.previous={...position};sim.player.heading=saved.heading;
     sim.playerBody.setTranslation({x:position.x,y:position.y+.9,z:position.z},true);sim.playerBody.setNextKinematicTranslation({x:position.x,y:position.y+.9,z:position.z});
     render.yaw=saved.heading+Math.PI;
@@ -7708,6 +7869,28 @@ async function boot() {
       const {requestId}=allocateTerrainTransfer();staticWorld?.requestCollision(requestId,point,scriptIpls);return requestId;
     },cancel:id=>staticWorld?.forgetTransfer(id),timeoutMs:TRANSFER_TIMEOUT_MS,
   },()=>sim.refreshCollisionQueries());
+  function streamMissionCollision(m:import('./simulation/ScmMission').ScmMission){
+    const points:CollisionRequestPoint[]=[];
+    const area=importedScene?.area;
+    if(staticWorld&&area!==undefined&&area===m.runtime.game.currentArea&&!m.stopped){
+      // Exclude only normal terrain. Supplemental ground must survive until physics settles the placement.
+      const include=({x,z}:{x:number;z:number})=>{
+        if(!sceneCoversCollision(x,z))points.push({x,y:-z,area});
+      };
+      for(const entity of m.waitingMissionVehicles()){
+        const vehicle=entity as ScriptCar & VehicleVisibility;
+        if(!vehicle.frozen&&inArea(vehicle.areaCode??0,area))include(vehicle.car.body.translation());
+      }
+      for(const entity of m.waitingMissionPeds()){
+        const ped=onFoot(entity);
+        if(!ped||ped.frozen||ped.flags?.loadsCollision===false||ped.collisionWait?.outsideScene||!inArea(ped.areaCode??0,area))continue;
+        include(ped.actor.player.position);
+        const ground=ped.collisionWait?.groundPending;
+        if(ground&&ground.height===undefined)include(ground);
+      }
+    }
+    requestedCollision.setMissionWaits(points);
+  }
   function requestScriptCollision(x:number,y:number,area:number){
     if(!staticWorld||!importedScene)return;
     if(area===0&&importedScene.area===0&&follower?.coversArea({x,z:-y},REQUEST_COLLISION_REACH*Math.SQRT2))return;
@@ -7786,6 +7969,9 @@ async function boot() {
        else if(!target.quiet)hud.message('Your save point could not be loaded.');
        return;
       }
+      // Scripted area changes bypass both the door and exterior follower
+      // handoffs. Publish the new colliders before the first placement sweep.
+      if(target.kind==='script')refreshInstalledSceneQueries();
       if(liveTarget)savedTransfer=undefined;
       if(!target.script){
         const position={x:target.x,y:target.z,z:-target.y};
@@ -7795,8 +7981,8 @@ async function boot() {
       }
       // CGame::currArea is the window's: a save's own (SimpleVariablesSaveStructure), 0 after a restart; a
       // script's stays what it set.
-      if(mission&&!target.script)mission.runtime.game.currentArea=target.area??0;
-      interiorCentre=target.area?{x:centre.x,y:centre.y}:undefined;
+      if(!target.script){playerAreaCode=target.area??0;if(mission)mission.runtime.game.currentArea=playerAreaCode;}
+      interiorCentre=target.area?{x:centre.x,y:centre.y,z:target.z}:undefined;
       // Inside, nothing follows (as after a door) and the way back out is the doors the save kept; a script's
       // teleport leaves the door stack as it was.
       if(target.area){follower=undefined;pedestrians?.removeAllRandomPeds();if(entryExits&&!target.script){
@@ -7861,8 +8047,12 @@ async function boot() {
     const feet={x:point[0],y:point[2]-1,z:-point[1]},heading=spawn.exitAngle*Math.PI/180+Math.PI;
     sim.flushPlayerTasks();sim.player.position={...feet};sim.player.previous={...feet};sim.player.heading=heading;sim.player.speed=0;sim.respawn={...feet};
     sim.playerBody.setTranslation({x:feet.x,y:feet.y+.9,z:feet.z},true);sim.playerBody.setNextKinematicTranslation({x:feet.x,y:feet.y+.9,z:feet.z});
-    // TheCamera.RestoreWithJumpCut behind the player.
-    render.yaw=heading+Math.PI;
+    // CEntryExit::TransitionFinished hands camera ownership back at the destination.
+    // A fixed shot in the previous area would otherwise be installed again every frame.
+    mission?.restorePlayerCamera();
+    if(scriptFixedCamera&&render.fixedCamera===scriptFixedCamera)render.fixedCamera=undefined;
+    scriptFixedCamera=undefined;
+    render.arriveAtDoor(heading);
     // CPopulation::RemoveAllRandomPeds before the new area's ambient fill.
     pedestrians?.removeAllRandomPeds();
     pedestrians?.applyEntryExitPedRoster(t.enex.name,spawn.area);
@@ -7883,8 +8073,12 @@ async function boot() {
         const c={x:q.x,y:q.y+1,z:q.z};if(sim.world.intersectionWithShape(c,{x:0,y:0,z:0,w:1},new RAPIER.Ball(.35),undefined,undefined,sim.playerCollider))return false;
         const d={x:c.x-eye.x,y:c.y-eye.y,z:c.z-eye.z},length=Math.hypot(d.x,d.y,d.z)||1;
         return !sim.world.castRay(new RAPIER.Ray(eye,{x:d.x/length,y:d.y/length,z:d.z/length}),length,true,RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC,undefined,sim.playerCollider);
+      },ped=>{
+        const handle=mission?.peds.handleOf(ped);
+        if(handle!==undefined)mission?.peds.setEntryExit(handle,spawn.area?t.enex:undefined,spawn.area);
       });
     }
+    playerAreaCode=spawn.area;
     entryExits?.arrived();mission?.runtime.game.pads.setDisabled(0,'enterCar',false);rebuildPlayerIfNeeded();
     // TransitionFinished (EntryExit.cpp:350, 376): CGame::currArea = ms_spawnPoint->m_nArea, which GET_AREA_VISIBLE reads.
     // Only SET_AREA_VISIBLE wrote it before, so a script asking which area CJ walked into heard 0 (INTRO2 never asked
@@ -7899,7 +8093,7 @@ async function boot() {
     {const shopping=mission?.runtime.game.shopping,door=t.enex;
      if(shopping){if(door.flags&ENEX.REWARD_INTERIOR)shopping.removeLoadedShop();else{try{shopping.loadShop(door.name);}catch(error){console.warn('LoadShop',door.name,error);}if(door.link)door.link.flags|=ENEX.REWARD_INTERIOR;}}}
     follower=spawn.area===0?createTerrainFollower({x:point[0],y:point[1],radius:180,lodRadius:1000,includeCollisionBounds:true}):undefined;
-    interiorCentre=spawn.area===0?undefined:{x:point[0],y:point[1]};
+    interiorCentre=spawn.area===0?undefined:{x:point[0],y:point[1],z:point[2]};
     interiorTransfer=undefined;last=performance.now();
     cameraFade.fade(1000,1,gameTimeMs);
   }
@@ -8062,6 +8256,7 @@ async function boot() {
           };
           pedestrians.onDropMoney=(position,amount)=>moneyDrops.drop(position,amount);
           pedestrians.onRecruit=ped=>mission?.playerRecruited(ped);
+          pedestrians.acceptGroupOrder=follow=>mission?.playerGroup.orderFollowers(follow)??true;
           pedestrians.onScriptAttractorScan=ped=>mission?.scanScriptAttractor(ped);
           pedestrians.usingScriptAttractor=ped=>mission?.usingScriptAttractor(ped)??false;
           pedestrians.mapAttractorOccupied=key=>!!mission?.mapAttractorOccupied(key);
@@ -8086,7 +8281,7 @@ async function boot() {
           pedestrians.resolveScriptVehicle=handle=>{
            const m=mission,entity=m?.vehicles.exists(handle)?m.vehicles.entity(handle):undefined;
            if(!m||!entity)return undefined;
-           const driverIsFree=()=>!m.peds.seatTaken(handle,'driver');
+           const driverIsFree=()=>!(entity as ScriptCar).occupied&&!m.peds.seatTaken(handle,'driver');
            const board=(ped:Pedestrian,seat:number|'driver')=>{
             const h=m.peds.handleOf(ped);
             if(h===undefined||m.vehicles.entity(handle)!==entity||(entity as ScriptCar).disposed||(entity as ScriptCar).wrecked)return false;
@@ -8162,7 +8357,7 @@ async function boot() {
            return body?.isValid()?body.linvel():undefined;
           };
           // CAEPedSpeechAudioEntity::AddSayEvent says nothing for a ped whose speech a script disabled.
-          const speaks=(ped:object)=>!(ped as {shutUp?:boolean}).shutUp;
+          const speaks=(ped:object)=>mission?.pedSpeechAllowed(ped)??true;
           // CTX_GLOBAL_PAIN_HIGH, or PAIN_ON_FIRE while burning, in the ped's PAIN_A voice (GetPainVoice).
           pedestrians.onPain=(ped,position,onFire)=>{if(speaks(ped))sound.nativeEngine?.pedSpeech(ped,{x:position.x,y:-position.z,z:position.y},'pain',speechSeed(position),{voice:painVoice(false,(ped as {pedType?:string}).pedType),context:onFire?'onFire':'high'});};
           pedestrians.onFlee=(ped,position)=>{if(speaks(ped))sound.nativeEngine?.pedSpeech(ped,{x:position.x,y:-position.z,z:position.y},'flee',speechSeed(position));};
@@ -8193,6 +8388,7 @@ async function boot() {
             strengths.forEach((value,index)=>{if(value>strength){strength=value;gang=index;}});
             return strength>0?{gang,strength}:undefined;
           };
+          pedestrians.ambientCrimeEnabled=()=>mission?.runtime.game.enableAmbientCrime??true;
           pedestrians.gangTurf=turfAt;pedestrians.dontCreateRandomGangMembers=()=>!!mission?.runtime.game.population.dontCreateRandomGangMembers;pedestrians.onlyCreateRandomGangMembers=()=>!!mission?.runtime.game.population.onlyCreateRandomGangMembers;
           pedestrians.streamGangCars=needed=>fleet?.streamGangCars(needed);
           pedestrians.pendingVehicleModels=()=>fleet?.pendingVehicleModels()??0;
@@ -8346,6 +8542,7 @@ async function boot() {
             traffic.roadHazards=police.roadHazards=roadHazards;
             traffic.spawnPatrol=(position,heading,speedCode,canPublish)=>police!.spawnPatrol(position,heading,speedCode,canPublish);
             traffic.patrolMotorcycle=()=>police?.patrolMotorcycle();
+            traffic.patrolCarModel=()=>police?.defaultPoliceCar();
             police.copBikesDisabled=()=>mission?.runtime.game.disableCopBikes??false;
             void import('./simulation/WorldEmergency').then(({WorldEmergency})=>{
              if(!alive||!fleet||emergency)return;
@@ -8698,7 +8895,7 @@ async function boot() {
              pedestrians.playerRide=()=>{
               const passenger=playerPassenger?.car;
               const bike=fleet?.occupiedBike??(isScriptBike(passenger)?passenger:undefined);
-              if(bike)return {body:bike.body,bike:true};
+              if(bike)return {body:bike.body,bike:bike.isBike};
               const other=fleet?.occupiedBoat??fleet?.occupiedPlane??passenger;
               const body=other&&attachedBody(other);
               return body?{body,bike:false}:undefined;
@@ -8999,7 +9196,7 @@ async function boot() {
                cutscenes.onTrack=track=>mission?.runtime.game.cutsceneTrack.preloadCutsceneTrack(track);
                cutscenes.onDefinition=d=>{
                 if(d.extraColour!==undefined)localLighting.startExtraColour(d.extraColour,false);else localLighting.stopExtraColour(false);
-                requestCutsceneScene(d.offset);
+                if(d.hasSceneOffset){leaveVehicleForCutscene();requestCutsceneScene(d.offset);}
                };
                // The .cut's effects through the world's particle manager (FxManager_c::CreateFxSystem with the bone's
                // matrix as parent, ignoring the bounding checks as LoadCutsceneData_loading asks).
@@ -9217,6 +9414,10 @@ async function boot() {
                  },
                  releaseScriptPed:(ped,keepTask)=>{const p=onFoot(ped);if(p)pedestrians?.releaseScripted(p,keepTask);},
                  // Native axes, units a second: the car's own when the ped rides, its last step's travel on foot.
+                 setScriptPedVelocity:(ped,v)=>{
+                  // A seated ped is carried by the vehicle. A ped velocity is never a vehicle command.
+                  const p=onFoot(ped);if(p)pedestrians?.setScriptVelocity(p,{x:v.x*50,y:v.z*50,z:-v.y*50});
+                 },
                  scriptPedVelocity:ped=>{const r=asRider(ped),v=r?r.car.car.body.linvel():(()=>{const p=onFoot(ped);return p&&pedestrians?pedestrians.velocityOf(p):{x:0,y:0,z:0};})();return {x:v.x,y:-v.z,z:v.y};},
                  scriptPedSpeed:ped=>{const r=asRider(ped);if(r){const v=r.car.car.body.linvel();return Math.hypot(v.x,v.y,v.z);}return onFoot(ped)?.actor.player.speed??0;},
                  scriptPedStanding:ped=>{const p=onFoot(ped);return p?!!pedestrians?.standingStill(p):false;},
@@ -9245,6 +9446,21 @@ async function boot() {
                  scriptPedHighestEvent:ped=>onFoot(ped)?.highestEvent,
                  clearScriptPedEvents:()=>{pedestrians?.clearMissionEvents();},
                  scriptPedHasOrder:ped=>{const p=onFoot(ped);if(p)return pedestrians?.hasScriptTask(p)??false;const r=asRider(ped);return !!r&&r.seat==='driver'&&scriptCars.carTaskRunning(r.car);},
+                 scriptPedDriverVehicle:ped=>{
+                  const p=onFoot(ped);if(!p?.vehicleScanner)return;
+                  const from=p.actor.player.position;
+                  // CTaskComplexEnterAnyCarAsDriver compares live positions,
+                  // since the vehicles may have moved since the last scan.
+                  // Use free seats only. The boarding task cannot evict a driver.
+                  const entity=p.vehicleScanner.closest({x:from.x,y:from.y+PED_ORIGIN_HEIGHT,z:from.z},car=>{
+                   if(!isScriptDrivable(car)||car.disposed||car.wrecked||car.occupied||!car.car.body.isEnabled())return;
+                   if(isScriptCar(car)?car.locked||car.driverLeaving||scriptVehicleDriverSeated(car):car.ambientRider)return;
+                   const handle=mission?.vehicles.handleOf(car);
+                   if(handle!==undefined&&mission?.peds.seatTaken(handle,'driver'))return;
+                   return car.car.body.translation();
+                  });
+                  return entity&&{entity,model:entity.modelId};
+                 },
                  scriptPedArrested:ped=>!!(asRider(ped)??onFoot(ped))?.arrested,
                  // CWorld::ClearExcitingStuffFromArea: the deletable peds and cars in the radius go, and the
                  // fires in it are put out, which is CFireManager::ExtinguishPoint and the car-fire pass.
@@ -9253,19 +9469,7 @@ async function boot() {
                  playerState:()=>gameLogic.state===GAMELOGIC_STATE_WASTED?'dead':gameLogic.state===GAMELOGIC_STATE_BUSTED?'arrested':'playing',
                  // Native axes, as the fire pool keeps them.
                  extinguishFiresAtPoint:(point,radius)=>weapons.fires.extinguishPoint({x:point.x,y:point.y,z:point.z},radius),
-                 clearArea:(point,radius)=>{
-                  const at={x:point.x,y:point.z,z:-point.y};
-                  pedestrians?.clearPedsInArea({x:at.x,z:at.z},radius);
-                  fleet?.clearCarsInArea({x:at.x,z:at.z},radius);
-                  // CFireManager::ExtinguishPoint works in the fire pool's native axes (the script's own point).
-                  weapons.fires.extinguishPoint({x:point.x,y:point.y,z:point.z},radius);
-                  // CWorld::ExtinguishAllCarFiresInArea: CVehicle::ExtinguishCarFire lifts every car but a wreck within the
-                  // sphere to 300 health, burning or not.
-                  for(const car of fleet?.cars??[])if(!car.wrecked){
-                   const p=car.car.body.translation();
-                   if(Math.hypot(p.x-at.x,p.y-at.y,p.z-at.z)<=radius&&car.health<=CAR_EXTINGUISHED_HEALTH)car.health=CAR_EXTINGUISHED_HEALTH;
-                  }
-                 },
+                 clearArea:(point,radius,flag)=>clearExcitingStuff({x:point.x,y:point.z,z:-point.y},radius,flag),
                  giveScriptPedWeapon:(ped,weaponType,ammo)=>{
                   const rider=asRider(ped);
                   if(rider){
@@ -9335,9 +9539,8 @@ async function boot() {
                  playerHasScriptTask:()=>playerTasks.active,
                  setPlayerCollision:uses=>{sim.setPlayerUsesCollision(uses);},
                  scriptPedInAir:ped=>!!onFoot(ped)?.air,
-                 scriptPedArea:ped=>onFoot(ped)?.areaCode??0,
+                 scriptPedArea:ped=>onFoot(ped)?.areaCode,
                  setScriptPedSkill:(ped,skill)=>{const p=onFoot(ped);if(p)pedestrians?.setWeaponSkill(p,skill);},
-                 setScriptPedUsedEntryExit:ped=>{const p=onFoot(ped);if(p)p.usedEntryExit=true;},
                  // CAutoPilot's fields; a car mission under way reads the cruise speed and style as it drives.
                  setScriptVehicleAutopilot:(car,field,value)=>{((car as ScriptCar).autopilotFields??={})[field]=value;
                   if(isScriptDrivable(car)&&(field==='cruiseSpeed'||field==='drivingStyle'))scriptCars.setAutopilotField(car,field==='cruiseSpeed'?'cruise':'style',value);},
@@ -9350,12 +9553,13 @@ async function boot() {
                   if(length<=0)return true;
                   const ray=new RAPIER.Ray(a,{x:d.x/length,y:d.y/length,z:d.z/length});
                   if(!flags)return !sim.world.castRay(ray,length,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
-                  const vehicleBodies=new Set<number>();
-                  for(const set of [fleet?.cars,fleet?.bikes,fleet?.boats,fleet?.planes,fleet?.trains])for(const v of set??[])vehicleBodies.add((v as {car?:{body:{handle:number}};body?:{handle:number}}).car?.body.handle??(v as {body:{handle:number}}).body.handle);
+                  if(flags.vehicles&&fleet?.vehicleBlocksRay(ray,length))return false;
+                  if(!flags.buildings&&!flags.objects&&!flags.peds)return true;
+                  const vehicles=fleet?.vehicleBodyHandles();
                   const blocks=(c:import('@dimforge/rapier3d-compat').Collider)=>{
                    const body=c.parent();
+                   if(body&&vehicles?.has(body.handle))return false;
                    if(!body||body.isFixed())return flags.buildings;
-                   if(vehicleBodies.has(body.handle))return flags.vehicles;
                    if(c.handle===sim.playerCollider.handle||pedestrians?.pedPosition(c.handle))return flags.peds;
                    return flags.objects;
                   };
@@ -9365,15 +9569,7 @@ async function boot() {
                  // bounds stand in for it. The handles are gathered first and sorted into the lists after the query.
                  pickupsInBubble:(p,radius)=>pickups.anyInBubble(p,radius),
                  moneyPickupsInBubble:(p,radius)=>pickups.moneyInBubble(p,radius)||moneyDrops.anyInSphere({x:p.x,y:p.z,z:-p.y},radius),
-                 // TestSphereAgainstWorld with only the vehicles list: gathered first, sorted after the query.
-                 vehicleInSphere:(p,radius)=>{
-                  const found:number[]=[];
-                  sim.world.intersectionsWithShape({x:p.x,y:p.z,z:-p.y},{x:0,y:0,z:0,w:1},new RAPIER.Ball(radius),c=>{found.push(c.handle);return true;},RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-                  if(!found.length)return false;
-                  const vehicleBodies=new Set<number>();
-                  for(const set of [fleet?.cars,fleet?.bikes,fleet?.boats,fleet?.planes,fleet?.trains])for(const v of set??[])vehicleBodies.add((v as {car?:{body:{handle:number}};body?:{handle:number}}).car?.body.handle??(v as {body:{handle:number}}).body.handle);
-                  return found.some(h=>{const body=sim.world.getCollider(h)?.parent();return !!body&&vehicleBodies.has(body.handle);});
-                 },
+                 vehicleInSphere:(p,radius)=>fleet?.vehicleInSphere({x:p.x,y:p.z,z:-p.y},radius)??false,
                  // The vehicle pool: the fleet's cars, bikes, boats and aircraft, by their positions in native axes.
                  vehicleOfModelsInBox:(models,min,max)=>{
                   for(const set of [fleet?.cars,fleet?.bikes,fleet?.boats,fleet?.planes])for(const v of set??[]){
@@ -9384,16 +9580,17 @@ async function boot() {
                   return false;
                  },
                  areaOccupied:(min,max,kinds)=>{
+                  if(kinds.vehicles&&fleet?.vehicleInBox({x:min.x,y:min.z,z:-max.y},{x:max.x,y:max.z,z:-min.y}))return true;
+                  if(!kinds.buildings&&!kinds.peds&&!kinds.objects&&!kinds.dummies)return false;
                   const found:import('@dimforge/rapier3d-compat').Collider[]=[];
                   sim.world.collidersWithAabbIntersectingAabb({x:(min.x+max.x)/2,y:(min.z+max.z)/2,z:-(min.y+max.y)/2},{x:(max.x-min.x)/2,y:(max.z-min.z)/2,z:(max.y-min.y)/2},c=>{found.push(c);return true;});
                   if(!found.length)return false;
-                  const vehicleBodies=new Set<number>();
-                  for(const set of [fleet?.cars,fleet?.bikes,fleet?.boats,fleet?.planes,fleet?.trains])for(const v of set??[])vehicleBodies.add((v as {car?:{body:{handle:number}};body?:{handle:number}}).car?.body.handle??(v as {body:{handle:number}}).body.handle);
+                  const vehicleBodies=fleet?.vehicleBodyHandles();
                   return found.some(c=>{
                    if(c.isSensor())return false;
                    if(scriptObjectViews?.objectForCollider(c.handle)!==undefined)return kinds.objects;
                    const body=c.parent();
-                   if(body&&vehicleBodies.has(body.handle))return kinds.vehicles;
+                   if(body&&vehicleBodies?.has(body.handle))return false;
                    if(c.handle===sim.playerCollider.handle||pedestrians?.pedPosition(c.handle))return kinds.peds;
                    const kind=importedScene?.sources.get(c.handle)?.entityKind;
                    if(kind==='dummy')return kinds.dummies;
@@ -9406,6 +9603,7 @@ async function boot() {
                   return pedestrians?.deadPedCandidates(ped===undefined?'player':onFoot(ped)!)??[];
                  },
                  nearestEntryExit:(x,y,radius)=>entryExits?.findNearest(x,y,radius)?.index,
+                 entryExitRadarPosition:(index,point)=>entryExits?.radarPosition(index,point)??point,
                  // The one event a browser ped answers, and whether it is still answering it.
                  scriptPedRespondingTo:(ped,event)=>{
                   const p=onFoot(ped);
@@ -9575,8 +9773,8 @@ async function boot() {
                  },
                  setScriptPedAnim:(ped,animation,change)=>{if(ped===undefined){if(render.nativeCharacter)setCharacterAnim(render.nativeCharacter,animation,change);return;}const p=onFoot(ped);if(p)pedestrians?.setAnim(p,animation,change);},
                  playerAnimProgress:animation=>{const view=render.nativeCharacter;return view&&(view.reactionName??'').toLowerCase()===animation.toLowerCase()?view.reactionProgress:undefined;},
-                 setScriptPedSpeech:(ped,shutUp)=>{const p=onFoot(ped);if(p)p.shutUp=shutUp;},
-                 setScriptPedFacialTalk:(ped,seconds)=>{const p=onFoot(ped);if(p)p.facialTalk=seconds;},
+                 stopPedSpeech:ped=>{sound.nativeEngine?.stopPedSpeech(ped);},
+                 pedSpeechPlaying:ped=>sound.nativeEngine?.pedSpeechPlaying(ped)??false,
                  hideScriptPedWeapon:(ped,hidden)=>{const p=onFoot(ped);if(p)pedestrians?.hideWeapon(p,hidden);},
                  // CExplosion::AddExplosion, which the weapon system already runs for its own blasts.
                  addExplosion:(position,type,options)=>{weapons.debugExplosion({x:position.x,y:position.z,z:-position.y},type,options?.sound??true);},
@@ -9588,9 +9786,6 @@ async function boot() {
                  projectilesInBox:(min,max,destroy)=>weapons.projectilesInBox(min,max,destroy),
                  setScriptVehicleHeatSeekTargetable:(car,targetable)=>{(car as {hsTargetable?:boolean}).hsTargetable=targetable;},
                  recolourScriptVehicle:(car,primary,secondary)=>{if(isScriptCar(car))fleet?.recolourCar(car,primary,secondary);},
-                 // The depot carries no speech banks, so no ped speaks and there is nothing to silence; the
-                 // gate is held so a script that closes and opens it carries on.
-                 setAllPedSpeechDisabled:disabled=>{allPedSpeechDisabled=disabled;},
                  scriptPedLastDamagedBy:ped=>(onFoot(ped)??asRider(ped))?.lastDamagedBy,
                  scriptPedLastWeaponDamage:ped=>(onFoot(ped)??asRider(ped))?.lastWeaponDamage??-1,
                  clearScriptPedLastWeaponDamage:ped=>{const p=onFoot(ped)??asRider(ped);if(p)p.lastWeaponDamage=-1;},
@@ -9635,7 +9830,21 @@ async function boot() {
                  scriptPlaneGearStatus:vehicle=>vehicle instanceof WorldPlane?vehicle.gearStatus:0,
                  scriptPlaneStartsInAir:vehicle=>{if(vehicle instanceof WorldPlane)vehicle.startsInAir();},
                  scriptVehicleIsDead:car=>{const v=car as {wrecked?:boolean;drowning?:boolean;disposed?:boolean};return v.disposed===true||v.wrecked===true||v.drowning===true;},
-                 pedEnteringCar:ped=>ped===undefined?carEntry.active||bikeMount.active:onFoot(ped)?.order?.kind==='enterCar',
+                 entryTarget:ped=>{
+                  if(ped!==undefined){
+                   const order=onFoot(ped)?.order;
+                   if(order?.kind==='enterCar')return {handle:order.vehicle,approaching:order.waitingSeat===undefined};
+                   if(order?.kind==='standStill'&&order.boardingVehicle!==undefined)return {handle:order.boardingVehicle,approaching:false};
+                   return;
+                  }
+                  // A close, shuffle or pickup is still part of entering. A dismount or exit isn't.
+                  const target=carEntry.entering?carEntry.car:bikeApproach?.bike??
+                   (bikeMount.phase==='pickUp'||bikeMount.phase==='mount'?bikeMount.bike:undefined);
+                  if(target)return target.disposed?undefined:{entity:target,model:target.modelId,
+                   approaching:carEntry.phase==='approach'||bikeApproach!==undefined};
+                  if(playerTasks.entryVehicle!==undefined)return {handle:playerTasks.entryVehicle,approaching:true};
+                  for(const plane of fleet?.planes??[])if(!plane.disposed&&plane.entry?.phase==='getin')return {entity:plane,model:plane.modelId,approaching:false};
+                 },
                  vehicleModelClass:model=>fleet?.vehicleClass(model),
                  sortOutScriptObjectCollisionWithCar:(object,car)=>{
                   // The native handler (0x1001e4364, tail 0x1001e4580) stores any vehicle pointer, including ZERO4's heli.
@@ -9686,7 +9895,13 @@ async function boot() {
                  setHeatHazeFX:enable=>{postEffects.heatHazeFX=enable;},
                  playerStreetGroupFollowers:()=>(pedestrians?.streetFollowers()??0)+carEntry.ridingFollowers(),
                  playerStreetGroupMembers:()=>pedestrians?.streetGroupMembers().map(p=>({ped:p,pedType:nativePedType(p.pedType)??4,model:p.modelRef}))??[],
-                 setScriptPedFollowsPlayer:(ped,follows)=>{const p=onFoot(ped);if(p&&p.follow!==follows){p.follow=follows;if(!follows)p.foe=undefined;}},
+                 orderPlayerGroup:follow=>pedestrians?.orderFollowers(follow),
+                 setScriptPedFollowsPlayer:(ped,follows,stay)=>{
+                  const p=onFoot(ped);if(!p||p.follow===follows)return;
+                  p.follow=follows;
+                  p.holdPosition=follows&&stay&&!p.ignoresGroupCommands?{...p.actor.player.position}:undefined;
+                  if(!follows)p.foe=undefined;
+                 },
                  setEntryExitGroupWarping:(x,y,radius,on)=>{entryExits?.setAcceptNpcGroupNear(x,y,radius,on);},
                  setScriptPedDriveBy:(ped,task)=>{
                   const rider=asRider(ped);if(!rider)return undefined;
@@ -9742,7 +9957,7 @@ async function boot() {
                   setScriptVehicleAngularVelocity(body,scriptVelocity,add);
                  },
                  explosionInArea:(type,min,max)=>weapons.explosionSlots.inArea(type,min,max),
-                 scriptVehicleBaseOffset:car=>{const v=car as {baseOffset?:number;nativeBody?:{boundsMin:{z:number}};assets?:{collision?:{bounds:{min:number[]}}}};return v.baseOffset??-(v.nativeBody?.boundsMin.z??v.assets?.collision?.bounds.min[2]??0);},
+                 scriptVehicleBaseOffset,
                  clearSpaceForScriptVehicle:car=>{if(isScriptDrivable(car)||car instanceof WorldPlane||car instanceof WorldBoat||car instanceof WorldTrain)fleet?.clearSpaceFor(car);},
                  rejoinScriptVehicleRoads:car=>{if(isScriptDrivable(car))scriptCars.rejoinRoads(car);},
                  resumeScriptVehicleAfterWarp:car=>{
@@ -10033,8 +10248,12 @@ async function boot() {
                   const held=onFoot(ped),type=held?.weaponType;
                   return type!==undefined&&inv.slotOf(type)===slot?{type,ammo:held?.totalAmmo??0,model:model(type)}:{type:0,ammo:0,model:model(0)};
                  },
-                 setPlayerUsedEntryExit:(x,y,radius)=>{if(entryExits)entryExits.enteredBy=entryExits.findNearest(x,y,radius);},
-                 playerEntryExit:()=>{const e=entryExits?.enteredBy;return e&&{name:e.name,position:entryExitPosition(e),heading:e.angle*180/Math.PI};},
+                 assignEntryExit:(x,y,radius,player)=>{
+                   const used=entryExits?.assignDoor(x,y,radius,player),area=used?.destination?.area??0;
+                   if(player){playerAreaCode=area;spawnPointSky(used?.destination??{skyColor:0});}
+                   return {door:used?.door,area};
+                 },
+                 playerEntryExit:()=>entryExits?.enteredBy,
                  scriptVehicleMass:car=>(car as {assets?:{handling?:{values?:{mass?:number}}}}).assets?.handling?.values?.mass??0,
                  setScriptVehicleLightsFlag:(car,on)=>{if(car&&typeof car==='object'&&'lightsFlag' in car)(car as ScriptCar).lightsFlag=on;},
                  setScriptVehicleOverrideLights:(car,lights)=>{if(car&&typeof car==='object'&&'overrideLights' in car)(car as ScriptCar).overrideLights=lights&3;},
@@ -10093,12 +10312,9 @@ async function boot() {
                   if(drive!==undefined&&(drive!=='recordedPath'||c.recordingSlot<0)){scriptCars.forget(c);c.autopilot=undefined;}
                  },
                  teleportPlayer:position=>{
-                  const x=position.x,z=-position.y,y=position.z,seated=worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car,car=isScriptCar(seated)?seated:undefined;
-                  // CPed::Teleport on a ped in a vehicle moves the vehicle, its base on the point
-                  // (GetDistanceFromCentreOfMassToBaseOfModel), with him in it.
-                  const other=car?undefined:seated??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-                  if(car||other){
-                   const body=car?car.car.body:other!.body,lift=car?-car.nativeBody.boundsMin.z:-other!.assets.collision.bounds.min[2];
+                  const x=position.x,z=-position.y,y=position.z,seated=seatedScriptVehicle();
+                  if(seated){
+                   const {body,lift}=seated;
                    const point={x,y:y+lift,z};
                    body.setTranslation(point,true);if(body.isKinematic())body.setNextKinematicTranslation(point);
                    body.setLinvel({x:0,y:0,z:0},true);body.setAngvel({x:0,y:0,z:0},true);
@@ -10107,11 +10323,9 @@ async function boot() {
                    sim.player.position={...point};sim.player.previous={...point};
                   }else{
                    carEntry.cancel();sim.flushPlayerTasks();
-                   sim.recoverScriptedOrigin=position.recoverFromOverlap===true;
-                   sim.player.position={x,y,z};sim.player.previous={x,y,z};sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
+                   sim.pendingPedPlacement=position.recoverFromOverlap?'origin':'feet';
+                   sim.placePlayerFeet(x,y,z);sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
                    sim.player.grounded=false;
-                   const center={x,y:y+sim.playerCenterHeight,z};
-                   sim.playerBody.setTranslation(center,true);sim.playerBody.setNextKinematicTranslation(center);sim.playerCollider.setTranslation(center);
                   }
                   requestScriptTeleportTerrain(position.groundPending);
                   return true;
@@ -10128,7 +10342,7 @@ async function boot() {
                   // CTaskSimpleCarSetPedInAsDriver on a player seated in another car: he leaves that one where he sits
                   // (as WARP_CHAR_FROM_CAR_TO_COORD sets him out) and is put in this one.
                   const seatedIn=worldCar?.occupied?worldCar:fleet?.occupied??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-                  carEntry.cancel();bikeMount.abandon();
+                  carEntry.cancel();bikeApproach=undefined;bikeMount.abandon();
                   if(seatedIn){
                    const at={...sim.player.position};
                    if(isScriptCar(seatedIn))seatedIn.setPedOut(at);else seatedIn.finishExit(at);
@@ -10149,9 +10363,7 @@ async function boot() {
                    ride?.finishExit({x,y,z});sim.flushPlayerTasks();
                   }
                   else{
-                   sim.flushPlayerTasks();sim.player.position={x,y,z};sim.player.previous={x,y,z};
-                   const center={x,y:y+sim.playerCenterHeight,z};
-                   sim.playerBody.setTranslation(center,true);sim.playerBody.setNextKinematicTranslation(center);sim.playerCollider.setTranslation(center);
+                   sim.flushPlayerTasks();sim.placePlayerFeet(x,y,z);
                   }
                   sim.player.grounded=false;
                   requestScriptTeleportTerrain(position.groundPending);
@@ -10206,7 +10418,7 @@ async function boot() {
                   if(carEntry.car===car&&!carEntry.seated)carEntry.cancel();
                   if(bikeMount.bike===car&&bikeMount.active&&!(car as {occupied?:boolean}).occupied)bikeMount.abandon();
                   const seated=car as {occupied?:boolean;setPedOut?:(foot:{x:number;y:number;z:number})=>void;finishExit?:(foot?:{x:number;y:number;z:number})=>void};
-                  if(seated.occupied){const at={...sim.player.position};carEntry.cancel();bikeMount.abandon();if(seated.setPedOut)seated.setPedOut(at);else seated.finishExit?.(at);}if(isScriptDrivable(car)||car instanceof WorldTrain||car instanceof WorldPlane||car instanceof WorldBoat)fleet?.removeVehicle(car);},
+                  if(seated.occupied){const at={...sim.player.position};carEntry.cancel();bikeApproach=undefined;bikeMount.abandon();if(seated.setPedOut)seated.setPedOut(at);else seated.finishExit?.(at);}if(isScriptDrivable(car)||car instanceof WorldTrain||car instanceof WorldPlane||car instanceof WorldBoat)fleet?.removeVehicle(car);},
                  // CVehicle::m_fHealth, and GET_CAR_SPEED's m_vecMoveSpeed magnitude times fifty, which for a
                  // body the browser moves in units a second is the magnitude itself.
                  playerVehicleEntity:()=>worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane,
@@ -10274,8 +10486,14 @@ async function boot() {
                  explodeScriptVehicle:car=>{(car as {blowUp?:()=>void}).blowUp?.();},
                  explodeScriptVehicleInCutscene:(car,o)=>{if(isScriptCar(car))car.blowUpInCutscene(o);else (car as {blowUp?:()=>void}).blowUp?.();},
                  fixScriptVehicle:car=>{if(isScriptCar(car))car.fix();else (car as {health:number}).health=1000;},
-                 setScriptVehicleVisible:(car,visible)=>{if(!isScriptCar(car))return;car.scriptVisible=visible;car.showForArea(render.lighting.area);},
-                 setScriptVehicleArea:(car,area)=>{if(!isScriptCar(car))return;car.areaCode=area;car.showForArea(render.lighting.area);},
+                 setScriptVehicleVisible:(entity,visible)=>{
+                  const vehicle=entity as VehicleVisibility;
+                  vehicle.scriptVisible=visible;showVehicleForArea(vehicle,render.lighting.area);
+                 },
+                 setScriptVehicleArea:(entity,area)=>{
+                  const vehicle=entity as VehicleVisibility;
+                  vehicle.areaCode=area;showVehicleForArea(vehicle,render.lighting.area);
+                 },
                  setScriptVehicleProofs:(car,proofs)=>{(car as ScriptCar).proofs={...proofs};},
                  setScriptVehicleCanBeDamaged:(car,canBeDamaged)=>{(car as ScriptCar).canBeDamaged=canBeDamaged;},
                  setScriptVehicleDoorLock:(car,locked)=>{(car as ScriptCar).locked=locked;},
@@ -10367,7 +10585,7 @@ async function boot() {
                  },
                  scriptVehicleSeatDoor:scriptVehicleExitPosition,
                  setScriptVehicleCanBeVisiblyDamaged:(car,state)=>{(car as ScriptCar).canBeVisiblyDamaged=state;},
-                 setTimeScale:scale=>{cheatTimeScale=scale;},
+                 setTimeScale:scale=>{gameplayTimeScale=scale;},
                  // CWeather::SetWeatherToAppropriateTypeNow: the player's region's first list entry, the forcing released.
                  setWeatherToAppropriateTypeNow:()=>{weather.setAppropriateNow(sim.player.position.x,-sim.player.position.z);},
                  // The one ped the browser holds. CTheScripts::IsPedStopped asks a vehicle whether its moving
@@ -10391,7 +10609,7 @@ async function boot() {
                    moveSpeed:vehicle?speed:Math.hypot(sim.player.speed,sim.player.verticalSpeed),groundSpeed:vehicle?speed:sim.player.speed,
                    health:sim.player.health,dead:sim.player.health<=0,
                    heading:((((sim.player.heading-Math.PI)*180/Math.PI)%360)+360)%360,
-                   areaCode:render.lighting.area,
+                   areaCode:playerAreaCode,
                    // The inventory holds one of each weapon the player has picked up, and the catalog says
                    // which of them are melee. A weapon with no ammo counts while he holds it if it is used without
                    // any (CWeapon::HasWeaponAmmoToBeUsed: the fists' and the melee slots', and the parachute, which
@@ -10421,11 +10639,11 @@ async function boot() {
                  // game, no event responses and no script commands given to the player, so those are none.
                  playerMissionGates:()=>({
                   statePlaying:gameLogic.state===0,coopGoingOn:false,
-                  inControl:sim.player.health>0&&!sim.knockdown&&sim.deathRemaining<=0,
+                  inControl:playerInControlForMission(),
                   driving:!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||fleet?.occupiedPlane),
                   alive:sim.player.health>0,
                   physicalResponseTask:!!sim.knockdown,eventResponseTask:false,
-                  nonDrivePrimaryTask:!!sim.climb||!!entryExits?.active,
+                  nonDrivePrimaryTask:!!sim.climb||!!entryExits?.active||playerTasks.nonDrivePrimary,
                   attackTask:input.down('MouseFire')||input.down('ControlLeft')||input.down('ControlRight'),
                   scriptCommandEvent:false,
                  }),
@@ -10520,7 +10738,7 @@ async function boot() {
                  buildPlayerModel:rebuildPlayerIfNeeded,
                  // The browser's police drive themselves; stopping them where they stand would need the task
                  // clearing the original does, which it has no equivalent of yet.
-                 stopAllLawEnforcers:()=>{},
+                 stopAllLawEnforcers:()=>fleet?.stopAllLawEnforcers(),
                  // CPlayerInfo::MakePlayerSafe: the player takes no damage at all while it is on, the wanted
                  // system's everybody-back-off goes with it and every car's bCanBeDamaged follows. Turning it on
                  // also clears adrenaline, puts out the fires and car fires within the radius and removes every
@@ -10618,10 +10836,12 @@ async function boot() {
                 });
                 // The script's wanted commands act on the player's own CWanted, not a copy of their own.
                 mission.runtime.game.useWanted(law.native);
-                // CStats::IncrementStat's food stats read and heal the player. UpdateStatsAddToHealth, which follows
-                // the raw m_fHealth += value, is a retail stub; the port keeps health within the maximum, as the HUD
-                // bar does, and the rest goes to fat through STAT_CALORIES.
+                // Meals use the live health, capacity and hunger clock, including
+                // when the script runtime starts after the reaction table arrives.
                 {const game=mission.runtime.game;game.stats.onUpdateMessage=displayStatUpdate;
+                 game.menus.carColours=()=>fleet?.paintGrid()??[];
+                 game.stats.player={body:sim.player,info:game.playerInfo,hunger};
+                 if(reactionValues)game.stats.configureFood(reactionValues);
                  progression.bindTrainingStats(game.stats,{deferBody:true});
                  sim.playerLungCapacity=()=>nativeLungCapacity(game.stats.get(225),game.stats.get(22));
                  sim.playerSprintCapacity=()=>nativeSprintCapacity(game.stats.get(22));
@@ -10631,7 +10851,7 @@ async function boot() {
                  sim.resetPlayerBreath();
                  // CPlayerInfo::m_nMoney is the one purse the HUD shows and the score commands move.
                  game.bindMoney({get:()=>sim.money,set:v=>{sim.money=v;}});
-                 if(shoppingText)game.shopping.load(shoppingText);registerStreamedScripts();game.stats.player={health:()=>sim.player.health,maxHealth:()=>game.playerInfo.maxHealth,addHealth:addPlayerHealth,ateEnough:()=>{hunger.hoursDidntEat=0;}};
+                 if(shoppingText)game.shopping.load(shoppingText);registerStreamedScripts();
                  // Weapon skills (GetSkillStatIndex: pistol 22 to M4 31 on stats 69-78, the Tec-9 sharing machine pistol).
                  // Driving stat ownership waits until MAIN's initial zero write has completed.
                  law.native.stats=game.stats;
@@ -10686,7 +10906,7 @@ async function boot() {
                   // BMX-class bike gets its own line.
                   playerCarRefusal:()=>{
                    const v=playerVehicle();if(!v)return 'unsprayable';
-                   if(BMX_CLASS_MODELS.has(v.modelId))return 'bmx';
+                   if(BMX_MODELS.has(v.modelId))return 'bmx';
                    return v.health<250||!isCarSprayable(v.modelId)?'unsprayable':undefined;
                   },
                   // IsPlayerOutsideGarage: his vehicle's spheres, or a ped-sized sphere at his middle, clear of the box.
@@ -10757,7 +10977,7 @@ async function boot() {
                   const ignored=(ignore?:number|'player')=>ignore==='player'?playerVehicle():ignore===undefined?undefined:vehicleOf(ignore);
                   const outside=(garage:import('./engine/ScmGarages').ScmGarage,v:Vehicle,margin:number)=>!spheresOf(v).some(s=>ScmGarages.sphereTouching(garage,s.p,s.r+margin));
                   game.garages.doors={
-                   get frameCounter(){return Math.floor(gameTimeExact*30/1000);},
+                   get frameCounter(){return gameFrameCounter;},
                    get nowMs(){return Math.trunc(gameTimeExact);},
                    playerCoors:()=>{const v=playerVehicle(),p=v?bodyOf(v).translation():sim.player.position;return [p.x,-p.z,p.y];},
                    playerVehicle:()=>{const v=playerVehicle();if(!v)return undefined;const p=bodyOf(v).translation();return {position:[p.x,-p.z,p.y],handlingFlags:(v.assets.handling as {values:{handlingFlags?:number}}).values.handlingFlags??0,handle:owner.vehicles.handleOf(v)};},
@@ -10796,7 +11016,7 @@ async function boot() {
                  }
                  game.garages.hideouts={
                   playerCentre:()=>{const v=playerVehicle(),p=v?bodyOf(v).translation():sim.player.position;return [p.x,-p.z,p.y];},
-                  playerVehicle:()=>{const v=playerVehicle();return !v?undefined:BMX_CLASS_MODELS.has(v.modelId)?'bmx':'vehicle';},
+                  playerVehicle:()=>{const v=playerVehicle();return !v?undefined:BMX_MODELS.has(v.modelId)?'bmx':'vehicle';},
                   playerOutside:(garage,margin)=>{
                    const v=playerVehicle();if(v)return !spheresOf(v).some(s=>ScmGarages.sphereTouching(garage,s.p,s.r+margin));
                    const p=sim.player.position;return !ScmGarages.sphereTouching(garage,[p.x,-p.z,p.y],.5+margin);

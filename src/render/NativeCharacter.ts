@@ -23,6 +23,7 @@ import { swimMotion, swimRootTrack } from '../animation/swimMotion';
 import { modelObject } from '../assets/ModelObjects';
 import type { DffModel } from '../assets/dff';
 import type { NativeAnimation } from '../assets/ifp';
+import { animationTime, sampleTrack } from '../animation/sample';
 import type { ModelTexture } from '../assets/modelTextures';
 import type { Controls, Simulation } from '../simulation/Simulation';
 import { NativeMoveAnims, type MoveClip } from '../animation/nativeMoveAnims';
@@ -63,6 +64,8 @@ const rollAction = (action: Action) => action === 'crouchRollL' || action === 'c
 const DUCK_ACTIONS = { fwd: 'crouchWalk', bwd: 'crouchWalkBack', rollL: 'crouchRollL', rollR: 'crouchRollR', stop: 'crouchIdle' } as const satisfies Record<DuckMoveClip, Action>;
 const TRANSITION_SECONDS = .18;
 const entityLightPosition=new Vector3();
+const talkPosition=new Vector3(),talkScale=new Vector3(),talkRotation=new Quaternion();
+const talkPose={rotation:new Quaternion(),translation:null};
 /** AnimAssocDescriptions marks HIT_FRONT, HIT_WALK and the combo hits for forward velocity extraction. */
 const FORWARD_HIT_CLIPS=new Set(['hit_front','hit_walk','hit_gun_butt',
   ...Object.values(MELEE_SWING_CLIPS).flatMap(combo=>combo.hits.map(name=>name.toLowerCase()))]);
@@ -114,6 +117,27 @@ export class NativeCharacter {
     if(this.bones.has(id))return this.bones.get(id);
     const index=this.source.model.frames.findIndex(f=>f.hanim?.id===id);let bone:Object3D|undefined;this.owner.root.traverse(o=>{if(o.userData.nativeFrame===index)bone=o;});
     this.bones.set(id,bone);return bone;
+  }
+  private talkingJaw?:{node:Object3D;base:Matrix4;applied:boolean};
+  /** CTaskComplexFacial associates FACTALK with the speaker's IDLE_CHAT gesture. */
+  applyChatFacialTalk(clip:NativeAnimation){
+    const reaction=this.reaction;
+    if(reaction?.name==='idle_chat')this.applyFacialTalk(clip,reaction.time,Math.min(1,reaction.time*4));
+  }
+  /** FACTALK is a rotation-only jaw track. Preserve the underlying clip's translation and scale. */
+  applyFacialTalk(clip:NativeAnimation,seconds:number,weight:number){
+    const node=this.bone(8),track=clip.tracks.find(t=>t.boneId===8);
+    if(!node||!track||!this.root.visible||!sampleTrack(track,animationTime(clip,seconds),talkPose))return;
+    const jaw=this.talkingJaw??={node,base:new Matrix4(),applied:false};
+    if(!jaw.applied)jaw.base.copy(node.matrix);
+    jaw.base.decompose(talkPosition,talkRotation,talkScale);
+    node.matrix.compose(talkPosition,talkRotation.slerp(talkPose.rotation,weight),talkScale);
+    node.matrixWorldNeedsUpdate=true;node.updateMatrixWorld(true);jaw.applied=true;
+  }
+  /** Partial body animations need not animate the jaw. Never feed the last override back into a transition. */
+  private restoreJaw(){
+    const jaw=this.talkingJaw;
+    if(jaw?.applied){jaw.node.matrix.copy(jaw.base);jaw.node.matrixWorldNeedsUpdate=true;jaw.applied=false;}
   }
   /** The bone's world matrix (RpHAnimHierarchyGetMatrixArray's entry), or undefined without that bone. */
   boneMatrix(id:number,out=new Matrix4()){const bone=this.bone(id);if(!bone)return undefined;return out.copy(this.worldOf(bone));}
@@ -895,6 +919,7 @@ export class NativeCharacter {
     return crossed(first)?{move,foot:'right'}:crossed(duration/2+first)?{move,foot:'left'}:undefined;
   }
   updateSeated(vehicle:Object3D,seat:Vector3){
+    this.restoreJaw();
     const binding=this.reactions.get('car_sit');if(!binding){this.root.visible=false;return;}
     this.root.position.copy(vehicle.localToWorld(seat.clone()));this.root.quaternion.copy(vehicle.getWorldQuaternion(new Quaternion()));this.root.visible=vehicle.visible;
     this.worldPoseReady=true;
@@ -922,9 +947,12 @@ export class NativeCharacter {
   /** Samples a vehicle clip with the entity pinned in car space (`vehicle` + native-space `local`) or standing in the world.
    * `blend` fades from the previously rendered pose (BlendAnimation delta × time); `overlay` weights a partial clip's final
    * frame, `overlays` layer sequentially, and `partials` sum simultaneous track-aware associations. */
-  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{clip:string;seconds:number;blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[];scriptAnimation?:string}){
+  updateVehicle(frame:{vehicle?:Object3D;local?:{x:number;y:number;z:number};headingOffset?:number;position?:{x:number;y:number;z:number};heading?:number;renderWithVehicle?:boolean},pose:{clip:string;seconds:number;base?:{clip:string;seconds:number};blend?:number;overlay?:{clip:string;amount:number};overlays?:readonly {clip:string;amount:number;seconds:number}[];partials?:readonly {clip:string;amount:number;seconds:number}[];scriptAnimation?:string}){
+    this.restoreJaw();
     setVehicleRenderOwner(this.root,frame.renderWithVehicle===false?undefined:frame.vehicle);
-    const binding=this.vehicleBindings.get(pose.clip);if(!binding){this.root.visible=false;return false;}
+    const action=this.vehicleBindings.get(pose.clip),base=pose.base??pose;
+    const binding=pose.base?this.vehicleBindings.get(base.clip):action;
+    if(!binding||!action){this.root.visible=false;return false;}
     if(frame.vehicle&&frame.local){this.root.position.copy(frame.vehicle.localToWorld(new Vector3(frame.local.x,frame.local.z,-frame.local.y)));this.root.quaternion.copy(frame.vehicle.getWorldQuaternion(new Quaternion()));if(frame.headingOffset)this.root.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,1,0),frame.headingOffset));this.root.visible=frame.vehicle.visible;this.worldPoseReady=true;}
     else if(frame.position){this.root.position.set(frame.position.x,frame.position.y,frame.position.z);this.root.rotation.set(0,(frame.heading??0)+this.headingOffset,0);this.root.visible=true;this.worldPoseReady=true;}
     if(pose.clip!==this.vehicleClip){
@@ -935,8 +963,11 @@ export class NativeCharacter {
     this.transition.restoreTargets();
     if(pose.partials?.length){
       this.vehiclePartialPose??=new PartialPose(this.shadowRootBone);
-      this.vehiclePartialPose.sample(binding,pose.seconds,pose.partials.flatMap(layer=>{const binding=this.vehicleBindings.get(layer.clip);return binding?[{binding,seconds:layer.seconds,amount:layer.amount}]:[];}));
-    }else binding.sample(pose.seconds,false,false);
+      this.vehiclePartialPose.sample(binding,base.seconds,pose.partials.flatMap(layer=>{const binding=this.vehicleBindings.get(layer.clip);return binding?[{binding,seconds:layer.seconds,amount:layer.amount}]:[];}));
+    }else binding.sample(base.seconds,false,false);
+    // Script gestures replace only the tracks they supply. Keep the seat
+    // transform and the pedalling legs from the current frame underneath.
+    if(pose.base)action.sample(pose.seconds,false,false);
     this.transition.apply(pose.blend??1);
     // The single `overlay` holds its final frame; `overlays` play each at its own time, laid on in turn.
     const layers=pose.overlays??(pose.overlay?[{...pose.overlay,seconds:Infinity}]:[]);
@@ -950,7 +981,7 @@ export class NativeCharacter {
     this.updatePoseMatrices();this.poseRevision++;return true;
   }
   /** Leaves vehicle posing; the next on-foot sample restores every bone the vehicle clips touched. */
-  endVehicle(){setVehicleRenderOwner(this.root);this.transition.capture();for(const binding of this.vehicleBindings.values())binding.restore();this.vehicleClip=undefined;this.transitionTime=this.previousTransitionTime=0;this.transitionDuration=TRANSITION_SECONDS;this.poseGeneration++;}
+  endVehicle(){this.restoreJaw();setVehicleRenderOwner(this.root);this.transition.capture();for(const binding of this.vehicleBindings.values())binding.restore();this.vehicleClip=undefined;this.transitionTime=this.previousTransitionTime=0;this.transitionDuration=TRANSITION_SECONDS;this.poseGeneration++;}
   private transitionTargets(){const targets:Object3D[]=[];this.owner.root.traverse(o=>{if(Number.isInteger(o.userData.nativeFrame)&&this.source.model.frames[o.userData.nativeFrame]?.hanim)targets.push(o);});return targets;}
   get inVehiclePose(){return !!this.vehicleClip;}
   /** m_nMoveState is PEDMOVE_SPRINT. */
@@ -976,6 +1007,7 @@ export class NativeCharacter {
     this.samplePose(this.previous + (this.seconds-this.previous)*alpha, this.previousTransitionTime + (this.transitionTime-this.previousTransitionTime)*alpha,this.canPlayWeaponPose(sim),reaction);
   }
   private samplePose(seconds: number, transitionTime: number, weaponPoseAllowed=true, reaction:ReactionPose|undefined=this.reaction) {
+    this.restoreJaw();
     this.transition.restoreTargets();
     // Clips layer on local matrices; world matrices are brought up to date once, below.
     const fraction = this.seconds === this.previous ? 1 : (seconds - this.previous) / (this.seconds - this.previous);

@@ -107,3 +107,118 @@ test('collision requested for another area stays out of the active exterior phys
  },{timeout:30000}).toBe(true);
  expect(errors).toEqual([]);
 });
+
+const op=(name:string,...args:number[])=>{const id=scmOpcode(name);return [id&255,id>>8,...args];};
+const float=(n:number)=>{const b=Buffer.alloc(4);b.writeFloatLE(n);return [6,...b];};
+
+test('a mission waiting on a distant car returns control only after its ground arrives',async({page})=>{
+ test.setTimeout(90000);
+ await start(page);
+ const car=[3,51,0];
+ // INTRO1 turns loading off directly after creating the car. The asynchronous model can arrive between script passes.
+ const code=[
+  ...op('CREATE_CAR',5,600&255,600>>8,...float(runway.x),...float(runway.y),...float(-100),...car),
+  ...op('SET_LOAD_COLLISION_FOR_CAR_FLAG',...car,4,0),
+  ...op('SET_PLAYER_CONTROL',4,0,4,0),
+ ];
+ // Exercise the same script predicate and control handoff as the return from the barber.
+ const loop=code.length,ready=op('IS_CAR_WAITING_FOR_WORLD_COLLISION',...car);
+ ready[1]|=0x80;
+ code.push(...op('WAIT',4,0),...ready,...op('GOTO_IF_FALSE',1,loop,0,0,0),
+  ...op('SET_PLAYER_CONTROL',4,0,4,1),...op('WAIT',1,0x60,0xea,0,0));
+ await page.evaluate(code=>{
+  (window as any).__game.missionForProfiling().runtime.start(0,[],{mission:true,space:Uint8Array.from(code)});
+ },code);
+ const handle=await page.waitForFunction(()=>{
+  const m=(window as any).__game.missionForProfiling(),h=m.runtime.missionLocals.getInt32(51*4,true);
+  return m.vehicles.entity(h)&&!m.playerControl&&h;
+ }).then(h=>h.jsonValue());
+ const get=()=>state(page,runway);
+ const waiting=()=>page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {waiting:m.runtime.world.vehicleIsWaitingForWorldCollision(h),control:m.playerControl,errors:m.gaveUp.length};
+ },handle);
+ const before=await get();
+ await expect.poll(async()=>(await get()).clock).toBeGreaterThan(before.clock+600);
+ expect(await waiting()).toEqual({waiting:true,control:false,errors:0});
+ expect(await get()).toMatchObject({ready:false,floor:null,requests:[],held:false});
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.setVehicleLoadCollisionFlag(h,true),handle);
+ await expect.poll(async()=>(await get()).replies.length,{timeout:7000}).toBe(1);
+ const held=await get();
+ expect(held.requests).toHaveLength(1);
+ expect(held).toMatchObject({ready:false,held:false,sameScene:true,grounded:true});
+ await expect.poll(async()=>(await get()).clock).toBeGreaterThan(held.clock+300);
+ expect(await waiting()).toEqual({waiting:true,control:false,errors:0});
+ await release(page);
+ await expect.poll(waiting,{timeout:15000}).toEqual({waiting:false,control:true,errors:0});
+ const position=await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.vehiclePosition(h),handle);
+ expect(position.z).toBeGreaterThan(14);expect(position.z).toBeLessThan(18);
+ await expect.poll(get).toMatchObject({floor:null,held:false,sameScene:true,grounded:true,ready:false,requests:held.requests});
+});
+
+test.describe('phone streaming',()=>{
+ test.use({viewport:{width:844,height:390},isMobile:true,hasTouch:true});
+ test('frozen or indoor cars do not request outdoor terrain and a released car drops its pending request',async({page})=>{
+  test.setTimeout(90000);
+  await start(page);
+  const code=[
+   ...op('CREATE_CAR',5,412&255,412>>8,...float(runway.x),...float(runway.y),...float(runway.z),3,51,0),
+   ...op('FREEZE_CAR_POSITION',3,51,0,4,1),
+   ...op('WAIT',1,0x60,0xea,0,0),
+  ];
+  await page.evaluate(code=>(window as any).__game.missionForProfiling().runtime.start(0,[],{mission:true,space:Uint8Array.from(code)}).id,code);
+  const handle=await page.waitForFunction(()=>{
+   const m=(window as any).__game.missionForProfiling(),h=m.runtime.missionLocals.getInt32(51*4,true);
+   return m.vehicles.entity(h)?.frozen&&h;
+  }).then(h=>h.jsonValue());
+  const get=()=>state(page,runway);
+  const checkIdle=async()=>{
+   const {clock}=await get();
+   await expect.poll(async()=>(await get()).clock).toBeGreaterThan(clock+350);
+   expect(await get()).toMatchObject({held:false,ready:false,floor:null,requests:[]});
+  };
+  await checkIdle();
+  await page.evaluate(h=>{
+   const w=(window as any).__game.missionForProfiling().runtime.world;
+   w.setVehicleAreaVisible(h,1);w.freezeVehiclePosition(h,false);
+  },handle);
+  await checkIdle();
+  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.setVehicleAreaVisible(h,0),handle);
+  await expect.poll(async()=>(await get()).replies.length,{timeout:15000}).toBe(1);
+  const pending=await get();
+  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.markVehicleNoLongerNeeded(h),handle);
+  await expect.poll(async()=>(await get()).clock).toBeGreaterThan(pending.clock+250);
+  await release(page);
+  await expect.poll(async()=>(await get()).clock).toBeGreaterThan(pending.clock+1000);
+  expect(await get()).toMatchObject({held:false,sameScene:true,grounded:true,ready:false,floor:null,requests:pending.requests});
+ });
+});
+
+test('mission actor placement uses remote terrain only when the script permits loading',async({page})=>{
+ test.setTimeout(90000);
+ await start(page);
+ const actor=[3,49,0],code=[
+  ...op('CREATE_CHAR',4,4,4,7,...float(runway.x),...float(runway.y),...float(-100),...actor),
+  ...op('SET_LOAD_COLLISION_FOR_CHAR_FLAG',...actor,4,0),
+  ...op('WAIT',1,0x60,0xea,0,0),
+ ];
+ await page.evaluate(code=>(window as any).__game.missionForProfiling().runtime.start(0,[],{mission:true,space:Uint8Array.from(code)}).id,code);
+ const handle=await page.waitForFunction(()=>{
+  const m=(window as any).__game.missionForProfiling(),h=m.runtime.missionLocals.getInt32(49*4,true);
+  return m.peds.entity(h)?.flags?.loadsCollision===false&&h;
+ },undefined,{timeout:10000}).then(h=>h.jsonValue());
+ const get=()=>state(page,runway);
+ const before=await get();
+ await expect.poll(async()=>(await get()).clock).toBeGreaterThan(before.clock+600);
+ expect(await get()).toMatchObject({ready:false,floor:null,requests:[],held:false});
+ await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.setPedLoadsCollision(h,true),handle);
+ await expect.poll(async()=>(await get()).replies.length,{timeout:10000}).toBe(1);
+ await release(page);
+ const height=()=>page.evaluate(h=>(window as any).__game.missionForProfiling().peds.entity(h).actor.player.position.y,handle);
+ await expect.poll(height,{timeout:10000}).toBeLessThan(17);
+ await expect.poll(get).toMatchObject({held:false,sameScene:true,ready:false,grounded:true});
+ const settled=await get();
+ await expect.poll(async()=>(await get()).clock).toBeGreaterThan(settled.clock+1000);
+ expect((await get()).requests).toHaveLength(1);
+ expect(await height()).toBeGreaterThan(14);
+});

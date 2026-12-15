@@ -3,10 +3,10 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {readFileSync} from 'node:fs';
 import {Progression} from '../src/simulation/Progression';
 import {Simulation} from '../src/simulation/Simulation';
-import {ScmStats} from '../src/engine/ScmGameState';
+import {ScmStats,STAT_MAX_HEALTH} from '../src/engine/ScmGameState';
 import {WeaponInventory} from '../src/weapons/Inventory';
 import {nativeLungCapacity} from '../src/simulation/nativeLungCapacity';
-import {NativeStatReactions,readActionReactionStats} from '../src/simulation/nativeStatReactions';
+import {AR,NativeStatReactions,readActionReactionStats} from '../src/simulation/nativeStatReactions';
 beforeAll(async()=>{await RAPIER.init();});
 const values=readActionReactionStats(readFileSync('public/play/world/files/data/ar_stats.dat','utf8'));
 function fixture(raw=''){
@@ -54,4 +54,45 @@ test('saving before the script stat store is bound retains loaded training witho
   const stats=new ScmStats(),messages:any[]=[];stats.onUpdateMessage=(...args)=>messages.push(args);progression.bindTrainingStats(stats);
   expect([stats.get(22),stats.get(225)]).toEqual([350,200]);expect(f.sim.player.breath).toBe(573);expect(messages).toEqual([]);
  }finally{f.sim.dispose();}
+});
+
+test('only dead recoveries advance the health reaction, and the gain survives a save',()=>{
+ const f=fixture();
+ try{
+  const {progression,stats}=f.load(),directions:boolean[]=[];
+  const training=new NativeStatReactions(values,(stat,amount,increase=true)=>{
+   directions.push(increase);stats.increment(stat,amount);
+  });
+  const restore=(health:number)=>training.respawn(health,stats.get(STAT_MAX_HEALTH));
+  for(let i=0;i<6;i++){restore(100);restore(0);}
+  expect(stats.get(STAT_MAX_HEALTH)).toBe(569);
+  restore(-1);
+  expect(stats.get(STAT_MAX_HEALTH)).toBe(579);
+  expect(directions).toEqual([false]);
+  expect(progression.save()).toBe(true);
+  expect(f.load().stats.get(STAT_MAX_HEALTH)).toBe(579);
+  for(let i=0;i<6;i++)restore(0);
+  expect(stats.get(STAT_MAX_HEALTH)).toBe(579);
+  restore(0);
+  expect(stats.get(STAT_MAX_HEALTH)).toBe(589);
+ }finally{f.sim.dispose();}
+});
+
+test('the respawn threshold uses the data rows and resets even at the 400-point floor',()=>{
+ const config=[...values],stats=new ScmStats();
+ config[AR.timeLimitDeathHealth]=0;
+ config[AR.decMaxHealth]=12;
+ const reactions=new NativeStatReactions(config,(stat,amount)=>stats.increment(stat,amount));
+ const recover=()=>reactions.respawn(0,stats.get(STAT_MAX_HEALTH));
+ stats.set(STAT_MAX_HEALTH,400);
+ recover();recover();
+ expect(stats.get(STAT_MAX_HEALTH)).toBe(400);
+ stats.set(STAT_MAX_HEALTH,401);
+ recover();
+ expect(stats.get(STAT_MAX_HEALTH)).toBe(401);
+ recover();
+ expect(stats.get(STAT_MAX_HEALTH)).toBe(413);
+ stats.set(STAT_MAX_HEALTH,995);
+ recover();recover();
+ expect(stats.get(STAT_MAX_HEALTH)).toBe(1000);
 });

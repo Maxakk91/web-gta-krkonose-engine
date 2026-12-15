@@ -17,6 +17,22 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
    const r=(window as any).__game.missionForProfiling().runtime;
    return r.globals.getInt32(5353*4,true);
   }),{timeout:15000}).toBe(1);
+ }else{
+  await page.waitForFunction(()=>(window as any).__game?.render()?.scriptShake!==undefined);
+  await page.evaluate(()=>{
+   const g=(window as any).__game,render=g.render(),sample=render.scriptShake;
+   const counts:Record<number,number>={};
+   render.scriptShake=()=>{
+    const angles=sample();
+    if(angles&&Math.hypot(angles.pitch,angles.yaw,angles.roll)>0){
+     const camera=g.missionForProfiling().runtime.game.camera;
+     const duration=Math.round(camera.endShakeTime-camera.startShakeTime);
+     counts[duration]=(counts[duration]??0)+1;
+    }
+    return angles;
+   };
+   g.introShakeFrames=()=>{render.scriptShake=sample;return counts;};
+  });
  }
  await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g?.missionForProfiling();if(!m)return false;
@@ -29,6 +45,12 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
   return {bike,at,cj,area:r.game.currentArea,mission:r.playerOnAMission(),health:g.sim.player.health,branch:r.globals.getInt32(5353*4,true)};
  });
  expect(start).toMatchObject({area:0,mission:true,health:100,branch:scene?1:0});
+ if(!scene){
+  const frames=await page.evaluate(()=>(window as any).__game.introShakeFrames());
+  console.log('Opening camera motion by duration',frames);
+  for(const duration of [20000,2500])expect(frames[duration]).toBeGreaterThan(1);
+ }
+ expect(await page.evaluate(()=>(window as any).__game.render().scriptShake())).toBeUndefined();
  expect(Math.hypot(start.at.x-2246.508,start.at.y+1263.087)).toBeLessThan(2);
  expect(Math.hypot(start.cj.x-2239.367,start.cj.y+1261.939)).toBeLessThan(2);
 
@@ -169,18 +191,20 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
      if(floor===null)throw new Error('Johnson house save disc has no floor');
      g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
     });
+    const attempts=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(146));
+    expect(attempts).toBeGreaterThanOrEqual(2); // failed rendezvous and successful retry
     await page.getByRole('button',{name:'Save checkpoint',exact:true}).click({timeout:20000});
     await expect(page.locator('.prompt')).toContainText('Game saved.');
     expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro))
-     .toEqual({passes:after.passes,progress:1,respect:after.respect,tutorial:2});
+     .toEqual({passes:after.passes,progress:1,respect:after.respect,tutorial:2,attempts,lastPassed:'INTRO_1'});
     await page.reload();
     await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
     await settledArea(3);
     await expect.poll(()=>page.evaluate(()=>{
      const r=(window as any).__game.missionForProfiling().runtime;
      return {cash:r.game.money,respect:r.game.stats.get(224),passes:r.game.stats.get(147),progress:r.globals.getInt32(448*4,true),
-      intro:r.active.some(({thread}:any)=>thread.name==='INTRO'),tutorial:r.globals.getInt32(65*4,true)};
-    }),{timeout:45000}).toEqual({...after,intro:false,tutorial:2});
+      attempts:r.game.stats.get(146),lastPassed:r.game.missionPassedKey,intro:r.active.some(({thread}:any)=>thread.name==='INTRO'),tutorial:r.globals.getInt32(65*4,true)};
+    }),{timeout:45000}).toEqual({...after,intro:false,tutorial:2,attempts,lastPassed:'INTRO_1'});
    }
    await page.evaluate(()=>{
     const g=(window as any).__game,p=g.state().player.position;

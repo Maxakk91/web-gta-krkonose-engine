@@ -1,7 +1,8 @@
+import {readFileSync} from 'node:fs';
 import {test,expect} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 /** While a cutscene runs the touch controls give way to a Skip button, as the iOS and Android port's do, which presses
- * the cutscene skip (Space, CCutsceneMgr::IsCutsceneSkipButtonBeingPressed); the controls come back after it. A scripted
+ * the cutscene skip (CCutsceneMgr::IsCutsceneSkipButtonBeingPressed). The controls come back after it. A scripted
  * scene in the widescreen bars clears them too, with Skip only while the script can skip it; the script holding the
  * player does not, as its minigames read the buttons. */
 test.use({hasTouch:true});
@@ -34,8 +35,32 @@ test('a phone skips a cutscene with the Skip button',async({page})=>{
  await scene(true,undefined);
  await expect(controls).toHaveAttribute('data-mode','cutscene');await expect(page.locator('.touch-stick-zone')).toBeHidden();
  await expect(page.locator('.touch-buttons .touch-button:not([hidden])')).toHaveCount(0);
- await scene(true,0);await expect(skip).toBeVisible();
+ await scene(true,0);await expect(skip).toBeHidden();
+ await scene(true,1234);await expect(skip).toBeVisible();
  await scene(true,undefined);await expect(skip).toBeHidden();
+ // Burning Desire polls Skip between two local guards without registering a label.
+ // Retain the original IF and success write, looping on WAIT 0 until a tap succeeds.
+ const file=readFileSync('public/play/world/files/scripts/main.scm');
+ const loop=[1,0,4,0,...file.subarray(690917,690937),0x4d,0,1,0,0,0,0,...file.subarray(690944,690951),0x4e,0];
+ await page.evaluate(code=>{
+  const w=window as any,r=w.__game.missionForProfiling().runtime;
+  const t=w.__pollSkip=r.start(0,[],{space:new Uint8Array(code),mission:true}).thread;
+  t.usesMissionCleanup=t.thisMustBeTheOnlyMissionRunning=false;
+  t.name='CRASH1';
+ },loop);
+ const guards=(ready:number,used:number,name='CRASH1')=>page.evaluate(async({ready,used,name})=>{
+  const t=(window as any).__pollSkip;
+  t.name=name;t.locals.setInt32(352*4,ready,true);t.locals.setInt32(354*4,used,true);
+  for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);
+ },{ready,used,name});
+ await guards(0,0);await expect(skip).toBeHidden();
+ await guards(1,1);await expect(skip).toBeHidden();
+ await guards(1,0);await expect(skip).toBeVisible();
+ await guards(1,0,'ZERO1');await expect(skip).toBeHidden();
+ await guards(1,0);await skip.tap();
+ await page.waitForFunction(()=>(window as any).__pollSkip.terminated);
+ expect(await page.evaluate(()=>(window as any).__pollSkip.locals.getInt32(354*4,true))).toBe(1);
+ await expect(skip).toBeHidden();
  await scene(false,undefined);await expect(controls).toHaveAttribute('data-mode','foot');
  // The script holding the player (SET_PLAYER_CONTROL off) leaves the buttons: a gym's machine or a dance reads the pad
  // itself while it holds him, and its help asks for them ("Press SPRINT rapidly to begin to pedal").

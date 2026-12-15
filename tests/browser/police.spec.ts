@@ -12,7 +12,8 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
   const law=new WantedSystem();law.setLevel(2);
   const clips=new VehicleAnimationLibrary(base);await clips.load(car.animGroup);
   const police=new WorldPolice(sim,fleet,law,clips,base,()=>.99);
-  const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',seed:128,siren:false,cruise:34,
+  car.randomSeed=128;
+  const unit={car,wanted:2,member:{model:'lapd1',weapon:22,accuracy:60},seats:[true,false,false,false],seatHealth:[100,100,100,100],deadSeats:[false,false,false,false],mission:'far',pursuit:'ram',siren:false,cruise:34,
    slowTimer:0,pullTimer:0,leaving:[],entering:[],returning:new Map(),stuck:0,recoveryMode:0,lastRecovery:-Infinity,route:[],routeAt:-Infinity,seconds:0} as any;
   police.units.push(unit);
   const move=(distance:number,policeSpeed:number,suspectSpeed:number)=>{
@@ -63,7 +64,8 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
    const closeZone={mission:unit.mission,cruise:unit.cruise,exits:unit.leaving.map((l:{seat:number})=>l.seat),brake:car.autopilot?.brake};
    zones.update(14,elsewhere,elsewhere,false);
    rhino=await spawn(432,20);fleet.cars.add(rhino);
-   const tank={...unit,car:rhino,mission:'far',siren:false,seed:10000,seats:[true,false,false,false],leaving:[],entering:[],returning:new Map(),driverExitAt:undefined};
+   rhino.randomSeed=10000;
+   const tank={...unit,car:rhino,mission:'far',siren:false,seats:[true,false,false,false],leaving:[],entering:[],returning:new Map(),driverExitAt:undefined};
    police.units.push(tank);
    police.beforeStep(1/60);
    const tankApproach={mission:tank.mission,siren:tank.siren};
@@ -71,7 +73,7 @@ test('a close rammer keeps wanted cruise and reverses only after contact with th
    rhino.lawEnforcer=true;
    police.beforeStep(1/60);
    const tankAtCutoff=tank.mission;
-   tank.seed=10001;rhino.lawEnforcer=false;police.beforeStep(1/60);
+   rhino.randomSeed=10001;rhino.lawEnforcer=false;police.beforeStep(1/60);
    const inactiveTank=tank.mission;
    rhino.lawEnforcer=true;police.beforeStep(1/60);
    const tankAboveCutoff={mission:tank.mission,cruise:tank.cruise};
@@ -328,10 +330,11 @@ test('a cruising patrol breaks a head-on standoff once the blocking car carries 
   const noseSeparation=car.nativeBody.boundsMax.y+blocker.nativeBody.boundsMax.y+.2;
   blocker.car.body.setTranslation({...at,z:at.z-noseSeparation},true);
   blocker.car.body.setRotation({x:0,y:1,z:0,w:0},true);
-  const police=new WorldPolice(sim,{cars:new Set([car,blocker])},new WantedSystem(),new VehicleAnimationLibrary(base),base);
+  const police=new WorldPolice(sim,{cars:new Set([car,blocker]),bikes:new Set()},new WantedSystem(),new VehicleAnimationLibrary(base),base);
   police.paths={areas};
+  car.randomSeed=0;
   const unit={car,member:{model:'lapd1',weapon:22},seats:[true,false,false,false],seatHealth:[100,100,100,100],
-   deadSeats:[false,false,false,false],mission:'cruise',avoidTraffic:false,seed:0,cruise:12,slowTimer:0,leaving:[],entering:[],returning:new Map(),
+   deadSeats:[false,false,false,false],mission:'cruise',avoidTraffic:false,cruise:12,slowTimer:0,leaving:[],entering:[],returning:new Map(),
    link,cruiseNext:next,lane:0,nextLane:0,speedCode:-1,speedMult:.5,stuck:0,recoveryMode:0,route:[],routeAt:-Infinity,seconds:0};
   police.units.push(unit);
   const tick=(now:number)=>{

@@ -1,3 +1,4 @@
+import {inArea} from '../engine/areaCode';
 import {Box3,Vector3} from 'three';
 import {placementMatrix} from './placement';
 import type {ColModel} from './col';
@@ -15,8 +16,7 @@ export interface SceneRegion extends SceneView { includeCollisionBounds?:boolean
   scriptIpls?:readonly string[];
   /** The extra scene around a script camera, streamed alongside the player's terrain. */
   scriptView?:SceneView&{direction?:SceneDirection}; }
-/** CEntity::IsInArea: an entity's own area, or AREA_CODE_13 which every area shows. */
-export const inArea=(placementInterior:number,area:number)=>placementInterior===area||placementInterior===13;
+export {inArea} from '../engine/areaCode';
 /** A placement's collision bounds transformed to the world, as the renderer-space XZ rectangle a region test needs.
  * District placements are parsed once and shared by every window, so this is computed once per placement and bounds
  * (and again if the placement is moved). */

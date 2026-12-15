@@ -34,11 +34,11 @@ export class ScmMenus {
  currentMenuInUse=0;numInUse=0;
  /** The frontend sounds, as the host plays them. */
  onSound?:(sound:ScmMenuSound)=>void;
- /** FillGridWithCarColours (unreversed): the carcols indices a grid menu offers, which the host gives. */
+ /** FillGridWithCarColours: the carcols indices a grid menu offers, which the host gives. */
  carColours?:()=>readonly number[];
- /** The pad as it was at the last Process, for the pressed-this-frame tests, and GetAnaloguePad*'s four statics. */
- private oldPad?:ScmPadState;
- private oldStick={up:0,down:0,left:0,right:0};
+ /** A held gameplay action is not a new menu press. Keep the previous
+  * frame even while every menu is closed or covered by a big message. */
+ private readonly oldPad=emptyPadState();
  private menu(id:number){const menu=this.menus[id];requireAsset(menu&&this.inUse[id],`No script menu ${id}.`);return menu!;}
  /** Initialise: every menu switched off. */
  initialise(){for(let i=0;i<MENU_COUNT;i++)if(this.inUse[i])this.switchOff(i);this.currentMenuInUse=0;}
@@ -58,6 +58,8 @@ export class ScmMenus {
    for(let i=0;i<MENU_COL_COUNT;i++){menu.widths[i]=width;menu.alignment[i]=alignment;}
   }else{
    menu.numColumns=Math.min(columns&0xff,8);menu.numRows=menu.numColumns*menu.numColumns;
+   // A paint grid has up to 64 choices, independent of the 12 text rows.
+   menu.selectable=Array<boolean>(menu.numRows).fill(true);
    const colours=this.carColours?.()??[];menu.carColours=Array.from({length:64},(_,i)=>colours[i]??0);
   }
   this.numInUse++;
@@ -108,22 +110,23 @@ export class ScmMenus {
   this.menus[id]=undefined;this.inUse[id]=false;this.numInUse--;this.currentMenuInUse=0;
   for(let i=0;i<MENU_COUNT;i++)if(this.inUse[i]){this.currentMenuInUse=i;break;}
  }
- /** Process (0x582630) with MENU_UNDEFINED: the current menu takes the pad's input when it is interactive.
-  * `paused` is CTimer::GetIsPaused. Drawing is the host's, from `menus`. */
- process(pad:ScmPadState,paused=false){
-  const old=this.oldPad??emptyPadState();this.oldPad={...pad};
-  const pressed=(button:keyof ScmPadState)=>pad[button]!==0&&old[button]===0;
-  const input={cross:pressed('cross'),triangle:pressed('triangle'),dpadUp:pressed('dpadUp'),dpadDown:pressed('dpadDown'),dpadLeft:pressed('dpadLeft'),dpadRight:pressed('dpadRight'),
+ /** Process (0x582630). Only the current visible interactive menu consumes edges. */
+ process(pad:ScmPadState,paused=false,covered=false){
+  const old=this.oldPad,current=this.currentMenuInUse,menu=this.menus[current];
+  if(!covered&&menu?.interactive[INTERACTIVE_DEFAULT]){
+   const pressed=(button:keyof ScmPadState)=>pad[button]!==0&&old[button]===0;
    // CPad::GetAnaloguePad*: past 15 one way from within 5 of rest.
-   up:this.stick('up',pad.leftStickY,-1),down:this.stick('down',pad.leftStickY,1),left:this.stick('left',pad.leftStickX,-1),right:this.stick('right',pad.leftStickX,1)};
-  const current=this.currentMenuInUse;
-  if(this.inUse[current]&&this.menus[current]!.interactive[INTERACTIVE_DEFAULT]){
-   if(this.menus[current]!.type===MENU_TYPE_GRID)this.inputGrid(current,input);else this.inputStandard(current,input,paused);
+   const input={
+    cross:pressed('cross'),triangle:pressed('triangle'),dpadUp:pressed('dpadUp'),dpadDown:pressed('dpadDown'),
+    dpadLeft:pressed('dpadLeft'),dpadRight:pressed('dpadRight'),
+    up:pad.leftStickY< -15&&old.leftStickY>=-5,down:pad.leftStickY>15&&old.leftStickY<=5,
+    left:pad.leftStickX< -15&&old.leftStickX>=-5,right:pad.leftStickX>15&&old.leftStickX<=5,
+   };
+   if(menu.type===MENU_TYPE_GRID)this.inputGrid(current,input);else this.inputStandard(current,input,paused);
   }
- }
- private stick(which:keyof ScmMenus['oldStick'],value:number,sign:number){
-  const old=this.oldStick[which];this.oldStick[which]=value;
-  return sign<0?value< -15&&old>=-5:value>15&&old<=5;
+  old.cross=pad.cross;old.triangle=pad.triangle;
+  old.dpadUp=pad.dpadUp;old.dpadDown=pad.dpadDown;old.dpadLeft=pad.dpadLeft;old.dpadRight=pad.dpadRight;
+  old.leftStickX=pad.leftStickX;old.leftStickY=pad.leftStickY;
  }
  /** InputStandardMenu (0x580800). */
  private inputStandard(id:number,input:{cross:boolean;triangle:boolean;dpadUp:boolean;dpadDown:boolean;up:boolean;down:boolean},paused:boolean){

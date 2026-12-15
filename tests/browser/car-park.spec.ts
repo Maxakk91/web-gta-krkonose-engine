@@ -2,7 +2,9 @@ import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
 const state=(page:Page)=>page.evaluate(()=>(window as any).__game.state());
-const carParkCars=(page:Page)=>page.evaluate(()=>[...(window as any).__game.fleet().cars].filter((c:any)=>!c.disposed&&c.carParkVehicle).map((c:any)=>{const t=c.car.body.translation();
+// The script can park a motorcycle in any bay. Use the same collection the
+// fleet counts and retires, including both classes of vehicle.
+const carParkCars=(page:Page)=>page.evaluate(()=>[...(window as any).__game.fleet().carParkCars].filter((c:any)=>!c.disposed).map((c:any)=>{const t=c.car.body.translation();
  return {model:c.modelId,x:t.x,y:t.y,z:t.z,mission:c.missionCar,abandoned:c.abandoned};}));
 
 // CREATE_RANDOM_CAR_FOR_CAR_PARK (the iOS handler): MAIN starts carpark1.scm while CJ is in the Las Venturas car park's

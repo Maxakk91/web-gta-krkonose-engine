@@ -136,3 +136,16 @@ test('following that gave up after repeated failures restarts on retry; a stoppe
  expect(follower.request({x:0,z:0},true,undefined,now)).toBeDefined();
  follower.stop();expect(follower.retry()).toBe(false);expect(follower.snapshot().enabled).toBe(false);
 });
+
+test('a remote cutscene request and the current street have independent collision coverage',()=>{
+ const f=new SceneRegionFollower({x:2495,y:-1687,radius:180});
+ const player={x:2495,z:1687},scene={x:2064.75,z:1702.78};
+ const request=f.request(scene,true)!;
+ expect(f.covers(player)).toBe(true);
+ expect(f.pendingCovers(player)).toBe(false);
+ expect(f.pendingCovers(scene)).toBe(true);
+ expect(f.finish(request.id,true)).toBe(true);
+ expect(f.pendingCovers(scene)).toBe(false);
+ expect(f.covers(scene)).toBe(true);
+ expect(f.covers(player)).toBe(false);
+});

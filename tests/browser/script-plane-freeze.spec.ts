@@ -23,3 +23,26 @@ test('a frozen script plane holds where it is put and falls once let go',async({
  expect(after).toMatchObject({enabled:true,held:false});expect(after.y).toBeLessThan(frozen.y-5);
  expect(errors).toEqual([]);
 });
+
+test('a frozen plane and its seated pilot use the same landing gear clearance',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ const heights=await page.evaluate(async()=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,p=g.sim.player.position;
+  const x=p.x+12,y=-p.z,z=p.y+20;
+  const h=m.vehicles.create(593,{x,y,z},0);
+  await m.vehicles.whenSettled(h);
+  const plane=m.vehicles.entity(h);
+  w.freezeVehiclePosition(h,true);
+  w.setVehicleCoordinates(h,x,y,z);
+  const vehicleLift=plane.body.translation().y-z;
+  w.warpPedIntoCar(1,h);
+  if(w.pedVehicle(1)!==h)throw Error('Pilot is not seated');
+  w.setPedCoordinates(1,x,y,z+5);
+  return {vehicleLift,pilotLift:plane.body.translation().y-z-5,clearance:plane.baseOffset};
+ });
+ expect(heights.vehicleLift).toBeCloseTo(heights.clearance,4);
+ expect(heights.pilotLift).toBeCloseTo(heights.clearance,4);
+});

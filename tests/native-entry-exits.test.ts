@@ -5,7 +5,7 @@ import {readIpl} from '../src/assets/ipl';
 import {readWorldIplLoadList} from '../src/assets/worldLoadList';
 import {readWorldEntryExits,readWorldGarages} from '../src/assets/worldEntryExits';
 import {readInitialEntryExitSwitches} from '../src/assets/scmEntryExits';
-import {ENEX,EntryExitManager,entryExitPosition,findValidTeleportPoint,isInEntryExitArea,isTimeInRange} from '../src/world/nativeEntryExits';
+import {ENEX,EntryExitManager,entryExitPosition,findValidTeleportPoint,isInEntryExitArea,isTimeInRange,usedDoorPosition} from '../src/world/nativeEntryExits';
 
 const root='public/play/world/files';
 function worldIpls(){
@@ -105,7 +105,7 @@ test('TransitionStarted warps a far spawn point and links the interior back to t
  expect(out.spawn).toBe(motel);expect(out.warping).toBe(true);
  // The interior door's own first far use: it too returns before the freeze (each door side carries its own flag).
  expect(out.freeze).toBe(false);expect(inside.flags&ENEX.UNKNOWN_PAIRING).toBeTruthy();
- enex.finishStep(false);enex.finishStep(false);enex.arrived();expect(enex.stack).toEqual([]);
+ enex.finishStep(false);enex.finishStep(false);enex.arrived();expect(enex.stack).toEqual([]);expect(enex.enteredBy).toBeUndefined();
 });
 
 test('a Johnson house checkpoint restores the route out through the same door',()=>{
@@ -253,4 +253,26 @@ test('SET_NAMED_ENTRY_EXIT_FLAG sets and clears bits on every door of that name 
  expect(others.map(e=>e.flags)).toEqual(before);
  enex.setNamedFlag('fdpiza',ENEX.FOOD_DATE,false);
  expect(named.some(e=>(e.flags&ENEX.FOOD_DATE)!==0)).toBe(false);
+});
+
+test('script door assignments remember the selected branch of a shared interior',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const entrances=enex.pool.filter(e=>e.name==='AMMUN1'&&e.area===0&&e.link);
+ for(const entrance of entrances.slice(0,2)){
+  const [x,y]=entryExitPosition(entrance);
+  const {door,destination}=enex.assignDoor(x,y,2,true);
+  expect(door).toBe(entrance);expect(destination).toBe(entrance.link);
+  expect(destination?.link).toBe(entrance);expect(enex.enteredBy).toBe(entrance);
+  expect(enex.stack).toEqual([destination]);
+ }
+ expect(entrances.length).toBeGreaterThan(1);
+ const [x,y]=entryExitPosition(entrances[1].link!);
+ expect(enex.assignDoor(x,y,2,true).door).toBeUndefined();
+ expect(enex.enteredBy).toBeUndefined();expect(enex.stack).toEqual([]);
+});
+test('an unpaired door reports its centre and a zero heading',()=>{
+ const enex=new EntryExitManager(worldRows(),()=>.9);
+ const door=enex.pool.find(e=>!e.link&&e.angle!==0)!;
+ const [x,y,z]=entryExitPosition(door);
+ expect(usedDoorPosition(door)).toEqual({x,y,z,heading:0});
 });

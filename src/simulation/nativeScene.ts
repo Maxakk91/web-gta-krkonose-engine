@@ -1,3 +1,5 @@
+import {registerSwingDoor,stepDoorHinge,type DoorHinge} from './doorHinge';
+import {SWING_DOOR_SOLVER_GROUPS} from './solverGroups';
 import {nativeAmbientState,type NativeAmbientState} from '../assets/nativeMaterial';
 import {nativeGrassWind,type NativeGrassWindState} from '../world/nativeGrassWind';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -259,8 +261,9 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     if(ownsPool){ownsPool=false;sourcePool.dispose();}
     // A caller may keep the disposed handle. Do not let its root or closures
     // retain the retired scene's meshes, decoded models and texture payloads.
-    root.clear();visuals.length=0;moving.clear();retainedMotion.clear();uprootedPlacements.clear();placementPartsByModel.clear();placementBodies.length=0;regularPlacementIndices=[];takenWithoutBody.clear();litStatic.clear();parts=[];visibility=undefined;attractorParts=undefined;interiorGroups=undefined;retainedInteriorLayouts=undefined;
+    root.clear();visuals.length=0;moving.clear();swingDoors.clear();retainedMotion.clear();uprootedPlacements.clear();placementPartsByModel.clear();placementBodies.length=0;regularPlacementIndices=[];takenWithoutBody.clear();litStatic.clear();parts=[];visibility=undefined;attractorParts=undefined;interiorGroups=undefined;retainedInteriorLayouts=undefined;
   };
+  const swingDoors=new Map<PhysicalObject,DoorHinge>();
   const smashed:[number,number][]=[],moving=new Map<PhysicalObject,PlacementMotion>();
   const retainedMotion=new Map<PhysicalObject,PlacementMotion>();
   const bodyMatrix=new Matrix4(),bodyPosition=new Vector3(),bodyRotation=new Quaternion(),unit=new Vector3(1,1,1),visualMatrix=new Matrix4();
@@ -364,6 +367,37 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     if(disposed)return;
     if(definitions!==objectData&&interiorGroups){retainedInteriorLayouts=interiorGroups.retainLayouts();interiorGroups=undefined;}
     objectData=definitions;
+    // An interior swing door is a placed object, even when no script has
+    // requested a handle. Keep its IPL body and visual together. Response 7
+    // doors remain solid until their own unlock command.
+    if(area!==0&&area!==13&&definitions)for(const [model,indices] of placementPartsByModel){
+      const data=definitions.get(model)?.values;
+      if(data?.specialCollisionResponse!==6)continue;
+      for(const part of indices)placementBodies[part].forEach((object,placement)=>{
+        const body=object.body,handle=object.sources.keys().next().value;
+        if(handle===undefined||!body.isValid()||object.uprooted||swingDoors.has(object))return;
+        if(!body.isDynamic()){
+          for(const h of object.sources.keys()){
+            const collider=world.getCollider(h);
+            collider?.setDensity(0);
+            collider?.setSolverGroups(SWING_DOOR_SOLVER_GROUPS);
+          }
+          body.setBodyType(RAPIER.RigidBodyType.Dynamic,true);
+          forgetColliderReach(world,object.sources.keys());
+          const inertia=data.turnMass??5;
+          body.setAdditionalMassProperties(data.mass??5,{x:0,y:0,z:0},{x:inertia,y:inertia,z:inertia},{x:0,y:0,z:0,w:1},true);
+          const air=data.airResistance??.99;
+          body.setAngularDamping(air>.1&&air<1?-50*Math.log(air):0);
+          body.lockTranslations(true,true);
+          body.setEnabledRotations(false,true,false,true);
+          body.sleep();
+          shadowReceiversPending=true;
+        }
+        registerSwingDoor(body);
+        swingDoors.set(object,{startAngle:0,moving:false,open:false});
+        moving.set(object,{part,placement,handle,local:rotationOnly(parts[part].placements[placement])});
+      });
+    }
     for(const [handle,source] of sources)if(!source.procedural){const owner=placementOf.get(handle);source.entityKind=(owner&&parts[owner.part].nativeEntityKind)??placedEntityKind(source.modelName,definitions);}
   };
   const updateInteriorGroups:InstalledNativeScene['updateInteriorGroups']=(area,camera,playerFeet,driving)=>{
@@ -538,9 +572,10 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
         if(range&&kind==='lod'||object&&!object.uprooted&&(!object.body.isValid()||!object.body.isEnabled()))continue;
         const key=scriptPlacementKey(part,index,i);
         if(!object&&takenWithoutBody.has(key))continue;
+        const paint=kind==='building'&&((part.definition?.flags??0)&0x100000)?tagKey(placement.position):undefined;
         const m=visuals[index].root.children[i].matrix.elements;
         const extent=part.collision?.bounds??part.visibilityBounds?.bounds;
-        if(!extent){yield {key,kind,position};continue;}
+        if(!extent){yield {key,kind,position,tagKey:paint};continue;}
         const worldX=([x,y,z]:number[])=>m[0]*x+m[4]*y+m[8]*z+position.x;
         const worldY=([x,y,z]:number[])=>-m[2]*x-m[6]*y-m[10]*z+position.y;
         if(kind==='object'){
@@ -551,7 +586,7 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
         const [minX,minY,minZ]=extent.min,[maxX,maxY,maxZ]=extent.max;
         const corners=[[minX,minY,minZ],[maxX,maxY,maxZ],[maxX,minY,minZ],[minX,maxY,maxZ]];
         const xs=corners.map(worldX),ys=corners.map(worldY);
-        yield {key,kind,position,bounds:{minX:Math.min(...xs),minY:Math.min(...ys),maxX:Math.max(...xs),maxY:Math.max(...ys)}};
+        yield {key,kind,position,tagKey:paint,bounds:{minX:Math.min(...xs),minY:Math.min(...ys),maxX:Math.max(...xs),maxY:Math.max(...ys)}};
       }
     }
   }
@@ -825,6 +860,8 @@ function buildNativeScene(world:RAPIER.World,scene:Scene,parts:ScenePart[],optio
     const limit=50/30*.003;
     for(const [object,entry] of moving){
       const body=object.body;if(!body.isValid()||!body.isDynamic())continue;
+      const hinge=swingDoors.get(object);
+      if(hinge){stepDoorHinge(body,hinge,0,1/30);continue;}
       const v=body.linvel(),w=body.angvel(),f=entry.force??{x:0,y:0,z:0},t=entry.torque??{x:0,y:0,z:0};
       entry.force={x:(f.x+v.x/50)/2,y:(f.y+v.y/50)/2,z:(f.z+v.z/50)/2};entry.torque={x:(t.x+w.x/50)/2,y:(t.y+w.y/50)/2,z:(t.z+w.z/50)/2};
       const moves=Math.hypot(entry.force.x,entry.force.y,entry.force.z)>=limit||Math.hypot(entry.torque.x,entry.torque.y,entry.torque.z)>=limit;

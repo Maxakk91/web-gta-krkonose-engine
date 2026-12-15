@@ -27,7 +27,10 @@ interface ClipUse{key:string;clip:NativeAnimation}
 /** TaskComplexEnterCar's give-up speed for the player: the vehicle's 2D move speed over 0.2 units a frame. */
 export function bikeTooFastToBoard(bike:{body:{linvel():{x:number;y:number;z:number}}}){const v=bike.body.linvel();return Math.hypot(v.x,v.z)/50>.2;}
 /** Lying past 30° either way (|right.z| ≥ 0.5) or upside down (up.z ≤ 0), as TaskComplexEnterCar tests a bike. */
-export function bikeLying(bike:{body:{rotation():{x:number;y:number;z:number;w:number}}}){const q=bike.body.rotation();return Math.abs(rotate(q,{x:1,y:0,z:0}).y)>=.5||rotate(q,{x:0,y:1,z:0}).y<=0;}
+export function bikeLying(bike:{body:{rotation():{x:number;y:number;z:number;w:number}};overBalanced?:()=>boolean}){
+ const q=bike.body.rotation();
+ return Math.abs(rotate(q,{x:1,y:0,z:0}).y)>=.5||rotate(q,{x:0,y:1,z:0}).y<=0||!!bike.overBalanced?.();
+}
 /** CBike::GetCorrectedWorldDoorPosition: the approach keeps pitch but uses an unrolled basis. */
 export function bikeDoorApproachPoint(position:V3,rotation:{x:number;y:number;z:number;w:number},local:V3,boundsMax:V3){
  const forward=rotate(rotation,{x:0,y:0,z:-1});
@@ -44,8 +47,14 @@ export class BikeMount {
  /** The mount task owns the entity: the on-foot controller does not move it. */
  get pinned(){return this.phase==='pickUp'||this.phase==='mount'||this.phase==='getOff'||this.phase==='jumpOff'&&!this.setOut;}
  get rolling(){return this.phase==='jumpOff'&&this.setOut;}
- /** Loads the bike's clips; false (and the old instant boarding) until they are there. */
- ready(bike:WorldBike){const group=bike.assets.animGroup;if(!group)return false;if(this.clips.loaded(group))return true;void this.clips.load(group).catch(()=>{});return false;}
+ /** Request the bike's clips and report whether its animation group is ready. */
+ ready(bike:WorldBike,request=true){
+  const group=bike.assets.animGroup;
+  if(!group)return false;
+  if(this.clips.loaded(group))return true;
+  if(request)void this.clips.load(group).catch(()=>{});
+  return false;
+ }
  private slot(bike:WorldBike,slot:number):ClipUse|undefined{const group=bike.assets.animGroup,found=group&&this.clips.slot(group,slot);return found?{key:found.key,clip:found.clip}:undefined;}
  private sideClip(bike:WorldBike,left:number,right:number,side=this.side){return this.slot(bike,side==='left'?left:right);}
  /** The side point in the bike's native model space: the seat less the jump-on clip's final root key. */

@@ -12,6 +12,15 @@ test('a cop drags CJ out of his car onto the ground and busts him there',async({
  await page.keyboard.press('KeyF');
  await expect.poll(async()=>(await state()).nativeCar?.occupied,{timeout:15000}).toBe(true);
  await page.waitForTimeout(800);
+ // INTRO2 protects the seated player until the end of the return drive.
+ const protectedAttempt=await page.evaluate(()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  w.setPedCantBeDraggedOut(1,true);
+  const started=g.dragPlayerOut(),s=g.state();
+  w.setPedCantBeDraggedOut(1,false);
+  return {started,phase:s.carEntry.phase,occupied:s.nativeCar.occupied};
+ });
+ expect(protectedAttempt).toEqual({started:false,phase:'seated',occupied:true});
  await page.evaluate(()=>(window as any).__game.setWantedLevel(2));
  // A cop beside the driver's door, with his pistol drawn at two stars.
  const car=(await state()).nativeCar.position;

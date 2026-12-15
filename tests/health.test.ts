@@ -13,6 +13,29 @@ function drop(height: number) {
   sim.player.position = { x: 0, y: height, z: 0 }; sim.player.grounded = false; sim.player.verticalSpeed = 0;
 }
 
+test('pickup time runs once per game step across a mount, a vehicle change and an exit',()=>{
+  sim=new Simulation();
+  const start=sim.timeMinutes;
+  sim.player.adrenaline=20;
+  advance(1);
+  expect(sim.player.adrenaline).toBeCloseTo(19);
+  sim.player.stamina=100;
+  for(let i=0;i<600;i++)sim.stepRiding(1/60,true);
+  expect(sim.player.stamina).toBe(100);
+  expect(sim.player.adrenaline).toBeCloseTo(9);
+  expect(sim.timeMinutes).toBeCloseTo(start+11*sim.clockRate());
+  sim.stepWorld();sim.refreshCollisionQueries();
+  expect(sim.player.adrenaline).toBeCloseTo(9);
+  sim.clockRate=()=>0;
+  for(let i=0;i<540;i++)sim.stepRiding(1/60,false);
+  expect(sim.timeMinutes).toBeCloseTo(start+11);
+  expect(sim.player.stamina).toBeGreaterThan(100);
+  expect(sim.player.adrenaline).toBe(0);
+  const before=sim.player.stamina;
+  sim.handlePlayerSprintEnergy(1/60,true);
+  expect(sim.player.stamina).toBeLessThan(before);
+});
+
 test('ordinary jumps are safe, while a high fall damages health once', () => {
   sim = new Simulation(); advance(0.5); advance(1 / 60, { ...idle, jump: true }); advance(1.2);
   expect(sim.player.health).toBe(100);

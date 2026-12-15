@@ -36,3 +36,9 @@ test('a teleported group uses the leader’s floor height once, even on differen
   expect(cast).toHaveBeenCalledTimes(1);
  }finally{world.free();}
 });
+
+test('a second collision wait keeps the low-Z spawn lookup and resets its polling delay',()=>{
+ const ped={collisionWait:{seconds:.5,reground:true}} as Parameters<WorldPedestrians['waitForCollision']>[0];
+ WorldPedestrians.prototype.waitForCollision(ped);
+ expect(ped.collisionWait).toEqual({seconds:0,reground:true});
+});

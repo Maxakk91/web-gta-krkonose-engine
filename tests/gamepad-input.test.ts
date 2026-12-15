@@ -22,6 +22,51 @@ test('the PS2 layout holds the keys the PC binds to the same actions, on foot an
  expect([...padCodes(pressed('square','cross'),'scope')].sort()).toEqual(['KeyX','KeyZ']);
  expect([...padCodes(pressed('circle','l1','l2'),'aircraft')].sort()).toEqual(['ControlLeft','KeyB','KeyQ']);
 });
+test('only a fresh Cross press skips a scene, even if a held brake becomes jump',()=>{
+ const {input,press,gamepad}=setup();
+ const poll=(context:'foot'|'vehicle'|'menu')=>{
+  input.frameStart();gamepad.poll(1/60,context);
+  return input.consume('SceneSkip');
+ };
+ press('square',true);expect(poll('vehicle')).toBe(false);
+ expect(poll('foot')).toBe(false);expect(input.down('Space')).toBe(true);
+ press('square',false);press('r1',true);expect(poll('vehicle')).toBe(false);
+ press('cross',true);expect(poll('vehicle')).toBe(true);
+ expect(poll('foot')).toBe(false);
+ press('cross',false);poll('menu');press('cross',true);
+ expect(poll('menu')).toBe(false);expect(poll('foot')).toBe(false);
+ press('cross',false);poll('foot');press('cross',true);expect(poll('foot')).toBe(true);
+});
+
+test('connecting or switching pads with Cross held keeps sprint without skipping',()=>{
+ const {input,pad,press}=setup(),other=fakePad();
+ const gamepad=new GamepadInput(input,()=>[pad,other.pad]);
+ const frame=()=>{
+  input.frameStart();gamepad.poll(1/30,'foot');
+  return input.consume('SceneSkip');
+ };
+ press('cross',true);expect(frame()).toBe(false);expect(input.down('ShiftLeft')).toBe(true);
+ press('cross',false);frame();
+ other.press('cross',true);pad.connected=false;
+ expect(frame()).toBe(false);expect(input.down('ShiftLeft')).toBe(true);
+ other.pad.connected=false;frame();
+ other.pad.connected=true;expect(frame()).toBe(false);
+ other.press('cross',false);frame();
+ other.press('cross',true);expect(frame()).toBe(true);expect(frame()).toBe(false);
+});
+
+test('vehicle D-pad tunes once per press and holds the trip skip button until release',()=>{
+ const {input,press,gamepad}=setup();
+ const frame=()=>{input.frameStart();gamepad.poll(1/60,'vehicle');};
+ press('up',true);frame();expect(input.consume('KeyN')).toBe(true);
+ frame();expect(input.consume('KeyN')).toBe(false);
+ press('up',false);press('down',true);frame();
+ expect(input.consume('RadioBack')).toBe(true);expect(input.consume('KeyN')).toBe(false);
+ frame();expect(input.consume('RadioBack')).toBe(false);
+ press('down',false);press('right',true);frame();expect(input.down('KeyY')).toBe(true);
+ frame();expect(input.down('KeyY')).toBe(true);
+ press('right',false);frame();frame();expect(input.down('KeyY')).toBe(false);
+});
 test('a pad plays: buttons hold their keys, the left stick walks and steers, the right one looks',()=>{
  const {input,press,pad,gamepad}=setup();
  // Each frame the game starts its input frame and then polls the pad.

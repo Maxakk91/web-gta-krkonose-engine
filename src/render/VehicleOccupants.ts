@@ -14,6 +14,8 @@ export function driverSeat(car:WorldCar){const dummy=car.car.root.getObjectByNam
 export interface OccupantVehicle extends VehicleContactLighting {car:{root:import('three').Object3D;body:{handle:number}}}
 /** One NPC riding, attached to, or leaving a vehicle, pinned in its native axes. */
 export interface OccupantPose {key:string;car:OccupantVehicle;model:number|string;local:{x:number;y:number;z:number};clip:string;seconds:number;animation?:NativeAnimation;
+ /** Seated motion beneath an upper-body script animation. */
+ base?:{clip:string;seconds:number;animation?:NativeAnimation};
  /** Entry/exit and attached peds draw independently of the seated vehicle pass. */
  renderWithVehicle?:boolean;
  /** bInVehicle stays set during an exit until SetPedOut commits. Attachments leave it clear. */
@@ -21,6 +23,28 @@ export interface OccupantPose {key:string;car:OccupantVehicle;model:number|strin
  partials?:readonly {clip:string;amount:number;seconds:number;animation:NativeAnimation}[];
  /** A turn about the vertical off the vehicle's own heading (an attached ped facing its side). */
  headingOffset?:number;scorched?:boolean;gun?:{model:Parameters<typeof modelObject>[0];textures:Parameters<typeof modelObject>[1]}}
+type SeatMotion=Pick<OccupantPose,'clip'|'animation'|'seconds'|'partials'>;
+type FindRideClip=(block:string,name:string)=>NativeAnimation|undefined;
+
+/** Scripted and ambient cyclists use the same live pedal phase and lean associations. */
+export function ridingMotion(pose:ReturnType<WorldBike['riderPose']>,findClip?:FindRideClip){
+ const animation=findClip?.(pose.block,pose.idle);
+ if(!animation)return;
+ const partials=pose.partials?.flatMap(layer=>{
+  const clip=findClip?.(pose.block,layer.clip);
+  return clip?[{...layer,animation:clip}]:[];
+ });
+ return {clip:pose.idle,seconds:pose.baseTime??(animation.duration>0?pose.time%animation.duration:0),animation,partials};
+}
+
+/** A gesture with no root or pelvis track needs the current seated lower body.
+ * A full-body script clip can play before the vehicle's own block arrives. */
+export function seatedMotion(base:SeatMotion|undefined,action?:{clip:string;animation:NativeAnimation;seconds:number}){
+ if(!action)return base;
+ if(action.animation.tracks.some(t=>t.times.length&&(t.boneId===0||t.boneId===1)))return action;
+ return base&&{...action,base,partials:base.partials};
+}
+
 /** NPC vehicle occupants: CAR_sit/CAR_sitp in their seats, or their exit clip while leaving. */
 export class VehicleOccupants {
  private catalog?:Awaited<ReturnType<typeof openWorldPedestrians>>;
@@ -63,16 +87,15 @@ export class VehicleOccupants {
    return [{key:`driver:${car.car.body.handle}`,car,model:this.driverModel(car),local:seat,clip:sitClip(car.modelFlags,true),seconds:0}];});
  }
  motorcycleAttackPose?:(bike:WorldBike)=>Pick<OccupantPose,'clip'|'seconds'|'animation'|'gun'>|undefined;
- motorcyclists(bikes:Iterable<WorldBike>,findClip:(block:string,name:string)=>NativeAnimation|undefined):OccupantPose[]{
+ motorcyclists(bikes:Iterable<WorldBike>,findClip:FindRideClip):OccupantPose[]{
   const poses:OccupantPose[]=[];
   for(const bike of bikes){
    if(!bike.ambientRider||bike.occupied||bike.disposed||!bike.root.visible)continue;
-   const pose=bike.riderPose(),animation=pose.seat&&findClip(pose.block,pose.idle);
-   if(!pose.seat||!animation)continue;
-   const partials=pose.partials?.flatMap(layer=>{const clip=findClip(pose.block,layer.clip);return clip?[{...layer,animation:clip}]:[];});
+   const pose=bike.riderPose(),motion=ridingMotion(pose,findClip);
+   if(!pose.seat||!motion)continue;
    const attack=this.motorcycleAttackPose?.(bike);
    poses.push({key:`motorcyclist:${bike.body.handle}`,car:bike,model:this.driverModel(bike),local:pose.seat,
-    ...(attack??{clip:pose.idle,seconds:pose.baseTime??(animation.duration>0?pose.time%animation.duration:0),animation,partials})});
+    ...(attack??motion)});
   }
   return poses;
  }
@@ -92,8 +115,13 @@ export class VehicleOccupants {
    if(!entry){const source=this.source(pose.model);if(!source)continue;const view=new NativeCharacter(source);view.installVehicleClips(Object.fromEntries(['car_sit','car_sitp','car_lsit','car_sitplo'].filter(n=>catalog.animations[n]).map(n=>[n,catalog.animations[n]])));this.scene.add(view.root);entry={view,model:pose.model,contact};this.views.set(pose.key,entry);}
    entry.contactVehicle=pose.insideVehicle===false?undefined:pose.car;
    const {view}=entry;view.setScorched(!!pose.scorched);
-   if(pose.animation)view.installVehicleClips({[pose.clip]:pose.animation});
-   else if(!view.hasVehicleClip(pose.clip)&&catalog.animations[pose.clip])view.installVehicleClips({[pose.clip]:catalog.animations[pose.clip]});
+   const install=(layer:{clip:string;animation?:NativeAnimation})=>{
+    if(view.hasVehicleClip(layer.clip))return;
+    const animation=layer.animation??catalog.animations[layer.clip];
+    if(animation)view.installVehicleClips({[layer.clip]:animation});
+   };
+   install(pose);
+   if(pose.base)install(pose.base);
    // Drive-by shooters keep their gun in the firing hand (officer pattern).
    if(pose.gun&&!entry.gun){
     const gun=modelObject(pose.gun.model,pose.gun.textures);gun.root.rotation.set(0,0,0);
@@ -101,7 +129,7 @@ export class VehicleOccupants {
     view.hand()?.add(gun.root);entry.gun={model:pose.gun.model,root:gun.root,dispose:()=>gun.dispose()};
    }else if(!pose.gun&&entry.gun){entry.gun.dispose();entry.gun=undefined;}
    if(pose.partials)view.installVehicleClips(Object.fromEntries(pose.partials.map(layer=>[layer.clip,layer.animation])));
-   view.updateVehicle({vehicle:pose.car.car.root,local:pose.local,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle},{clip:pose.clip,seconds:pose.seconds,partials:pose.partials});
+   view.updateVehicle({vehicle:pose.car.car.root,local:pose.local,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle},{clip:pose.clip,seconds:pose.seconds,base:pose.base,partials:pose.partials});
   }
  }
  setLighting(worldAmbient:readonly number[]|undefined,objectAmbient:readonly number[]|undefined,sunMultiplier:number,night:number,lights:NativePointLights){
@@ -120,6 +148,9 @@ export class VehicleOccupants {
    view.setNight(night);
    view.setLocalLights(lights);
   }
+ }
+ applyFacialTalk(key:string,clip:NativeAnimation,seconds:number,weight:number){
+  this.views.get(key)?.view.applyFacialTalk(clip,seconds,weight);
  }
  /** The head node of the occupant drawn under `key`, in the world (renderer axes), while it is drawn. */
  headOf(key:string){return this.views.get(key)?.view.headPosition();}

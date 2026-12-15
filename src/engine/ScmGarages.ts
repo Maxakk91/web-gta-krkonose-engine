@@ -1,3 +1,4 @@
+import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import {requireAsset} from '../assets/binary';
 /* CGarages as a script addresses them, pinned gta-reversed ead3051 (`Garages.cpp`: `GetGarageNumberByName`
  * 0x447680, `ActivateGarage` 0x447CD0, `DeActivateGarage` 0x447CB0, `ChangeGarageType` 0x4476D0,
@@ -112,10 +113,8 @@ export interface GarageBombShopWorld {
  * the Enforcer, Predator, Rhino, Barracks, FBI Rancher and truck, the police bike, the four police cars and the SWAT
  * van), not a BMX-class bike (BMX, Bike, Mountain Bike), and not the Bus, Coach, articulated trailer, Fire Truck or
  * Ambulance. */
-const UNSPRAYABLE=new Set([427,430,432,433,490,523,528,596,597,598,599,601,481,509,510,431,437,435,407,416]);
+const UNSPRAYABLE=new Set([427,430,432,433,490,523,528,596,597,598,599,601,...BMX_MODELS,431,437,435,407,416]);
 export const isCarSprayable=(model:number)=>!UNSPRAYABLE.has(model);
-/** CVehicle::IsSubBMX's models: the BMX, Bike and Mountain Bike. */
-export const BMX_CLASS_MODELS:ReadonlySet<number>=new Set([481,509,510]);
 /** CGarage::IsHideOut: the safehouse garages and the abandoned airport's hangar. */
 const HIDEOUT_TYPES=new Set([16,17,18,24,25,26,27,28,29,30,31,32,39,40,41,42,45]);
 export const isHideOutGarageType=(type:number)=>HIDEOUT_TYPES.has(type);

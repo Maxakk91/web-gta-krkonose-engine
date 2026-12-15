@@ -171,6 +171,40 @@ test('object definitions reclassify owned collider metadata without replacing or
   installed.setObjectData();expect([...installed.sources.values()].every(s=>s.entityKind==='unknown')).toBe(true);
   installed.dispose();installed.setObjectData(new Map());expect(installed.sources.size).toBe(0);
 });
+test.each([
+ {area:5,response:6,swing:true},
+ {area:5,response:7,swing:false},
+ {area:0,response:6,swing:false},
+ {area:5,response:0,swing:false},
+])('map hinge classification and persistence in area $area for response $response',({area,response,swing})=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const part=makePart();
+ for(const p of part.placements)p.interior=area;
+ const installed=installNativeScene(world,new Scene(),[part]);
+ const handles=[...installed.sources.keys()];
+ const body=world.getCollider(handles[0]).parent()!;
+ const defs=indexObjectData(readObjectData('diagnostic_col3 5 5 .98 .1 50 0 1 0 '+response+' 1 0 0'));
+ installed.setObjectData(defs);
+ expect(body.isDynamic()).toBe(swing);
+ if(swing){
+  const pivot=body.translation();
+  expect(body.isSleeping()).toBe(true);
+  // The loose-object sleep timer must not freeze a hinge permanently.
+  for(let i=0;i<16;i++){world.step();expect(installed.settleMoving()).toEqual([]);}
+  expect(body.isDynamic()).toBe(true);
+  body.setAngvel({x:0,y:2,z:0},true);
+  for(let i=0;i<6;i++){world.step();installed.settleMoving();}
+  const turn=body.rotation().y;
+  expect(turn).toBeGreaterThan(.01);
+  installed.setObjectData(defs);
+  expect(body.rotation().y).toBe(turn);
+  expect(body.translation()).toEqual(pivot);
+  expect(installed.syncMoving().find(s=>s.handle===handles[0])?.rotation.y).toBe(turn);
+  expect(installed.placementInfo(handles[0])?.uprooted).toBe(false);
+ }
+ expect([...installed.sources.keys()]).toEqual(handles);
+ installed.dispose();
+});
 test('a streamed lamp contributes one weave target at its rotated base and follows its collision pose',()=>{
  world=new RAPIER.World({x:0,y:-9.81,z:0});
  const part=makePart(),s=Math.SQRT1_2,center={x:0,y:0,z:0};
@@ -799,12 +833,12 @@ test('a scripted ped origin can use the controller lift through the floor of the
  const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,-.25,0));
  const center={x:0,y:-.1,z:0},candidate=[floor.handle];
  expect(()=>assertInstalledPedClearance(world,candidate,center,false)).toThrow('obstructs');
- expect(assertInstalledPedClearance(world,candidate,center,false,true).y).toBeCloseTo(-1);
+ expect(assertInstalledPedClearance(world,candidate,center,false,'origin').y).toBeCloseTo(-1);
  // Include the headroom at the maximum recovery height, even though it is above the authored capsule.
  const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(4,2,4).setTranslation(0,3.6,0));
- expect(()=>assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,true)).toThrow('obstructs');
+ expect(()=>assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,'origin')).toThrow('obstructs');
  ceiling.setSensor(true);
- expect(assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,true).y).toBeCloseTo(-1);
+ expect(assertInstalledPedClearance(world,[floor.handle,ceiling.handle],center,false,'origin').y).toBeCloseTo(-1);
 });
 
 test('floating boat clearance checks the repositioned hull against incoming geometry',()=>{
@@ -1066,4 +1100,51 @@ test('map attractor identities survive placement reindexing and reject removed o
  expect(installed.mapAttractorsNear(x,y,z,.1)).toEqual([before[0]]);
  const nextPart=makePart();nextPart.model.geometries[0].effects=[fx];nextPart.placements=[{...part.placements[1]},{...part.placements[1],position:[20,0,0]}];nextPart.sourceRefs=[11,12].map(index=>({namespace:'primary',index,format:'text',sourceName:'chairs.ipl'}));const next=installed.replace([nextPart],undefined,'map-attractor-fixture'),after=next.mapAttractorsNear(0,0,0,50);
  expect(after[0].key).toBe(before[1].key);expect(after[0].key).not.toBe(before[0].key);expect(next.mapAttractorExists(before[0].key)).toBe(false);expect(installed.mapAttractorExists(before[1].key)).toBe(false);expect(installed.attractorsNear(0,0,50)).toEqual([]);next.dispose();expect(next.mapAttractorExists(after[0].key)).toBe(false);
+});
+
+test('only newly streamed walkable floors can lift the retained player and headroom is rechecked',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(4,.25,4).setTranslation(0,-.17,0));
+ const previousSources=new Set<number>(),options={allowRestingGroundContact:true,allowRaisedFloor:true,previousSources};
+ for(const crouched of [false,true]){
+  const half=crouched?.65:.9,center={x:0,y:half,z:0};
+  expect(assertInstalledSceneSupport(world,[floor.handle],center,crouched,options).y).toBeCloseTo(.08,4);
+  expect(center.y).toBe(half);
+  previousSources.add(floor.handle);
+  expect(()=>assertInstalledSceneSupport(world,[floor.handle],center,crouched,options)).toThrow('obstructs');
+  previousSources.clear();
+  const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(3,.1,3).setTranslation(0,2*half+.14,0));
+  expect(()=>assertInstalledSceneSupport(world,[floor.handle,ceiling.handle],center,crouched,options)).toThrow('obstructs');
+  world.removeCollider(ceiling,false);
+  const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.15,2,3).setTranslation(.41,half,0));
+  expect(()=>assertInstalledSceneSupport(world,[floor.handle,wall.handle],center,crouched,options)).toThrow('obstructs');
+  world.removeCollider(wall,false);
+ }
+ floor.setTranslation({x:0,y:-.10,z:0});
+ expect(()=>assertInstalledSceneSupport(world,[floor.handle],{x:0,y:.65,z:0},true,options)).toThrow('obstructs');
+ expect(assertInstalledSceneSupport(world,[floor.handle],{x:0,y:.9,z:0},false,options).y).toBeCloseTo(.15,4);
+});
+
+test('the incoming scene can release a shallow scripted placement only if the exit is clear',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
+ const exit=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(-.95,1,0));
+ const center={x:0,y:.925,z:0};
+ expect(()=>assertInstalledPedClearance(world,[wall.handle],center,false)).toThrow('obstructs');
+ // Preflight runs before the new colliders have entered the broad phase. Only the new window counts.
+ const pose=assertInstalledPedClearance(world,[wall.handle],center,false,'feet');
+ expect(pose.x).toBe(0);
+ expect(pose.y).toBeCloseTo(.025);
+ expect(()=>assertInstalledPedClearance(world,[wall.handle,exit.handle],center,false,'feet')).toThrow('obstructs');
+});
+
+test('a scripted destination can resolve a shallow floor and wall on release without moving through a ceiling',()=>{
+ world=new RAPIER.World({x:0,y:-9.81,z:0});
+ const floor=world.createCollider(RAPIER.ColliderDesc.cuboid(3,.5,3).setTranslation(0,-.5,0));
+ const wall=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,2,3).setTranslation(.6,1,0));
+ const ceiling=world.createCollider(RAPIER.ColliderDesc.cuboid(3,.5,3).setTranslation(0,2.25,0));
+ const center={x:0,y:.853,z:0},handles=[floor.handle,wall.handle];
+ expect(assertInstalledPedClearance(world,handles,center,false,'feet').y).toBeCloseTo(-.047);
+ expect(()=>assertInstalledPedClearance(world,[...handles,ceiling.handle],center,false,'feet')).toThrow('obstructs');
+ expect(()=>assertInstalledPedClearance(world,[floor.handle],{...center,y:.55},false,'feet')).toThrow('obstructs');
 });

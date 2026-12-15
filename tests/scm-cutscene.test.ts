@@ -79,6 +79,7 @@ describe('the cutscene a script loads and runs',()=>{
 
  test('the skip pair sets and clears the thread’s scene-skip label, and naming it skips nothing',()=>{
   const game=new ScmGameState();
+  expect(run(game,{},instruction(op('SKIP_CUTSCENE_START_INTERNAL'),[int(0)])).sceneSkipIp).toBeUndefined();
   expect(run(game,{},instruction(op('SKIP_CUTSCENE_START_INTERNAL'),[int(1234)])).sceneSkipIp).toBe(1234);
   expect(game.cutscene.wasSkipped).toBe(false);
   expect(run(game,{},instruction(op('SKIP_CUTSCENE_START_INTERNAL'),[int(1)]),instruction(op('SKIP_CUTSCENE_END'),[])).sceneSkipIp).toBeUndefined();
@@ -157,4 +158,22 @@ test('CLEAR_CUTSCENE gives the player his pad back, the camera by a jump cut and
  // With nothing loaded DeleteCutsceneData returns at once: the pad stays as the script left it.
  run(game,world,instruction(op('SET_PLAYER_CONTROL'),[int(0),int(0)]),instruction(op('CLEAR_CUTSCENE'),[]));
  expect(game.pads.playerSafe[0]).toBe(true);
+});
+
+test.each([false,true])('a direct Skip poll offers one frame of input, respecting AND, OR and negation with button %s',pressed=>{
+ const world={isCutsceneSkipButtonBeingPressed:()=>pressed};
+ const wait=instruction(1,[int(10)]);
+ const poll=instruction(op('IS_SKIP_CUTSCENE_BUTTON_PRESSED'),[]);
+ const direct=run(new ScmGameState(),world,instruction(0xd6,[int(0)]),poll,wait);
+ expect(direct.condition).toBe(pressed);
+ expect(direct.offersSceneSkip).toBe(true);
+ expect(direct.run(1)).toBe('waiting');
+ expect(direct.offersSceneSkip).toBe(false);
+ for(const and of [true,false])for(const before of [true,false])for(const after of [true,false]){
+  const guard=(value:boolean)=>instruction(value?197:198,[]);
+  const thread=run(new ScmGameState(),world,instruction(0xd6,[int(and?2:22)]),guard(before),
+   instruction(0x8000|op('IS_SKIP_CUTSCENE_BUTTON_PRESSED'),[]),guard(after),wait);
+  expect(thread.condition).toBe(and?before&&!pressed&&after:before||!pressed||after);
+  expect(thread.offersSceneSkip).toBe(and?before&&after:!before&&!after);
+ }
 });

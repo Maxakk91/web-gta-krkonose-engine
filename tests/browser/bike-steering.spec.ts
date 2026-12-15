@@ -33,6 +33,54 @@ test('all native motorcycle and bicycle forks steer about their vehicles.ide rak
  expect(errors).toEqual([]);
 });
 
+test('pedal bikes limit the player’s steering at speed in both directions',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{loadWorldRoadMaterials},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/assets/worldRoadMaterials.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const [catalog,road]=await Promise.all([openStaticWorldVehicles(await openStaticWorld(base)),loadWorldRoadMaterials(base)]);
+  const results=[];
+  for(const modelId of [481,509,510]){
+   const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
+   for(const steer of [-1,1])for(const speed of [3,17]){
+    const sim=new Simulation(),scene=new THREE.Scene();
+    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(30,.25,30).setTranslation(0,-.25,0));
+    const bike=new WorldBike(sim,scene,assets,{x:0,y:1,z:0},0,road);
+    try{
+     const step=(steer:number)=>{
+      bike.beforeStep(1/60,{throttle:0,steer,brake:false});
+      sim.world.step();bike.afterStep();bike.update(1);
+     };
+     for(let i=0;i<45;i++)step(0);
+     bike.finishEnter();
+     // Start upright. The parked bike had been leaning on its left stand.
+     bike.lean=0;
+     bike.body.setLinvel({x:0,y:0,z:-speed},true);
+     for(let i=0;i<7;i++)step(steer);
+     results.push({modelId,speed,input:steer,steer:bike.steer,raw:bike.rawSteer,
+      yaw:bike.body.angvel().y,slip:assets.bike.slipSteer,contacts:bike.wheelContacts()});
+    }finally{bike.dispose();sim.dispose();}
+   }
+  }
+  return results;
+ });
+ console.log('bicycle steering',JSON.stringify(result));
+ for(const model of [481,509,510])for(const input of [-1,1]){
+  const [slow,fast]=result.filter(row=>row.modelId===model&&row.input===input);
+  expect(fast.contacts).toEqual({front:true,rear:true});
+  expect(fast.slip).toBe(1);
+  expect(fast.steer*input).toBeGreaterThan(0);
+  expect(Math.abs(fast.steer)).toBeLessThan(Math.abs(slow.steer));
+  expect(fast.yaw*input).toBeLessThan(0);
+  expect(Math.abs(fast.yaw)).toBeLessThan(2.5);
+  expect(slow.steer).toBeCloseTo(slow.raw,5);
+ }
+});
+
 test('the rear suspension material limits motorcycle steering at speed',async({page})=>{
  await page.goto('/models.html');
  const result=await page.evaluate(async()=>{

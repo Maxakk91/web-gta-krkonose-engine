@@ -65,3 +65,14 @@ test("CJ's published bodies: the blend's ends are the three bodies, and between 
   const sum=g.skin!.weights[v]+g.skin!.weights[v+1]+g.skin!.weights[v+2]+g.skin!.weights[v+3];expect(sum).toBeCloseTo(1,5);
  }
 });
+
+test('fat and muscle together cannot round a full bone influence above one',()=>{
+ const ratios=playerBodyRatios(1000,50);
+ expect(Math.fround(ratios.fat+ratios.ripped)).toBe(1+2**-23);
+ const full=vertex([0,0,0],[0,1,0],[0,0],[0,0,0,0],[1,0,0,0]);
+ expect(blendPlayerGeometry(full,full,full,ratios).skin!.weights[0]).toBe(1);
+});
+test('a full body rebuild accepts mixed stats at the upper limit',()=>{
+ const built=readPlayerBaseBody(files(),playerBodyRatios(1000,50),'classic');
+ for(const g of built.model.geometries)expect(g.skin!.weights.every(w=>w>=0&&w<=1)).toBe(true);
+});

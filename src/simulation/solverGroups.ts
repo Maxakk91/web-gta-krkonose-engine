@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
  * Car-to-pedestrian impacts follow CPhysical::ApplyCollision's ped branch in
  * WorldPedestrians, where the car counts ten times its mass instead of meeting a
  * kinematic wall. Memberships sit in the high 16 bits, filters in the low 16. */
-const CAR=0x0002,PED=0x0004,FALLEN=0x0008,WORLD_MESH=0x0010,CAR_MESH=0x0020,POOL_BALL=0x0040,SCRIPT_OBJECT=0x0080;
+const CAR=0x0002,PED=0x0004,FALLEN=0x0008,WORLD_MESH=0x0010,CAR_MESH=0x0020,POOL_BALL=0x0040,SCRIPT_OBJECT=0x0080,DEBRIS=0x0100;
 const groups=(membership:number,filter:number)=>((membership<<16)|(filter&0xffff))>>>0;
 export const CAR_SOLVER_GROUPS=groups(CAR,0xffff&~PED);
 export const PED_SOLVER_GROUPS=groups(PED,0xffff&~CAR&~CAR_MESH);
@@ -17,6 +17,9 @@ export const FALLEN_LAMPPOST_SOLVER_GROUPS=groups(FALLEN,0xffff&~CAR&~CAR_MESH);
  * vehicle's spheres and wheel lines. Without this a Picador's low tailgate faces sat on the road's faces and held the
  * pickup where it stood at full gas (INTRO2's drive from Ryder's driveway). */
 export const WORLD_MESH_SOLVER_GROUPS=groups(WORLD_MESH,0xffff);
+// The placed hinge's own jamb can overlap the swinging panel. Travel is
+// bounded by its angular stops. Keep contact with walkers and loose props.
+export const SWING_DOOR_SOLVER_GROUPS=groups(SCRIPT_OBJECT,0xffff&~WORLD_MESH);
 export const CAR_MESH_SOLVER_GROUPS=groups(CAR_MESH,0xffff&~PED&~WORLD_MESH&~CAR_MESH);
 /** CObject::SpecialEntityPreCollisionStuff: rolling pool balls ignore ordinary CPhysicals.
  * Once pocketed they can collide with the table again; other pool balls retain bDisableZ in either state. */
@@ -26,3 +29,13 @@ export const SCRIPT_OBJECT_SOLVER_GROUPS=groups(SCRIPT_OBJECT,0xffff);
 export const SCRIPT_OBJECT_MESH_SOLVER_GROUPS=groups(SCRIPT_OBJECT,0xffff&~CAR_MESH);
 /** A vehicle collider's groups: its mesh apart from the rest. */
 export const vehicleSolverGroups=(collider:RAPIER.Collider)=>collider.shapeType()===RAPIER.ShapeType.TriMesh?CAR_MESH_SOLVER_GROUPS:CAR_SOLVER_GROUPS;
+
+/** Unlike solver groups these exclude the pair from contact detection too.
+ * Either body's active collision types can allow a dynamic pair. Use the
+ * same vehicle mask for suspension queries so a loose panel is never a road. */
+export const VEHICLE_COLLISION_GROUPS=groups(CAR,0xffff&~DEBRIS);
+export const DEBRIS_COLLISION_GROUPS=groups(DEBRIS,0xffff&~CAR);
+export function configureVehicleCollider(collider:RAPIER.Collider){
+ collider.setCollisionGroups(VEHICLE_COLLISION_GROUPS);
+ collider.setSolverGroups(vehicleSolverGroups(collider));
+}

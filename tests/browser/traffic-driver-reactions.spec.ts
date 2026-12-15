@@ -158,7 +158,20 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
   if(y===undefined)throw new Error('Escape approach ground is unavailable');
   const p=await crowd.spawnScripted('MALE01',{x,y,z},Math.atan2(at.x-x,at.z-z));
   if(!p)throw new Error('Criminal model could not be staged');
+  const occupied=mode==='occupied'||mode==='lockedPullout'||mode==='reclaim';
+  const old=occupied?await crowd.spawnScripted('MALE01',{x,y,z},0):undefined;
+  // Load both actors before releasing the first into the population. The
+  // car can still be settling onto its suspension during the asset loads.
+  const start=g.gameTimeMs();
+  while(!car.canStepOut()&&g.gameTimeMs()-start<3000)await new Promise(requestAnimationFrame);
+  if(!car.canStepOut())throw new Error('Escape car is still moving');
   Object.assign(p,{collisionWait:undefined,order:undefined,mission:false,pedType:'CRIMINAL',health:73,armour:11});
+  // The flee task needs its threat over 20 m away. Beyond 25 m a newly
+  // staged off-screen pedestrian can be culled before their first step.
+  const scale=22/Math.hypot(at.x-x,at.z-z),px=x+(at.x-x)*scale,pz=z+(at.z-z)*scale;
+  const ground=g.groundAt(px,pz,at.y+5);
+  if(ground==null)throw new Error('Escape observer ground is unavailable');
+  g.placePlayer(px,ground+.05,pz);
   const keep=crowd.keepEscapeDriver(p);
   car.locked=true;
   const locked=traffic.takeEscapeDriver(car,keep);
@@ -169,8 +182,7 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
   car.car.body.setLinvel(velocity,true);
   const entry=g.carEntry(),realDoorCheck=entry.isSeatDoorInUse.bind(entry);
   const probe=g.escapeProbe={car,p,at,doorBusy:true,waited:false,victimId:undefined as number|undefined,wanted:g.state().wanted.level};
-  if(mode==='occupied'||mode==='lockedPullout'||mode==='reclaim'){
-   const old=await crowd.spawnScripted('MALE01',{x,y,z},0);
+  if(occupied){
    if(!old)throw new Error('Traffic victim model could not be staged');
    Object.assign(old,{health:58,armour:9});
    if(!traffic.takeEscapeDriver(car,crowd.keepEscapeDriver(old)))throw new Error('Traffic victim could not be seated');
@@ -280,17 +292,21 @@ for(const mode of ['empty','locked','occupied','lockedPullout','reclaim','pullAw
    id:d.escapeDriver?.id,wanted:d.escapeDriver?.wantedByPolice,health:d.health,armour:d.armour,speed:d.cruiseSpeed})),
    playerOwns:car.occupied,doorFree:!g.carEntry().isSeatDoorInUse(car,'driver'),doorClosed:closedAtBoard};
  },staged),{timeout:10000}).toEqual({foot:false,drivers:[{id:staged.id,wanted:true,health:73,armour:11,speed:40}],playerOwns:false,doorFree:true,doorClosed:true});
- await expect.poll(()=>page.evaluate(()=>{
-  const {car,at}=(window as any).__game.escapeProbe,p=car.car.body.translation();
-  return Math.hypot(p.x-at.x,p.z-at.z);
- }),{timeout:10000}).toBeGreaterThan(3);
- if(mode==='occupied')await expect.poll(()=>page.evaluate(victimId=>{
-  const g=(window as any).__game,{car,wanted}=g.escapeProbe;
-  const victim=g.pedestrians().people.find((foot:any)=>foot.id===victimId);
-  const jacker=victim?.stealBack?.jacker(),seat=car.car.body.translation();
-  return victim&&{health:victim.health,armour:victim.armour,lastCar:victim.lastVehicle===car,starsUnchanged:g.state().wanted.level===wanted,
-   facesNpc:!!jacker&&Math.hypot(jacker.x-seat.x,jacker.y-seat.y,jacker.z-seat.z)<.01};
- },staged.victimId),{timeout:8000}).toEqual({health:58,armour:9,lastCar:true,starsUnchanged:true,facesNpc:true});
+ // The ejected driver can stop facing the NPC as soon as the car pulls
+ // away. Watch the response from boarding, alongside the departure.
+ await Promise.all([
+  expect.poll(()=>page.evaluate(()=>{
+   const {car,at}=(window as any).__game.escapeProbe,p=car.car.body.translation();
+   return Math.hypot(p.x-at.x,p.z-at.z);
+  }),{timeout:10000}).toBeGreaterThan(3),
+  mode==='occupied'&&expect.poll(()=>page.evaluate(victimId=>{
+   const g=(window as any).__game,{car,wanted}=g.escapeProbe;
+   const victim=g.pedestrians().people.find((foot:any)=>foot.id===victimId);
+   const jacker=victim?.stealBack?.jacker(),seat=car.car.body.translation();
+   return victim&&{health:victim.health,armour:victim.armour,lastCar:victim.lastVehicle===car,starsUnchanged:g.state().wanted.level===wanted,
+    facesNpc:!!jacker&&Math.hypot(jacker.x-seat.x,jacker.y-seat.y,jacker.z-seat.z)<.01};
+  },staged.victimId),{timeout:8000,intervals:[50,100]}).toEqual({health:58,armour:9,lastCar:true,starsUnchanged:true,facesNpc:true}),
+ ]);
  await page.evaluate(()=>{
   const g=(window as any).__game,{car}=g.escapeProbe;
   g.traffic().onLeaveCarAndFlee(car);
@@ -398,4 +414,40 @@ test('a ram from the bike CJ rides provokes the driver as a car\'s does',async({
  },setup);
  expect(result.damage).toBeGreaterThan(5);
  expect(result.chase).toBe(true);
+});
+
+test('a hard frontal impact interrupts a road driver for four seconds',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async setup=>{
+  const run=new Function(`return (async()=>{${setup}
+   try{
+    const driver=traffic.drivers.find(d=>d.car===car);
+    const body=car.car.body,q=body.rotation(),forward=new THREE.Vector3(0,0,-1).applyQuaternion(q);
+    const other=sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,1,1).setTranslation(0,-100,0));
+    const hit=(ratio,sign=-1)=>{
+     car.collisionDamage({point:body.translation(),normal:forward.clone().multiplyScalar(sign),
+      collider:body.collider(0),other,intensity:car.nativeBody.mass*ratio});
+     return driver.temp?.from;
+    };
+    driver.temp=undefined;
+    const rear=hit(.2,1),light=hit(.1);
+    car.missionCar=true;const scripted=hit(.2);car.missionCar=false;
+    const front=hit(.2),ms=driver.temp?.until-traffic.elapsed*1000;
+    car.steerAngle=0;
+    traffic.beforeStep(.02);const first=car.autopilot.native;
+    car.steerAngle=-.49;
+    traffic.beforeStep(.02);const next=car.autopilot.native;
+    traffic.elapsed+=3.95;
+    traffic.beforeStep(.02);const last=car.autopilot.native;
+    return {ignored:!rear&&!light&&!scripted,front,ms,first,next,last,cleared:!driver.temp};
+   }finally{traffic.dispose();fleet.dispose();sim.dispose();}
+  })()`);return run();
+ },setup);
+ expect(result.ignored).toBe(true);
+ expect(result.front).toBe('impact');
+ expect(result.ms).toBeCloseTo(4000);
+ expect(result.first).toMatchObject({steerAngle:Math.fround(-.05),gas:0,brake:0,handbrake:false});
+ expect(result.next).toMatchObject({steerAngle:-.5,gas:0,brake:0});
+ expect(result.last).toMatchObject({steerAngle:-.5,gas:0,brake:1});
+ expect(result.cleared).toBe(true);
 });

@@ -143,3 +143,11 @@ describe('a cutscene bundle',()=>{
   const padded=new Uint8Array(bundle.length+1);padded.set(bundle);expect(()=>decodeCutsceneBundle(padded)).toThrow('Unexpected data');
  });
 });
+
+test('only a parsed offset requests a scene transfer, including an explicit origin',()=>{
+ const noTransfer=readCutsceneFile('info\nend\n');
+ const atOrigin=readCutsceneFile('info\noffset 0 0 0\nend\n');
+ expect(noTransfer.offset).toEqual(atOrigin.offset);
+ expect(noTransfer.hasSceneOffset).toBeFalsy();
+ expect(atOrigin.hasSceneOffset).toBe(true);
+});

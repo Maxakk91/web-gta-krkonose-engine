@@ -8,6 +8,18 @@ export class NativeEntityScanner<T> {
  private count=0;
  private entries:(T|undefined)[]=[];
  get entities():readonly (T|undefined)[]{return this.entries;}
+ /** Recheck live positions between scans without changing the cached order.
+  * A caller can exclude an unavailable candidate by returning no position. */
+ closest(origin:PedScanPoint,position:(entity:T)=>PedScanPoint|undefined){
+  let best=Infinity,closest:T|undefined;
+  for(const entity of this.entries){
+   if(entity===undefined)continue;
+   const at=position(entity);if(!at)continue;
+   const distance=pedScanDistanceSquared(origin,at);
+   if(distance<best){best=distance;closest=entity;}
+  }
+  return closest;
+ }
  scan(origin:()=>PedScanPoint|undefined,range:number,candidates:()=>Iterable<T>,position:(entity:T)=>PedScanPoint|undefined,distanceSquared=pedScanDistanceSquared){
   const trigger=this.count===0;if(++this.count>16)this.count=0;if(!trigger)return false;
   const from=origin(),limit=Math.fround(Math.fround(range)*Math.fround(range)),found:{entity:T;distance:number}[]=[];

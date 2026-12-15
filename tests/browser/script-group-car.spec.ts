@@ -14,13 +14,26 @@ test('the player\'s street car gets a handle, and his group\'s script peds ride 
  const ped=await page.evaluate(()=>{const g=(window as any).__game,p=g.state().player.position;return g.missionForProfiling().peds.create(4,'MALE01',{x:p.x+2,y:-p.z+2,z:p.y});});
  await page.waitForFunction((h:number)=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped,{timeout:45000});
  await w('setGroupMember',await w('getPlayerGroup'),ped);
+ // The script issues a Stay order before the leader gets in. G must not undo it.
+ await w('setPlayerGroupToFollowNever',0,true);
+ await page.waitForFunction(h=>(window as any).__game.missionForProfiling().peds.entity(h)?.holdPosition!==undefined,ped);
+ await page.keyboard.press('KeyG',{delay:130});
  const spawned=await page.evaluate(async()=>{const g=(window as any).__game,p=g.sim.player,car=await g.fleet().spawnCheatVehicle(426,p.position,p.heading);if(!car)return false;g.carEntry().enter(car);return true;});
  expect(spawned).toBe(true);
  await expect.poll(()=>w('pedVehicle',1),{timeout:90000}).not.toBeUndefined();
  const car=await w('pedVehicle',1) as number;
  expect(car).not.toBe(1);
  expect(await w('vehicleModel',car)).toBe(426);
- // The follower gets in beside him.
+ const boarding=()=>page.evaluate(h=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {held:!!m.peds.entity(h)?.holdPosition,boarding:m.groupBoarding.has(h),allowed:m.playerGroup.membersEnterLeadersVehicle};
+ },ped);
+ await page.waitForTimeout(500);
+ expect(await boarding()).toEqual({held:true,boarding:false,allowed:false});
+ await w('setPlayerGroupToFollowNever',0,false);
+ expect((await boarding()).held).toBe(true);
+ // The leader is already seated. The forced follow order must start boarding now.
+ await w('forcePlayerGroupToAlwaysFollow',0,true);
  await expect.poll(()=>w('pedVehicle',ped),{timeout:90000}).toBe(car);
  expect(await w('scriptTaskStatus',ped,-1)).toBe(7);
  // Set down beside the car while he stays in it (a crash, or the script), it climbs back in: its default task,

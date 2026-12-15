@@ -7,7 +7,7 @@
 const unsignedFloat=(value:number)=>Math.min(0xffffffff,Math.max(0,Math.trunc(value)))>>>0;
 
 /** eStatReactionValue indices the represented routines read. */
-export const AR={incSwimStamina:1,incSprintStamina:2,incRunning:3,incMotorbikeSkill:7,incBreathUnderwater:10,exerciseSwim:28,exerciseSwimSprint:29,exerciseSprint:30,exerciseRun:31,timeLimitSwimStamina:34,timeLimitSprintStamina:35,timeLimitRunning:36,timeLimitMotorbikeSkill:40,timeLimitBreathUnderwater:44} as const;
+export const AR={incSwimStamina:1,incSprintStamina:2,incRunning:3,incMotorbikeSkill:7,incBreathUnderwater:10,decMaxHealth:25,exerciseSwim:28,exerciseSwimSprint:29,exerciseSprint:30,exerciseRun:31,timeLimitSwimStamina:34,timeLimitSprintStamina:35,timeLimitRunning:36,timeLimitMotorbikeSkill:40,timeLimitBreathUnderwater:44,timeLimitDeathHealth:57} as const;
 export const STAT_STAMINA=22,STAT_LUNG_CAPACITY=225,STAT_BIKE_SKILL=229;
 
 /** CTaskSimpleSwim::ProcessSwimAnims (PC 0x6899F0): a moving surface swimmer or any underwater state 4 trains.
@@ -30,8 +30,23 @@ export class NativeStatReactions {
  sprintStaminaCounter=0;runningCounter=0;swimStaminaCounter=0;underwaterCounter=0;
  /** Native UpdateStatsWhen* calls body exercise before awarding its own stamina/lung gain. */
  onExercise?:(timeStep:number,rate:number)=>void;
- constructor(private values:readonly number[],private increment:(stat:number,value:number)=>void){}
+ private deathCounter=0;
+ constructor(private values:readonly number[],private increment:(stat:number,value:number,showAsIncrease?:boolean)=>void){}
  private v(i:number){return this.values[i]??0;}
+ /** RestorePlayerStuffDuringResurrection (iOS 0x1001ac36c) calls
+  * UpdateStatsOnRespawn (0x10026622c) only when health is nonpositive.
+  * The old counter is tested before the increment. The executable adds
+  * the positive DEC_MAX_HEALTH row but passes zero for the HUD direction. */
+ respawn(health:number,maxHealthStat:number){
+  if(health>0)return;
+  if(Math.fround(this.deathCounter)<=Math.fround(this.v(AR.timeLimitDeathHealth))){
+   this.deathCounter=(this.deathCounter+1)>>>0;
+   return;
+  }
+  this.deathCounter=0;
+  const amount=Math.fround(this.v(AR.decMaxHealth));
+  if(maxHealthStat>400&&amount>0)this.increment(24,amount,false);
+ }
  /** CStats::UpdateStatsWhenSwimming (PC 0x55C990, retail delegate; selected iOS 0x100265a34).
   * timeStep is native 50-Hz units. Counters retain partial training out of water; each call checks the old
   * unsigned counter before adding truncated float milliseconds. The exercise handler receives the native

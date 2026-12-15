@@ -7,7 +7,7 @@ import {installNativeCollision,colliderReach,canQueryTerrainSupport} from './nat
 import {importedSpawn} from './importedSpawn';
 import {requireAsset} from '../assets/binary';
 import {swimEntry} from './nativeSwim';
-import {CHARACTER_LIFT_LIMIT,findLiftedCharacterHeight} from './characterMovement';
+import {CHARACTER_LIFT_LIMIT,findLiftedCharacterHeight,characterPlacementShift,RESTING_CONTACT_DEPTH,type PedPlacement} from './characterMovement';
 /** Call after scene installation preflight, before retiring the old owner.
  * An isolated query world avoids stepping the live player or testing clearance
  * against the previous region's overlapping terrain. */
@@ -29,7 +29,6 @@ export function nativeSceneDestination(parts:ScenePart[],preferred?:{x:number;z:
 type Position={x:number;y:number;z:number};
 const UPRIGHT={x:0,y:0,z:0,w:1};
 const WALKABLE_NORMAL_Y=Math.SQRT1_2;
-const RESTING_CONTACT_DEPTH=.02;
 const walkable=(hit:{normal:Position}|null)=>!!hit&&hit.normal.y>=WALKABLE_NORMAL_Y;
 interface SupportQueries {
  supports?:(ray:RAPIER.Ray,length:number)=>boolean;
@@ -73,18 +72,22 @@ function candidateColliders(world:RAPIER.World,handles:Iterable<number>,center:P
  return colliders;
 }
 export function assertInstalledSceneSupport(world:RAPIER.World,handles:Iterable<number>,center:Position,crouched:boolean,
- options?:RetainedSceneWater&{allowRestingGroundContact?:boolean;previousSources?:{has(handle:number):boolean}}){
+ options?:RetainedSceneWater&{allowRestingGroundContact?:boolean;allowRaisedFloor?:boolean;previousSources?:{has(handle:number):boolean}}){
  // Both foot and capsule queries reach less than 2 m from the capsule centre.
  const colliders=candidateColliders(world,handles,center,2);
- let continuedSlope:RAPIER.Collider|undefined;
- return supportedPosition({
+ let continuedSlope:RAPIER.Collider|undefined,newFloor:RAPIER.Collider|undefined,rise=0;
+ const queries:SupportQueries={
   supports:(ray,length)=>{
    let closest:ReturnType<RAPIER.Collider['castRayAndGetNormal']>=null,ground:RAPIER.Collider|undefined;
    for(const collider of colliders){
     const hit=collider.castRayAndGetNormal(ray,closest?.timeOfImpact??length,true);
     if(hit&&(!closest||hit.timeOfImpact<closest.timeOfImpact)){closest=hit;ground=collider;}
    }
-   if(walkable(closest))return true;
+   if(walkable(closest)){
+    if(options?.allowRaisedFloor&&ground&&options.previousSources&&!options.previousSources.has(ground.handle)
+     &&ground.parent()?.isFixed()!==false&&!ground.isSensor())newFloor=ground;
+    return true;
+   }
    // Physics already handles sliding on this active surface. Its retained collider adds no geometry at this pose.
    if(closest&&closest.normal.y>0&&ground&&options?.previousSources?.has(ground.handle)&&ground.isEnabled()&&ground.parent()?.isFixed()!==false){
     continuedSlope=ground;
@@ -97,9 +100,20 @@ export function assertInstalledSceneSupport(world:RAPIER.World,handles:Iterable<
    if(!options?.allowRestingGroundContact)return true;
    // A streamed road mesh can overlap a standing capsule by the controller's contact allowance.
    const contact=collider.contactShape(shape,position,UPRIGHT,0);
-   return !(contact&&contact.distance>=-RESTING_CONTACT_DEPTH&&contact.normal1.y>=WALKABLE_NORMAL_Y);
+   if(!contact||contact.normal1.y<WALKABLE_NORMAL_Y)return true;
+   if(contact.distance>=-RESTING_CONTACT_DEPTH)return false;
+   // Only resolve penetration into the incoming floor under the feet. The normal
+   // projects penetration depth onto the vertical axis, including sloping ground.
+   if(position!==center||collider!==newFloor)return true;
+   rise=-contact.distance/contact.normal1.y;
+   return rise>(crouched?.1:.2);
   }),
- },center,crouched,options);
+ };
+ const foot=supportedPosition(queries,center,crouched,options);
+ if(!rise)return foot;
+ // Recheck the entire capsule at the corrected height, including overhead clearance.
+ // No live body moves while a replacement is still being previewed.
+ return supportedPosition(queries,{...center,y:center.y+rise},crouched,options);
 }
 
 function obstructsPose(collider:RAPIER.Collider,shape:RAPIER.Shape,position:Position,rotation:RAPIER.Rotation){
@@ -109,17 +123,22 @@ function obstructsPose(collider:RAPIER.Collider,shape:RAPIER.Shape,position:Posi
 }
 
 /** Teleport and in-air poses need room in the destination, with floor contact evaluated by physics on resume. */
-export function assertInstalledPedClearance(world:RAPIER.World,handles:Iterable<number>,center:Position,crouched:boolean,recoverFromOverlap=false){
+export function assertInstalledPedClearance(world:RAPIER.World,handles:Iterable<number>,center:Position,crouched:boolean,placement?:PedPlacement){
+ const recoverFromOverlap=placement==='origin';
  const extent=recoverFromOverlap?2+CHARACTER_LIFT_LIMIT:2;
  const colliders=candidateColliders(world,handles,center,extent).filter(collider=>!collider.isSensor());
  return supportedPosition({
   blocked:(shape,position)=>{
    const blocked=(at:Position)=>colliders.some(collider=>obstructsPose(collider,shape,at,UPRIGHT));
    if(!blocked(position))return false;
+   const fixed=colliders.filter(collider=>collider.parent()?.isFixed()!==false);
+   if(placement){
+    const shift=characterPlacementShift(position,shape,UPRIGHT,fixed);
+    if(shift&&!blocked(shift))return false;
+   }
    if(!recoverFromOverlap)return true;
    // A script that places the ped by its origin can start inside the floor. Verify the pose that the
    // live controller will recover to after the swap, without moving the authored pose during script execution.
-   const fixed=colliders.filter(collider=>collider.parent()?.isFixed()!==false);
    const lifted=findLiftedCharacterHeight(position.y,y=>fixed.some(collider=>collider.intersectsShape(shape,{...position,y},UPRIGHT)));
    return lifted===undefined||blocked({...position,y:lifted});
   },

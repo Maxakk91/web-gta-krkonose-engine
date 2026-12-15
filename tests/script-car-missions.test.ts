@@ -9,7 +9,7 @@ import * as trafficRoute from '../src/simulation/trafficRoute';
 /** A car at a renderer point facing native north (-z), at rest. */
 function car(x:number,z:number){
  const at={x,y:0,z};
- const c={disposed:false,wrecked:false,occupied:false,collisionAge:Infinity,autopilot:undefined as unknown,
+ const c={randomSeed:0,disposed:false,wrecked:false,occupied:false,collisionAge:Infinity,autopilot:undefined as unknown,
   nativeBody:{boundsMax:{x:1,y:2.4,z:1}},honkAtPed:false,stoppedForLight:false,
   car:{body:{translation:()=>at,rotation:()=>({x:0,y:0,z:0,w:1}),linvel:()=>({x:0,y:0,z:-5}),angvel:()=>({x:0,y:0,z:0})}}};
  return {car:c as unknown as WorldCar,at,raw:c};
@@ -1163,7 +1163,8 @@ test('a close RAMCAR reverses only after hitting its own target below the 3D spe
 });
 
 test('a scripted player ram lets the side turn finish, then reverses briefly only if the player vehicle is moving',()=>{
- const missions=new ScriptCarMissions(()=>undefined,()=>3/32768),velocity={x:0,y:0,z:0},own={x:0,y:0,z:0},player=sized(0,-1,velocity),rammer=sized(1.8,0,own);
+ const missions=new ScriptCarMissions(()=>undefined),velocity={x:0,y:0,z:0},own={x:0,y:0,z:0},player=sized(0,-1,velocity),rammer=sized(1.8,0,own);
+ rammer.raw.randomSeed=3;
  const pedals=()=>((rammer.raw.autopilot as NonNullable<WorldCar['autopilot']>).native!);
  missions.player=()=>({position:player.at,vehicle:player.car,velocity});
  missions.carMission(rammer.car,{mission:3,cruise:20,style:2});
@@ -1205,7 +1206,8 @@ test('a close rammer backs out of a recent collision after a one-second jam and 
 });
 
 test('close following and stop-for-cars rams do not use the one-second jam recovery',()=>{
- const missions=new ScriptCarMissions(()=>undefined,()=>3/32768),follower=sized(0,0),rammer=sized(0,0),target=sized(0,-6);
+ const missions=new ScriptCarMissions(()=>undefined),follower=sized(0,0),rammer=sized(0,0),target=sized(0,-6);
+ rammer.raw.randomSeed=3;
  follower.raw.collisionAge=rammer.raw.collisionAge=0;
  missions.player=()=>({position:target.at,velocity:{x:0,y:0,z:0}});
  missions.carMission(follower.car,{mission:53,target:target.car,cruise:20,style:2});
@@ -1232,6 +1234,25 @@ test.each([[0,0],[4,7]])('a blocked coordinate drive waits for the native jam de
  expect(drive.temp?.action).toBe(TEMPACT.reverse);
  expect(drive.style).toBe(style);
  expect(missions.mission(driver.car)).toBe('gotoCoordsStraight');
+});
+
+test.each(['escort','wander'] as const)('starting a seated %s task starts a working engine and gives the new order its own wait',kind=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,-12);
+ const c=Object.assign(driver.car,{engineRunning:false,engineBroken:false,collisionAge:0});
+ missions.gotoCoords(c,{x:0,y:0,z:-25},{straight:true,cruise:10,style:0});
+ missions.step(.02,undefined,1000);
+ missions.step(.02,undefined,19500);
+ const start=()=>kind==='escort'
+  ?missions.carMission(c,{mission:29,target:bike.car,cruise:30.5,style:2})
+  :missions.wander(c,{cruise:20.5,style:2});
+ start();
+ expect(c.engineRunning).toBe(true);
+ expect(missions.autopilotSettings(c)).toEqual({cruiseSpeed:kind==='escort'?30:20,drivingStyle:2});
+ missions.step(.02,undefined,19520);
+ expect(missions.inTempAction(c)).toBe(false);
+ c.engineBroken=true;
+ start();
+ expect(c.engineRunning).toBe(false);
 });
 
 test('a new coordinate order resets the jam deadline for the same stopped car',()=>{
@@ -1268,6 +1289,21 @@ test('an escort catches up independently of cruise and brakes when the station f
  escort.at.z=-12;expect(pedals()).toMatchObject({gas:0,brake:1,steerAngle:0,handbrake:false});
 });
 
+test('a script freeze does not count as a jam or cancel a drive when the vehicle is released',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0);
+ Object.assign(driver.raw,{randomSeed:0,collisionAge:.1});
+ const drive=missions.gotoCoords(driver.car,{x:0,y:0,z:-18},{straight:true,cruise:8,style:0});
+ missions.step(.02,undefined,10000);
+ driver.car.frozen=true;
+ missions.step(.02,undefined,31000);
+ expect(drive.temp).toBeUndefined();
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+ driver.car.frozen=false;
+ missions.step(.02,undefined,31020);
+ expect(driver.car.autopilot?.native?.gas).toBeGreaterThan(0);
+ expect(missions.mission(driver.car)).toBe('gotoCoordsStraight');
+});
+
 test('a car that makes no headway through every recovery is set down on its route, out of the player\'s sight',()=>{
  const player={position:{x:0,y:0,z:200},velocity:{x:0,y:0,z:0}};
  const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);missions.player=()=>player as never;
@@ -1279,6 +1315,12 @@ test('a car that makes no headway through every recovery is set down on its rout
  const link={from:{position:[0,20,5]},to:{position:[0,40,5]},navigationAddress:{area:0,node:0},
   navigation:{position:[0,30],direction:[0,1],sameLanes:1,oppositeLanes:1},start:{x:0,z:-20},end:{x:0,z:-40},length:20,dx:0,dz:-20};
  m.kind='gotoCoords';m.link=link;m.route=[];
+ // A distant companion can be held by the mission for longer than the recovery deadline.
+ c.frozen=true;
+ for(let i=0;i<50*10;i++)missions.step(1/50);
+ expect(missions.unstuck).toBe(0);
+ expect(at).toEqual({x:0,y:0,z:0});
+ c.frozen=false;
  for(let i=0;i<50*7;i++)missions.step(1/50);
  expect(at).toEqual({x:0,y:0,z:0});
  for(let i=0;i<50*2;i++)missions.step(1/50);
@@ -1415,6 +1457,23 @@ test('the racing mission never turns straight near the point; the racing command
  expect(missions.mission(other.car)).toBe('gotoCoordsStraight');
 });
 
+test.each([3,60])('reassigning mission %i keeps the same vehicle on the same side of the rider',mission=>{
+ let draw=0;
+ const missions=new ScriptCarMissions(()=>undefined,()=>((draw++)%2)/32768);
+ const even=sized(0,0),odd=sized(0,0),leader=sized(0,-15);
+ even.raw.randomSeed=0;
+ odd.raw.randomSeed=3;
+ missions.player=()=>({position:leader.at,velocity:{x:0,y:0,z:-5},vehicle:leader.car});
+ const steer=(driver:typeof even)=>{
+  expect(missions.carMission(driver.car,{mission,cruise:20,style:2,targetPlayer:true})).toBe(true);
+  missions.step(1/50);
+  return (driver.raw.autopilot as {native:{steerAngle:number}}).native.steerAngle;
+ };
+ const first=steer(even),second=steer(even),other=steer(odd);
+ expect(second).toBeCloseTo(first);
+ expect(other*first).toBeLessThan(0);
+});
+
 test('the drive-by missions close in at the switch distance and drive 10 units off the target (iOS 0x100199968)',()=>{
  const missions=new ScriptCarMissions(()=>undefined),{car:c,at}=car(0,0);
  const player={position:{x:0,y:0,z:-60},velocity:{x:0,y:0,z:0}};
@@ -1426,4 +1485,209 @@ test('the drive-by missions close in at the switch distance and drive 10 units o
  at.z=-45;missions.step(1/50);expect(missions.mission(c)).toBe('driveByClose');
  // Back past the far distance (the straight-line distance and 5) it is FARAWAY again.
  at.z=40;missions.step(1/50);expect(missions.mission(c)).toBe('driveByFar');
+});
+
+test.each([[-2,-1],[2,1]])('a braking escort clears a pedalling bicycle at z=%i only after sustained contact',(z,direction)=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,z);
+ Object.assign(bike.raw,{modelId:481,gasPedal:0});
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:31,target:bike.car,cruise:30,style:3});
+ const gas=(frames:number)=>{
+  for(let i=0;i<frames;i++)missions.step(.02);
+  return driver.car.autopilot!.native!.gas;
+ };
+ driver.contacts.add(bike.car);
+ expect(gas(75)).toBe(0);
+ bike.car.gasPedal=1;
+ expect(gas(40)).toBe(0);
+ driver.contacts.clear();
+ expect(gas(20)).toBe(0);
+ driver.contacts.add(bike.car);
+ expect(gas(40)).toBe(0);
+ expect(gas(15)*direction).toBeGreaterThan(0);
+ driver.contacts.clear();
+ expect(gas(50)).toBe(0);
+ expect(missions.mission(driver.car)).toBe('escort');
+});
+
+test('pedal taps count towards clearing an escort, a sustained release cancels the request',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,2);
+ Object.assign(bike.raw,{modelId:481,gasPedal:0});
+ driver.contacts.add(bike.car);
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:31,target:bike.car,cruise:30,style:3});
+ const step=(frames:number,pedal:number)=>{
+  bike.car.gasPedal=pedal;
+  for(let i=0;i<frames;i++)missions.step(.02);
+  return driver.car.autopilot!.native!.gas;
+ };
+ expect(step(40,1)).toBe(0);
+ expect(step(20,0)).toBe(0);
+ for(let i=0;i<3;i++){
+  expect(step(10,1)).toBe(0);
+  expect(step(4,0)).toBe(0);
+ }
+ expect(step(14,1)).toBeGreaterThan(0);
+});
+
+test('a side escort yields at a crossing before it enters the path of a moving bicycle',()=>{
+ // Recorded near the first junction. The bike was travelling east at 19.9 m/s.
+ // The southbound car was closing from the left and reached the same spot.
+ const predict=(x:number,y:number,vx:number,vy:number,height=0,model=481)=>{
+  const missions=new ScriptCarMissions(()=>undefined),bike=sized(0,0,{x:19.9,y:0,z:0});
+  bike.raw.car.body.rotation=()=>({x:0,y:-Math.SQRT1_2,z:0,w:Math.SQRT1_2});
+  Object.assign(bike.raw,{modelId:model,nativeBody:{boundsMax:{x:.4,y:1,z:1}}});
+  const driver=sized(x,-y,{x:vx,y:0,z:-vy});
+  driver.at.y=height;
+  driver.raw.car.body.rotation=()=>({x:0,y:1,z:0,w:0});
+  missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:19.9,y:0,z:0}});
+  missions.carMission(driver.car,{mission:29,target:bike.car,cruise:30,style:3});
+  missions.step(.02);
+  return driver.car.autopilot!.native!;
+ };
+ expect(predict(15.5,11,4.3,-12.7)).toMatchObject({gas:0,brake:1,handbrake:false});
+ expect(predict(9.2,5.8,-.2,-13.6).brake).toBe(1);
+ // Different decks, a crossing behind the bike, a vehicle moving away and
+ // an ordinary car in formation all retain the standard steering decision.
+ expect(predict(15.5,11,4.3,-12.7,5).brake).toBeLessThan(1);
+ expect(predict(-3,11,4.3,-12.7).brake).toBeLessThan(1);
+ expect(predict(15.5,11,4.3,12.7).brake).toBeLessThan(1);
+ expect(predict(15.5,11,4.3,-12.7,0,426).brake).toBeLessThan(1);
+});
+
+test('only a converging side escort corrects its heading alongside a moving bicycle',()=>{
+ const steer=(x:number,vx:number,z=.1,height=0,model=481,speed=16)=>{
+  const missions=new ScriptCarMissions(()=>undefined);
+  const velocity={x:0,y:0,z:-speed},bike=sized(0,0,velocity);
+  Object.assign(bike.raw,{modelId:model,nativeBody:{boundsMax:{x:.4,y:1,z:1}}});
+  const driver=sized(x,z,{x:vx,y:0,z:-speed});
+  driver.at.y=height;
+  missions.player=()=>({position:bike.at,vehicle:bike.car,velocity});
+  missions.carMission(driver.car,{mission:x<0?29:30,target:bike.car,cruise:30,style:3});
+  missions.step(.02);
+  return driver.car.autopilot!.native!.steerAngle;
+ };
+ expect(steer(-2.2,2.8)).toBeGreaterThan(0);
+ expect(steer(2.2,-2.8)).toBeLessThan(0);
+ expect(steer(-2.2,0)).toBe(0);
+ expect(steer(-2.2,-2.8)).toBe(0);
+ expect(steer(-5,2.8)).toBe(0);
+ expect(steer(-2.2,2.8,-5)).toBe(0);
+ expect(steer(-2.2,2.8,.1,5)).toBe(0);
+ expect(steer(-2.2,2.8,.1,0,426)).toBe(0);
+ expect(steer(-2.2,2.8,.1,0,481,0)).toBe(0);
+});
+
+test('a jammed rider can request release without wheel torque, but braking cancels it',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,2);
+ const pressures={accelerate:1,reverse:0};
+ Object.assign(bike.raw,{modelId:481,gasPedal:0,pedalPressures:pressures});
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:31,target:bike.car,cruise:30,style:3});
+ const hold=(frames:number,contact=true)=>{
+  if(contact)driver.contacts.add(bike.car);else driver.contacts.clear();
+  for(let i=0;i<frames;i++)missions.step(.02);
+  return driver.car.autopilot!.native!.gas;
+ };
+ expect(hold(40)).toBe(0);
+ pressures.reverse=1;expect(hold(30)).toBe(0);
+ pressures.reverse=0;expect(hold(36)).toBe(0);
+ expect(hold(3,false)).toBe(0);
+ expect(hold(15)).toBeGreaterThan(0);
+});
+
+test('a mission bicycle leaves space only for a rider closing into its path',()=>{
+ const approach=(x:number,vx:number,speed=7.4,height=0,model=481,z=-5)=>{
+  const missions=new ScriptCarMissions(()=>undefined);
+  const velocity={x:vx,y:0,z:-speed};
+  const rider=sized(0,0,{x:0,y:0,z:-15.7}),lead=sized(x,z,velocity);
+  for(const bike of [rider,lead])Object.assign(bike.raw,{modelId:481,nativeBody:{boundsMax:{x:.35,y:1,z:1},boundsMin:{x:-.35,y:-1,z:-.5}}});
+  Object.assign(lead.raw,{modelId:model});lead.at.y=height;
+  missions.player=()=>({position:lead.at,vehicle:lead.car,velocity});
+  missions.gotoCoords(rider.car,{x:0,y:0,z:-100},{straight:true,cruise:30,style:3});
+  missions.step(1/60);
+  return (rider.raw.autopilot as {native:{brake:number;gas:number;bmxPedalBurst?:number}}).native;
+ };
+ for(const pedals of [approach(0,0),approach(2,-4),approach(-2,4)]){
+  expect(pedals.brake).toBe(1);
+  expect(pedals.gas).toBe(0);
+  expect(pedals.bmxPedalBurst).toBeUndefined();
+ }
+ for(const pedals of [approach(2,0),approach(-2,-3),approach(0,0,18),approach(0,0,0),approach(0,0,-8),
+  approach(0,0,7,4),approach(0,0,7,0,412),approach(0,0,7,0,481,5),approach(0,0,7,0,481,-19)]){
+  expect(pedals.brake).toBeLessThan(1);
+ }
+});
+
+test.each([[29,1],[30,-1]])('a side escort clears the wheel then moves toward its own side for mission %i',(mission,side)=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,3.5);
+ Object.assign(bike.raw,{modelId:481,gasPedal:1});
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission,target:bike.car,cruise:30,style:3});
+ driver.contacts.add(bike.car);
+ const after=(frames:number)=>{
+  for(let i=0;i<frames;i++)missions.step(.02);
+  return driver.car.autopilot!.native!;
+ };
+ expect(after(54)).toMatchObject({gas:.65,steerAngle:0});
+ driver.contacts.clear();
+ expect(after(12).steerAngle*side).toBeGreaterThan(0);
+ expect(after(48).gas).toBe(0);
+});
+
+test('a side escort gives a braking bicycle time to turn and resumes normal steering',()=>{
+ const missions=new ScriptCarMissions(()=>undefined);
+ const driver=sized(-4,1,{x:0,y:0,z:-16.84}),bike=sized(0,0,{x:0,y:0,z:-15.2});
+ Object.assign(bike.raw,{modelId:481,brake:false});
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:bike.raw.car.body.linvel()});
+ missions.carMission(driver.car,{mission:29,target:bike.car,cruise:30,style:3});
+ const step=()=>{
+  missions.step(.02);
+  return driver.car.autopilot!.native!;
+ };
+ const normal=step();
+ expect(normal.brake).toBeLessThan(1);
+ Object.assign(bike.raw,{brake:true});
+ expect(step().brake).toBe(1);
+ Object.assign(bike.raw,{brake:false});
+ expect(step().brake).toBe(1);
+ for(let i=0;i<50;i++)step();
+ expect(step()).toEqual(normal);
+ Object.assign(bike.raw,{brake:true});expect(step().brake).toBe(1);
+ Object.assign(bike.raw,{brake:false});
+ missions.escortCar(driver.car,bike.car,'right');
+ expect(step().brake).toBeLessThan(1);
+});
+
+test('a braking rider can slow below 3 m/s without the escort restarting mid-turn',()=>{
+ const missions=new ScriptCarMissions(()=>undefined);
+ const velocity={x:0,y:0,z:-15},driver=sized(-4,1,{x:0,y:0,z:-16}),bike=sized(0,0,velocity);
+ Object.assign(bike.raw,{modelId:481,brake:true});
+ missions.carMission(driver.car,{mission:29,target:bike.car,cruise:30,style:3});
+ const step=()=>{missions.step(.02);return driver.car.autopilot!.native!.brake;};
+ expect(step()).toBe(1);
+ Object.assign(bike.raw,{brake:false});
+ velocity.z=-2;
+ for(let i=0;i<25;i++)expect(step()).toBe(1);
+ bike.at.z=-9;
+ expect(step()).toBeLessThan(1);
+ bike.at.z=0;
+ expect(step()).toBeLessThan(1);
+});
+
+test('a head-on collision turns away from centre, coasts for its duration and brakes once on expiry',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),{car:c,raw}=car(0,0);
+ missions.tempAction(c,19,.5);
+ Object.assign(raw,{steerAngle:.15});
+ missions.step(.125);
+ expect(raw.autopilot).toMatchObject({native:{steerAngle:Math.fround(Math.fround(.15)+.05*6.25),gas:0,brake:0,handbrake:false}});
+ Object.assign(raw,{steerAngle:.48});
+ missions.step(.375);
+ expect(raw.autopilot).toMatchObject({native:{steerAngle:.5,gas:0,brake:0}});
+ expect(missions.inTempAction(c)).toBe(true);
+ missions.step(.02);
+ expect(raw.autopilot).toMatchObject({native:{steerAngle:.5,gas:0,brake:1}});
+ expect(missions.inTempAction(c)).toBe(false);
+ missions.step(.02);
+ expect(raw.autopilot).toMatchObject({native:{steerAngle:0,gas:0,brake:.5,handbrake:true}});
 });

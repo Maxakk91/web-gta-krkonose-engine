@@ -55,11 +55,15 @@ describe('the player fields a script switches',()=>{
 
  test('drunkenness takes a byte and starts its fade again',()=>{
   const game=new ScmGameState();
+  const scales:number[]=[],world={setTimeScale:(v:number)=>{scales.push(v);}};
   game.playerInfo.fadeDrunkenness=40;
-  run(game,{},bytes(scmOpcode('SET_PLAYER_DRUNKENNESS'),[int(0),int(120)]));
+  run(game,world,bytes(scmOpcode('SET_PLAYER_DRUNKENNESS'),[int(0),int(120)]));
   expect(game.playerInfo).toMatchObject({drunkenness:120,fadeDrunkenness:0});
-  run(game,{},bytes(scmOpcode('SET_PLAYER_DRUNKENNESS'),[int(0),int(0)]));
+  run(game,world,bytes(scmOpcode('SET_PLAYER_DRUNKENNESS'),[int(0),int(0)]));
   expect(game.playerInfo.drunkenness).toBe(0);
+  expect(scales).toEqual([1]);
+  run(game,world,bytes(scmOpcode('SET_PLAYER_DRUNKENNESS'),[int(0),int(256)]));
+  expect(scales).toEqual([1,1]);
  });
 
  test('the maxima go up by the amount and fill the ped to the new one',()=>{
@@ -173,7 +177,7 @@ describe('what the player is wearing, and the state a shop stores',()=>{
   expect(game.clothes.textureKeys[CLOTHES_TEXTURE.torso]).toBe(nativeUppercaseKey('vest'));
  });
 
- test('storing keeps a copy, and the restore only lowers the flag, as the source leaves it',()=>{
+ test('a cancelled preview restores the saved outfit before the next build and store',()=>{
   const game=new ScmGameState();
   game.clothes.setTextureAndModel('vest','torso',CLOTHES_TEXTURE.torso);
   run(game,{},bytes(scmOpcode('STORE_CLOTHES_STATE'),[]));
@@ -182,8 +186,11 @@ describe('what the player is wearing, and the state a shop stores',()=>{
   game.clothes.setTextureAndModel('suit','torso',CLOTHES_TEXTURE.torso);
   run(game,{},bytes(scmOpcode('RESTORE_CLOTHES_STATE'),[]));
   expect(game.clothes.haveBeenStored).toBe(false);
-  // The restore points a local at the stored copy and does not write it back, so the player still wears the suit.
-  expect(game.clothes.textureKeys[CLOTHES_TEXTURE.torso]).toBe(nativeUppercaseKey('suit'));
+  expect(game.clothes.textureKeys[CLOTHES_TEXTURE.torso]).toBe(nativeUppercaseKey('vest'));
+  // A second restore without a new store cannot undo another change.
+  game.clothes.setTextureAndModel('coat','jacket',CLOTHES_TEXTURE.torso);
+  run(game,{},bytes(scmOpcode('RESTORE_CLOTHES_STATE'),[]));
+  expect(game.clothes.textureKeys[CLOTHES_TEXTURE.torso]).toBe(nativeUppercaseKey('coat'));
  });
 
  test('building the player model is handed to the host that owns it',()=>{

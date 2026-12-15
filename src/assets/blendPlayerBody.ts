@@ -46,7 +46,13 @@ export function blendPlayerGeometry(normal:ModelGeometry,fat:ModelGeometry,rippe
    if(e===listed){bones[e]=bone;weights[e]=weight;listed++;}else weights[e]=f(weights[e]+weight);
   }
   const total=listed>4?f(f(f(weights[0]+weights[1])+weights[2])+weights[3]):1;
-  for(let k=0;k<4;k++){skin.indices[v*4+k]=bones[k];skin.weights[v*4+k]=listed>4?f(weights[k]/total):weights[k];}
+  for(let k=0;k<4;k++){
+   const weight=listed>4?f(weights[k]/total):weights[k];
+   // Normalizing mixed stats in float32 can round a fully weighted bone
+   // one float above 1. Correct that single value before palette remapping.
+   skin.indices[v*4+k]=bones[k];
+   skin.weights[v*4+k]=weight===1+2**-23?1:weight;
+  }
  }
  return out;
 }

@@ -30,8 +30,13 @@ const AE_SPEECH_PED=52;
 const SPEECH_REPEAT_MS:Record<SpeechEvent,number>={pain:2000,flee:7000,threat:7000,greet:1500,busted:7000,wasted:7000,jacked:7000};
 /** The six ped speech slots sit between the vehicle and mission audio banks. */
 const PAIN_SPEECH_SLOTS=6;
-type PainTimer={next:number};
-type PainUtterance={speaker?:PainTimer;sound?:NativeSound};
+/** Separate ownership keeps a speech stop from cancelling the same character's footsteps. */
+class SpeechVoice {
+ next=0;
+ // One-shot vocals retain their initial position.
+ updateParameters(){}
+}
+type PainUtterance={speaker:SpeechVoice;sound?:NativeSound};
 export interface NativeAudioFrame {
  camera:NativeCamera;vehicles:Iterable<readonly [object,number,NativeVehicleAudioInput]>;weather?:NativeWeatherAudioInput;ambient?:NativeAmbientInput;
  /** Active fires (burning cars, flame hazards) for CAEFireAudioEntity, keyed by owner. */
@@ -86,7 +91,7 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   /** CAEFireAudioEntity per burning fire (cars on fire, flame hazards). */
   private fires=new Map<object,NativeFireAudio>();
  /** CAEPedAudioEntity per pedestrian, with the position its sounds follow. */
- private peds=new WeakMap<object,{audio:NativePedAudio;state:{position:NativeVec};pain:{next:number}}>();
+ private peds=new WeakMap<object,{audio:NativePedAudio;state:{position:NativeVec};voice:SpeechVoice}>();
  /** CAEVehicleAudioEntity::s_pVehicleAudioSettingsForRadio is set: the player drives a vehicle (TurnOnRadioForVehicle
   * sets it for every vehicle, radio or not). */
  private playerInVehicle=false;
@@ -150,30 +155,28 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   let entry=this.splashers.get(key);if(!entry){const state={position};entry={physical:{position:()=>state.position},state};this.splashers.set(key,entry);}
   entry.state.position=position;this.collisions.reportVehicleWaterSplash(entry.physical,moveSpeed);
  }
+ private pedAudio(key:object,position:NativeVec){
+  let ped=this.peds.get(key);
+  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,voice:new SpeechVoice()};this.peds.set(key,ped);}
+  ped.state.position=position;
+  return ped;
+ }
  /** A pedestrian's CPed::DoFootLanded event: other peds always use the generic footstep bank. */
  pedFootstep(key:object,position:NativeVec,move:'walk'|'run'|'sprint',foot:'left'|'right'){
-  let ped=this.peds.get(key);
-  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,pain:{next:0}};this.peds.set(key,ped);}
-  ped.state.position=position;const [volume,speed]=nativeFootstepLevel(move,false);
+  const ped=this.pedAudio(key,position);const [volume,speed]=nativeFootstepLevel(move,false);
   ped.audio.footstep(foot==='left'?AE_PED.footstepLeft:AE_PED.footstepRight,volume,speed,undefined);
  }
  /** AE_PED_CRUNCH on a pedestrian killed by a fall. */
  pedCrunch(key:object,position:NativeVec){
-  let ped=this.peds.get(key);
-  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,pain:{next:0}};this.peds.set(key,ped);}
-  ped.state.position=position;ped.audio.crunch(position);
+  const ped=this.pedAudio(key,position);ped.audio.crunch(position);
  }
  /** NPC wading/water-entry splash through the shared swimming bank. */
  pedSplash(key:object,position:NativeVec){
-  let ped=this.peds.get(key);
-  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,pain:{next:0}};this.peds.set(key,ped);}
-  ped.state.position=position;ped.audio.npcSplash(position);
+  const ped=this.pedAudio(key,position);ped.audio.npcSplash(position);
  }
  /** CAEPedAudioEntity::HandlePedHit pain/block vocals. */
  pedHit(key:object,position:NativeVec,blocked:boolean,weapon=0){
-  let ped=this.peds.get(key);
-  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,pain:{next:0}};this.peds.set(key,ped);}
-  ped.state.position=position;ped.audio.pedHit(blocked,weapon);
+  const ped=this.pedAudio(key,position);ped.audio.pedHit(blocked,weapon);
  }
  /** CAERadioTrackManager's requested eRadioID while the radio is on: 0 the emergency channel, 1-11 the stations, 13
   * off. */
@@ -326,29 +329,29 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
  private speechNext=new Map<SpeechEvent,number>();
  private readonly painUtterances:(PainUtterance|undefined)[]=Array.from({length:PAIN_SPEECH_SLOTS});
  /** Play the requested PAIN_A clip when it reaches its speech slot. Other comments use the shared vocal bank. */
- speech(event:SpeechEvent,position:NativeVec,seed=0,pain?:PainTimer,voice?:{voice:number;context:PainContext}){
+ speech(event:SpeechEvent,position:NativeVec,seed=0,speaker:SpeechVoice=this.playerVoice,voice?:{voice:number;context:PainContext}){
   const repeat=event==='pain'&&voice?PAIN_CONTEXTS[voice.context].repeatMs:SPEECH_REPEAT_MS[event];
   const next=this.timeMs+repeat+1+Math.floor(this.random()*1000);
-  if(event==='pain'&&pain){if(this.timeMs<pain.next)return;pain.next=next;}
+  if(event==='pain'){if(this.timeMs<speaker.next)return;speaker.next=next;}
   else{if(this.timeMs<(this.speechNext.get(event)??0))return;this.speechNext.set(event,next);}
   if(event==='pain'&&voice){
    const pick=painSound(voice.context,voice.voice,this.random);
    if(pick){
-    this.queuePainSpeech(pick,voice.voice,voice.context,position,seed,pain);return;
+    this.queuePainSpeech(pick,voice.voice,voice.context,position,seed,speaker);return;
    }
   }
-  this.playSpeechFallback(event,position,seed);
+  this.playSpeechFallback(event,position,seed,speaker);
  }
- private playSpeechFallback(event:SpeechEvent,position:NativeVec,seed:number){
+ private playSpeechFallback(event:SpeechEvent,position:NativeVec,seed:number,speaker:SpeechVoice){
   const s=speechSample(event,seed);
-  if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen))this.manager.playSound({slot:SLOT.weaponGen,sound:s.sample,position,volume:this.defaultVolume(AE_SPEECH_PED),rollOff:this.playerInVehicle?3:2,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
+  if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen))this.manager.playSound({entity:speaker,slot:SLOT.weaponGen,sound:s.sample,position,volume:this.defaultVolume(AE_SPEECH_PED),rollOff:this.playerInVehicle?3:2,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
  }
- private queuePainSpeech(pick:{bank:number;sound:number},preferred:number,context:PainContext,position:NativeVec,seed:number,speaker:PainTimer|undefined){
+ private queuePainSpeech(pick:{bank:number;sound:number},preferred:number,context:PainContext,position:NativeVec,seed:number,speaker:SpeechVoice){
   const occupied=(index:number)=>{
    const request=this.painUtterances[index];
-   return request&&(!request.sound||request.sound.inUse&&request.sound.slot===SLOT.speechFirst+index);
+   return request&&(!request.sound||request.sound.inUse&&!request.sound.requestedStop&&request.sound.entity===request.speaker&&request.sound.slot===SLOT.speechFirst+index);
   };
-  if(speaker&&this.painUtterances.some((request,index)=>request?.speaker===speaker&&occupied(index)))return;
+  if(this.painUtterances.some((request,index)=>request?.speaker===speaker&&occupied(index)))return;
   // Keep the player's slot available even when nearby pedestrians are speaking.
   const index=!occupied(preferred)?preferred:preferred===PAIN_VOICE_CARL?-1:this.painUtterances.findIndex((_,i)=>i>0&&!occupied(i));
   if(index<0)return;
@@ -357,39 +360,47 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   this.painUtterances[index]=request;
   const loaded=(ok:boolean)=>{
    if(this.painUtterances[index]!==request)return;
-   if(ok)request.sound=this.manager.playSound({slot,sound:pick.sound,position,volume,rollOff,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
-   else this.playSpeechFallback('pain',position,seed);
+   if(ok)request.sound=this.manager.playSound({entity:speaker,slot,sound:pick.sound,position,volume,rollOff,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
+   else this.playSpeechFallback('pain',position,seed,speaker);
    if(request.sound)this.painCries++;
    else this.painUtterances[index]=undefined;
   };
   if(this.bank.isSoundLoaded(pick.bank,pick.sound,slot))loaded(true);
   else void this.bank.loadSoundAsync(pick.bank,pick.sound,slot).then(loaded,()=>loaded(false));
  }
- clearPainSpeech(){
+ clearPainSpeech(speaker?:SpeechVoice){
   for(const [index,request] of this.painUtterances.entries()){
-   if(!request)continue;
-   const slot=SLOT.speechFirst+index;
-   this.bank.cancelPending(slot);
-   if(request.sound?.inUse&&request.sound.slot===slot)request.sound.stopSoundAndForget();
+   if(!request||speaker&&request.speaker!==speaker)continue;
+   // Invalidate the loader callback before cancelling. Sound objects can already have been reused.
+   this.painUtterances[index]=undefined;
+   const slot=SLOT.speechFirst+index,sound=request.sound;
+   if(!sound)this.bank.cancelPending(slot);
+   else if(sound.inUse&&sound.slot===slot&&sound.entity===request.speaker)sound.stopSoundAndForget();
   }
-  this.painUtterances.fill(undefined);
  }
- /** An NPC speech comment through the shared ped entities. */
+ private voiceFor(key?:object){return key===undefined?this.playerVoice:this.peds.get(key)?.voice;}
+ pedSpeechPlaying(key?:object){
+  const voice=this.voiceFor(key);
+  return !!voice&&this.manager.sounds.some(s=>s.inUse&&!s.requestedStop&&s.entity===voice);
+ }
+ stopPedSpeech(key?:object){
+  const voice=this.voiceFor(key);if(!voice)return;
+  this.clearPainSpeech(voice);
+  this.manager.cancelSoundsOwnedByAudioEntity(voice,true);
+ }
  /** CWanted::ReportCrimeNow's AddAudioEvent(AE_CRIME_COMMITTED, crimeType, posn) when a crime raised the level. */
  crimeReported(crimeType:number,scene:ScannerCrimeScene){this.policeScanner.addAudioEvent(AE_CRIME_COMMITTED,crimeType,scene);}
  /** Pain cries said from the PAIN_A banks. */
  painCries=0;
  /** CJ's pain (CPlayerPed's speech entity): his PAIN_A voice, at his position, with his own pain timer. */
- private playerPainTimer={next:0};
+ private readonly playerVoice=new SpeechVoice();
  playerPain(context:PainContext){
   const position=this.player?.position();if(!position)return;
-  this.speech('pain',position,0,this.playerPainTimer,{voice:PAIN_VOICE_CARL,context});
+  this.speech('pain',position,0,this.playerVoice,{voice:PAIN_VOICE_CARL,context});
  }
  pedSpeech(key:object,position:NativeVec,event:SpeechEvent,seed=0,voice?:{voice:number;context:PainContext}){
-  let ped=this.peds.get(key);
-  if(!ped){const state={position};ped={audio:new NativePedAudio(this.manager,this.bank,this.random,e=>this.defaultVolume(e),{player:false,position:()=>state.position}),state,pain:{next:0}};this.peds.set(key,ped);}
-  ped.state.position=position;
-  this.speech(event,position,seed,ped.pain,voice);
+  const ped=this.pedAudio(key,position);
+  this.speech(event,position,seed,ped.voice,voice);
  }
  /** Vehicle radio bed (CAEVehicleAudioEntity radio): twin-loop bed per station while the player drives. */
  private radioBed?:NativeTwinLoopSound;

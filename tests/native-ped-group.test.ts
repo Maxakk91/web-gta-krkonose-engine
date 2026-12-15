@@ -79,3 +79,26 @@ test('a group follows its leader by any means and gets in with him until a scrip
  group.defaultTaskAllocator=GROUP_ALLOCATOR.followLimited;expect(group.followsLeader).toBe(true);
  for(const still of [GROUP_ALLOCATOR.standStill,GROUP_ALLOCATOR.chat,GROUP_ALLOCATOR.random]){group.defaultTaskAllocator=still;expect(group.followsLeader).toBe(false);}
 });
+
+test('scripted orders override a previous order even before the first follower joins',()=>{
+ const group=new NativePedGroup();
+ expect(group.orderFollowers(false)).toBe(true);
+ expect(group.forceOrder(true,true)).toBe(true);
+ expect(group.defaultTaskAllocator).toBe(GROUP_ALLOCATOR.random);
+ expect(group.membersEnterLeadersVehicle).toBe(true);
+ expect(group.followsLeader).toBe(true);
+ expect(group.orderFollowers(false)).toBe(false);
+ // Both bits can be set. Neither direction can change the current order.
+ expect(group.forceOrder(false,true)).toBe(false);
+ expect(group.orderFollowers(true)).toBe(false);
+ expect(group.followsLeader).toBe(true);
+ group.forceOrder(true,false);
+ expect(group.orderFollowers(false)).toBe(true);
+ expect(group.membersEnterLeadersVehicle).toBe(false);
+ expect(group.orderedToStay).toBe(true);
+ group.forceOrder(false,false);
+ expect(group.orderedToStay).toBe(true);
+ group.defaultTaskAllocator=GROUP_ALLOCATOR.followLimited;
+ expect(group.orderedToStay).toBe(false);
+ expect(group.followsLeader).toBe(true);
+});

@@ -1,0 +1,39 @@
+import {expect,test} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
+import {ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
+import {EntryExitManager} from '../src/world/nativeEntryExits';
+
+test('outdoor radar uses the entrance, retains indoor objectives and hides only mission contacts',()=>{
+ const doors=new EntryExitManager([
+  {position:[10,20,5],angle:0,size:[2,1],exit:[100,100,1000],exitAngle:90,area:3,flags:0,name:'A',skyColor:0,pedCount:0,timeOn:0,timeOff:24},
+  {position:[0,0,0],angle:0,size:[2,1],exit:[0,0,0],exitAngle:0,area:0,flags:0,name:'B',skyColor:0,pedCount:0,timeOn:0,timeOff:24},
+ ]);
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  playerPed:()=>({position:{x:0,y:0,z:5}}),
+  entryExitRadarPosition:doors.radarPosition.bind(doors),
+ } as ScmMissionWorld);
+ const r=m.runtime,game=r.game,radar=game.radar;
+ const raw={x:101,y:102,z:1001};
+ const objective=radar.setCoordBlip(BLIP_COORD,raw,BLIP_DISPLAY_BOTH);
+ radar.setEntryExit(objective,0);
+ radar.setCoordBlip(BLIP_CONTACT_POINT,{x:2,y:3,z:4},BLIP_DISPLAY_BOTH);
+ game.onAMissionFlag=409*4;
+ const globals=new DataView(r.scriptSpace.buffer,r.scriptSpace.byteOffset,r.scriptSpace.byteLength);
+ globals.setInt32(game.onAMissionFlag,0,true);
+ expect(m.radarBlips()).toHaveLength(2);
+ globals.setInt32(game.onAMissionFlag,1,true);
+ expect(m.radarBlips()).toMatchObject([{x:11,z:-22,dz:1}]);
+ game.currentArea=3;
+ expect(m.radarBlips()).toMatchObject([{x:101,z:-102,dz:996}]);
+ game.currentArea=0;
+ expect(m.radarBlips()).toMatchObject([{x:11,z:-22,dz:1}]);
+ expect(radar.traces[radar.index(objective)].position).toEqual(raw);
+ expect(doors.radarPosition(1,raw)).toEqual(raw);
+ expect(doors.radarPosition(99,raw)).toEqual(raw);
+ doors.pool[1].link=doors.pool[0];
+ expect(doors.radarPosition(1,raw)).toEqual({x:1,y:2,z:1});
+ globals.setInt32(game.onAMissionFlag,0,true);
+ expect(m.radarBlips()).toHaveLength(2);
+});

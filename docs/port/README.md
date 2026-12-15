@@ -484,6 +484,12 @@ the thread registered `SWEET1B` at 526772. The strict replay confirmed
 +3 respect, no cash award, one `$452` increment, zero wanted stars and
 outdoor control. This is an assisted direct launch, not a keyboard run
 or a Sweet contact handoff.
+
+A later run caught a fence collision on the walk to the den. See the
+[follow-up](../research/gameplay-audit/hood-rechecks.md) for the route change.
+The strict replay now records group membership, doors, area changes and the
+regroup flag in `ryderDoor` as well as the earlier `ryderRegroup` samples.
+
 In SWEET1, the bot checks the 3D distance from its spray origin and approaches tags from their front.
 The tag near `(2046.4, -1635.8)` can be within horizontal range while CJ is on a ledge above it.
 `SWEEP=13 SWEEP_TRACE_SWEET1_SPRAY=1` records the final tag's shot attempts, accepted shots, nearby ped

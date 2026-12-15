@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { cameraGlance, glanceOrientation } from '../src/render/cameraLook';
+import { bikeFollowAngle, cameraGlance, glanceOrientation } from '../src/render/cameraLook';
 
 test('vehicle look keys combine into rear view without affecting on-foot Q/E', () => {
   expect(cameraGlance(true, true, false, false)).toBe('left');
@@ -32,4 +32,16 @@ test('distance modes cycle and isolate walking and vehicle preferences', async (
   expect(cameraNominalDistance('medium')).toBeLessThan(cameraNominalDistance('far'));
   // The car zooms scale the vehicle's chase distance around the medium one it always had.
   expect([vehicleZoomScale('near'), vehicleZoomScale('medium'), vehicleZoomScale('far')]).toEqual([.75, 1, 1.35]);
+});
+
+test('bike follow checks a bounded arc only when the rider would be cropped', () => {
+  const probes: number[] = [];
+  const clear = (yaw:number) => { probes.push(yaw); return 9; };
+  expect(bikeFollowAngle(0, -.15, 0, 9, 36, clear)).toEqual({yaw:0, distance:9});
+  expect(probes).toEqual([0]);
+  const wall = (yaw:number) => yaw < -.18 ? 8 : 1.5;
+  expect(bikeFollowAngle(0, -.2, 0, 9, 36, wall)).toEqual({yaw:-.2, distance:8});
+  expect(bikeFollowAngle(0, 0, Math.PI*2, 9, 36, wall)).toEqual({yaw:-.24, distance:8});
+  expect(bikeFollowAngle(0, -.9, 0, 9, 36, yaw => yaw < -.5 ? 9 : 1)).toEqual({yaw:0, distance:1});
+  expect(bikeFollowAngle(0, 0, 0, 9, 36, yaw => yaw > 0 ? 7 : 1)).toEqual({yaw:.12, distance:7});
 });

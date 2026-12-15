@@ -1,3 +1,5 @@
+import {setVehicleRenderRange} from './vehicleVisibility';
+import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
 import {bindClumpAlpha} from '../render/nativeClumpAlpha';
@@ -8,11 +10,12 @@ import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {randomSeed} from './nativeVehicleLights';
 import {vehicleDestroyed} from './vehicleDestroyed';
-import {bikeWheelSupports,bikeWheelSuspensionRays,frameModelPosition} from '../vehicle/nativeBikeWheels';
+import {bikeSupportBottom,bikeWheelSupports,bikeWheelSuspensionRays,frameModelPosition} from '../vehicle/nativeBikeWheels';
 import {nativeSuspensionCompression,nativeSuspensionLine} from './nativeSuspension';
 import {nativeSuspensionRestHeight} from './nativeSuspensionRestPose';
 import {stepNativeBikeContactTimers,stepNativeBikeSuspension,type BikeSuspensionContact,type BikeSuspensionLines} from './nativeBikeSuspension';
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
+import {bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
 import {nativeWetGripByte,nativeWetMultiplier} from './nativeSurfaceGrip';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
@@ -47,19 +50,18 @@ import type {Simulation} from './Simulation';
 import {modelObject} from '../assets/ModelObjects';
 import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
 import type {NativePointLights} from '../world/nativePointLights';
-import {installNativeVehicleBody} from './nativeVehicleBody';
+import {installNativeVehicleBody,vehicleMassProperties} from './nativeVehicleBody';
 import {composeVehicleRoot,interpolateVehicleTransform} from '../render/vehiclePose';
 import {requireAsset} from '../assets/binary';
-import {bikeLeanTarget,approachBikeLean} from './nativeBikeLean';
-import {bikeLeanDrop,bikeRiderLean,quadRiderLean} from './nativeBikeLean';
+import {bikeLeanDrop,bikeRiderLean,quadRiderLean,bikeRoadRight,stepBikeLean} from './nativeBikeLean';
 import {nativePedals} from './nativePedals';
 import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
 import {stepNativeMotorcycleTransmission,stepNativeTransmission} from './nativeTransmission';
 import {controlsOffSpeedScale,rawSteerTowards,steerFraction} from './nativeQuadSteer';
-import {bikePedals,bikeSteerFraction,motorcycleSteeringAngle} from './nativeBikeControls';
+import {bikePedals,bikeSteerFraction,bikeSteeringAngle} from './nativeBikeControls';
 import {knockOffForce,knocksOffRider} from './nativeBikeKnockOff';
 import {browserLocalDirection} from '../combat/nativeDamageAnim';
-import {PED_SOLVER_GROUPS,vehicleSolverGroups} from './solverGroups';
+import {PED_SOLVER_GROUPS,VEHICLE_COLLISION_GROUPS,configureVehicleCollider} from './solverGroups';
 import {bikeTooFastToBoard} from './BikeMount';
 import {applyNativeBikeBuoyancy,type NativeBuoyancyBody,type NativeVec} from './nativeBuoyancy';
 import {NATIVE_GRAVITY_MS2} from './nativeGravity';
@@ -72,12 +74,11 @@ import type {NativeBikeAssets} from '../assets/fixedWorldBike';
 export const PLAYABLE_BIKES:Readonly<Record<number,string>>={448:'Pizzaboy',461:'PCJ-600',462:'Faggio',463:'Freeway',468:'Sanchez',471:'Quadbike',481:'BMX',509:'Chopper',510:'Mountain Bike',521:'FCR-900',522:'NRG-500',523:'HPV-1000',581:'BF-400',586:'Wayfarer'};
 /** Bicycle classes pedal; the rest (and the quad) ride motor-driven. */
 const BICYCLES=new Set(['bmx','mtb','choppa']);
-/** Authored wheelbase for the bicycle steering model (native wheelbase is unreversed). */
-const WHEELBASE=1.4;
+/** Kinematic steering for quads, motorcycles and distant traffic. */
+const KINEMATIC_WHEELBASE=1.4;
 /** Authored coast-down when neither pedaling nor braking. */
+// Fallback for ghost roads, quads and motorcycles without a driver.
 const COAST_DECEL=3;
-/** The CBmx models (vehicles.ide class bmx): the BMX, Chopper and Mountain Bike. */
-const BMX_MODELS:ReadonlySet<number>=new Set([481,509,510]);
 /** CBmx::ProcessAI's airborne spin: 0x10058fd38 = 0.002 rad a step per step at full stick, to 0.04 rad a step. */
 const BMX_AIR_SPIN_RATE=.002,BMX_AIR_SPIN_CAP=.04;
 /** CBike::ProcessControl on the side stand (iOS 0x100451f48 at rest, 0x1004537e4 under physics): the drawn lean eases to
@@ -90,6 +91,7 @@ const SIDE_STAND_SPEED=5;
 const BIKE_PHYSICS_RADIUS=250;
 type WorldPoint={x:number;y:number;z:number};
 type RoadMaterials=Pick<Awaited<ReturnType<typeof loadWorldRoadMaterials>>,'records'|'rows'>;
+type BicycleContact=WorldPoint&{groundSpeed:WorldPoint};
 type MotorcycleContact=BikeSuspensionContact&{material:number};
 const MOTORCYCLE_WHEEL_STATES=['normal','spinning','skidding','fixed'] as const;
 const motorcycleSkidding=new WeakSet<Simulation>();
@@ -98,11 +100,12 @@ const bikeGround=(collider:RAPIER.Collider)=>collider.solverGroups()!==PED_SOLVE
 function withinBikePhysicsRange(at:WorldPoint,focus:WorldPoint){
  return (focus.x-at.x)**2+(focus.y-at.y)**2+(focus.z-at.z)**2<BIKE_PHYSICS_RADIUS**2;
 }
-/** Rideable bikes: arcade drive over prepared handling magnitudes, native lean
- * caps with an authored lean rate, knock-off from the reversed force formula,
+/** Rideable bikes: arcade drive over prepared handling magnitudes, lean from
+ * the tyre impulse, knock-off from the reversed force formula,
  * jumpon/getoff mount timing, bike drive-by
  * lean-fire and engine audio hooks. Pillion passengers share the rear seat. */
 export class WorldBike {
+ inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[]);
  private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
  get alpha(){return this.clumpAlpha.value;}
@@ -131,12 +134,24 @@ export class WorldBike {
  get modelFlags(){return this.assets.handling.values.modelFlags??0;}
  /** Distance from the bike's origin to the farthest corner of its collision bounds, for cheap range culls. */
  get boundRadius(){const b=this.assets.collision.bounds;return Math.hypot(Math.max(-b.min[0],b.max[0]),Math.max(-b.min[1],b.max[1]),Math.max(-b.min[2],b.max[2]));}
- /** A motorbike rather than a CBmx. */
+ /** CVehicle::IsBike tests the base vehicle type. CBmx only changes the
+  * subtype inherited from CBike. CQuadBike inherits CAutomobile instead. */
+ get isBike(){return !this.quad;}
+ /** Motor-driven controls, including the quad. */
  get motorbike(){return !BMX_MODELS.has(this.modelId);}
  /** No ground under the wheels. */
  get airborne(){return this.bikeContactFrame?this.bikeContactFrame.ratios.every(ratio=>ratio===1):!this.wheelsDown();}
  /** Whether the front and rear wheels have remaining ground contact time. */
  wheelContacts(){return {front:this.wheelsDown(.5),rear:this.wheelsDown(-.5)};}
+ /** The solid tyre and hull can leave an abandoned bicycle resting on
+  * its nose or tail. Use the same pickup path as a bike lying on its side. */
+ overBalanced(){
+  if(this.motorbike||this.wheelSupports.length!==2||this.onGhostRoad)return false;
+  const q=this.body.rotation(),forwardY=2*(q.w*q.x-q.y*q.z);
+  const front=forwardY<0,wheel=this.wheelSupports[front?0:1].center,h=this.assets.handling.values;
+  return bicycleOverPivot(forwardY,1-2*(q.x*q.x+q.z*q.z),wheel.y-h.centerOfMassY,wheel.z-h.centerOfMassZ)
+   &&this.wheelsDown(front?1:-1)&&!this.wheelsDown(front?-1:1);
+ }
  /** Per-line compression sampled before the last chassis step. The fallback represents the sphere-supported bikes. */
  get wheelSuspensionRatios():Readonly<BikeSuspensionLines>{
   if(this.bikeContactFrame)return this.bikeContactFrame.ratios;
@@ -233,6 +248,9 @@ export class WorldBike {
  set engineRunning(on:boolean){this.engineState=on;}
  get engineOn(){return !this.wrecked&&!this.engineBroken&&!this.parkingBrake&&this.engineRunning;}
  private readonly roadClearance:number;
+ /** Pedal bikes have solid wheel colliders below the model bounds.
+  * Scripted floor placements must clear the same tyres as recorded travel. */
+ get baseOffset(){return this.motorbike?-this.assets.collision.bounds.min[2]:this.roadClearance;}
  private canUseGhostRoad(){
   return this.missionCar&&!this.playersVehicle&&!this.frozen&&!this.wrecked&&!this.carriedByRope&&this.recordingSlot<0&&this.body.isDynamic();
  }
@@ -261,8 +279,12 @@ export class WorldBike {
  }
  /** CEntity::m_nRandomSeed, and whether the lamps are lit this frame (GetVehicleLightsStatus; the host decides). */
  readonly randomSeed=randomSeed();lightsOn=false;
- /** Visual lean roll in radians (positive leans right); the body stays upright like the native render matrix. */
- lean=0;
+ /** CBike keeps a filtered angle (+0x83c) separate from this frame's
+  * visible lean (+0x838). Wheelie steering affects only the latter. */
+ private filteredLean=0;
+ private visibleLean=0;
+ get lean(){return this.visibleLean;}
+ set lean(value:number){this.visibleLean=this.filteredLean=value;}
  /** CBike's bOnSideStand (iOS +0x800 bit 0x10): GetNewVehicleDependingOnCarModel (iOS 0x10018ce38) sets it on every new
   * bike and BMX, and a rider getting off a bike all but stopped puts it back down. The stand's 20 degree turn of the
   * front wheel is not drawn (the fork is not turned for any steer here). */
@@ -273,6 +295,16 @@ export class WorldBike {
  /** CQuadBike's m_sRideAnimData.LeanAngle, in radians (positive leans right): the quad's body stays level, so only
   * the rider leans. */
  riderLean=0;
+ private riderForward=0;
+ private setRiderForward(value:number){
+  const lean=Math.abs(value)<.0001?0:Math.fround(value);
+  if(lean===this.riderForward)return;
+  this.riderForward=lean;
+  const h=this.assets.handling.values;
+  const offset=bicycleMassShift(this.assets.bike,lean);
+  this.body.setAdditionalMassProperties(...vehicleMassProperties(h,offset),true);
+  this.body.recomputeMassPropertiesFromColliders();
+ }
  /** The quad's CAutomobile::m_fRawSteerAngle (right positive) and m_GasPedal, kept between frames for the smoothing
   * and the brake-before-reverse rule. */
  rawSteer=0;gasPedal=0;brakePedal=0;
@@ -321,13 +353,12 @@ export class WorldBike {
  private readonly suspensionLines:readonly {x:number;y:number;z:number;length:number}[];
  private readonly suspensionTravel:number;
  private readonly bikeAirResistance?:number;
- private readonly motorcyclePitchTargets:{wheelie:number;stoppie:number};
+ private readonly pitchTargets:{wheelie:number;stoppie:number};
  private readonly suspensionTimers:BikeSuspensionLines=[0,0,0,0];
  private readonly lineMaterials=[0,0,0,0];
  private readonly tyreContacts:[MotorcycleContact|undefined,MotorcycleContact|undefined]=[undefined,undefined];
  private readonly tyreStates:[MotorcycleTyreState,MotorcycleTyreState]=[0,0];
  private readonly tarmacAdhesion:number;
- private readonly coastBrake:number;
  wetRoads=0;
  private bikeContactFrame?:{ratios:BikeSuspensionLines;front:number;rear:number};
  private readonly collisionLighting=new Uint8Array(4).fill(DEFAULT_COLLISION_LIGHT);
@@ -356,11 +387,10 @@ export class WorldBike {
   requireAsset(PLAYABLE_BIKES[assets.vehicle.id]&&assets.collision,'Unresolved bike resources.');
   requireAsset(assets.bike,`Unresolved bike handling: ${assets.vehicle.handling}.`);
   this.modelId=assets.vehicle.id;this.name=PLAYABLE_BIKES[this.modelId];
-  const f=Math.fround,mass=assets.handling.values.mass;
+  const f=Math.fround;
   const degreesToRadians=f(Math.PI/180);
-  this.motorcyclePitchTargets={wheelie:f(Math.sin(f(f(assets.bike.wheelieAng)*degreesToRadians))),
+  this.pitchTargets={wheelie:f(Math.sin(f(f(assets.bike.wheelieAng)*degreesToRadians))),
    stoppie:f(Math.sin(f(f(assets.bike.stoppieAng)*degreesToRadians)))};
-  this.coastBrake=f(f(f(.9)*(mass<500?f(.2):1))/mass);
   const tarmac=road?.records?.get(1),wheel=road?.records?.get(NATIVE_WHEELBASE_SURFACE);
   this.tarmacAdhesion=road&&tarmac&&wheel?surfaceAdhesiveLimit(road.rows,wheel,tarmac):4.5;
   // The drive and suspension run outside the solid collision solver.
@@ -381,12 +411,12 @@ export class WorldBike {
   if(!this.motorbike&&assets.wheelFrames.rear.length&&rearWheel){
    this.rearPedalRays=bikeWheelSuspensionRays(rearWheel,suspensionUpperLimit,suspensionLowerLimit);
   }
-  this.roadClearance=-this.wheelSupports.reduce((bottom,wheel)=>Math.min(bottom,wheel.center.z-wheel.radius),assets.collision.bounds.min[2]);
+  this.roadClearance=-bikeSupportBottom(this.wheelSupports,assets.collision.bounds.min[2]);
   if(!this.suspensionLines.length)for(const w of this.wheelSupports)
    this.wheelColliders.add(sim.world.createCollider(RAPIER.ColliderDesc.ball(w.radius).setTranslation(w.center.x,w.center.z,-w.center.y).setDensity(0).setFriction(0).setRestitution(.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),this.body).handle);
   // A car's solver group: peds are kinematic capsules that would stop the bike dead, so, as for cars, the ped strike
   // pass (CPhysical::ApplyCollision between the two) settles a bike meeting a ped instead of the solver.
-  for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);c.setSolverGroups(vehicleSolverGroups(c));}
+  for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);configureVehicleCollider(c);}
   if(assets.model&&assets.textures){
    try{this.visual=modelObject(assets.model,assets.textures,undefined,undefined,{worldLighting:true,ambient:this.ambient,carEnv:this.reflection.state});bindNativeCarDirt(this.visual.materialBindings).setLevel(randomSeed()%15);try{this.lod=bindNativeCarLod(this.visual.root,assets.model,[...assets.wheelFrames.front,...assets.wheelFrames.rear]);}catch{this.lod=undefined;}this.root.add(this.visual.root);}catch{this.visual=undefined;}
   }
@@ -547,7 +577,7 @@ export class WorldBike {
   return this.finishEnter();
  }
  beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean;pedals?:VehiclePedals;native?:Pick<NonNullable<TrafficControls['native']>,'gas'|'brake'|'bmxPedalBurst'>;
-  hop?:boolean;disabled?:boolean;sprint?:boolean;sprintJustPressed?:boolean;sprintDisabled?:boolean;driveBy?:BikeDriveByInput}={throttle:0,steer:0,brake:false},
+  leanForward?:number;hop?:boolean;disabled?:boolean;sprint?:boolean;sprintJustPressed?:boolean;sprintDisabled?:boolean;driveBy?:BikeDriveByInput}={throttle:0,steer:0,brake:false},
   sources?:ReadonlyMap<number,InstalledCollisionSource>){
   this.wheelStepSeconds=0;this.riderDriveByReady=false;
   // These associations were requested on the player's clump, never the next NPC's.
@@ -575,11 +605,17 @@ export class WorldBike {
   const at=this.body.translation(),focus=this.sim.worldFocus??this.sim.player.position;
   const frozen=syncFrozenVehicle(this.body,this.frozen),nearby=withinBikePhysicsRange(at,focus);
   const recorded=usesRecordingMotion(this.body,this.recordingSlot);
-  const active=recorded||!awaitingGround&&(nearby||this.parkingManeuver)&&this.collisionLoaded(dt),road=this.scriptGhostRoad;
+  const held=this.sim.playerHeld&&this.sim.holdVehicleForScene?.(at,this.playersVehicle);
+  const active=recorded||!held&&!awaitingGround&&(nearby||this.parkingManeuver)&&this.collisionLoaded(dt),road=this.scriptGhostRoad;
   const ghostRoad=road!==undefined&&!active&&this.canUseGhostRoad()?road:undefined;
   this.onGhostRoad=ghostRoad!==undefined;
-  this.body.setEnabled(active);this.root.visible=nearby||recorded;
-  if(!active&&this.bikeContactFrame)this.clearSuspensionContacts();
+  this.body.setEnabled(active);setVehicleRenderRange(this,nearby||recorded);
+  // CBike::ProcessControlInputs (iOS 0x1004563f0–0x100456420) eases
+  // forward lean with the same time step and gain as horizontal steering.
+  if(bicycle&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
+   this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
+  }else if(this.riderForward)this.setRiderForward(0);
+  if(!active&&(this.bikeContactFrame||this.tyreStates?.some(Boolean)))this.clearSuspensionContacts();
   if(!active&&ghostRoad===undefined)return;
   this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};
   if(frozen)return;
@@ -615,7 +651,19 @@ export class WorldBike {
     {x:w.x/50,y:-w.z/50,z:w.y/50},dt*50,airCoefficient,cullAirResistance.multiplier);
    v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=air.angular;
   }
-  const forward=rotate(q,{x:0,y:0,z:-1}),speed=v.x*forward.x+v.y*forward.y+v.z*forward.z;
+  const forward=rotate(q,{x:0,y:0,z:-1});
+  // CBmx runs CBike's steering before applying pedal forces. Keep the front
+  // contact separate so the rear wheel alone can't enable road steering.
+  // One contact sample per axle for drive, braking, steering, weight
+  // transfer, lean and sound. Riding level can leave one wheel in the air.
+  const tyres=bicycle&&!this.onGhostRoad?{front:this.tyreSupport(1,sources),rear:this.tyreSupport(-1,sources)}:undefined;
+  const frontTyre=tyres?.front,rearTyre=tyres?.rear,support=frontTyre??rearTyre;
+  // A raised wheel rotates the frame, not the road. Pedalling and braking
+  // still change velocity along the contact plane.
+  // After a fall the bike can skid on one tyre. Coasting resistance
+  // must still act along the road, even when the frame points straight up.
+  const direction=support&&(this.riderForward||!frontTyre||!rearTyre||!hasDriver)?bicycleRoadDirection(forward,support,v):forward;
+  const speed=v.x*direction.x+v.y*direction.y+v.z*direction.z;
   // Prepared native per-step magnitudes become browser per-second rates at 50 Hz (×50 units × 50 steps).
   const top=this.assets.handling.maxFlatVelocity*50,reverse=this.assets.handling.maxReverseVelocity*50;
   const accelRate=h.engineAcceleration*2500,brakeRate=h.brakeDeceleration*2500;
@@ -664,6 +712,9 @@ export class WorldBike {
   const springContacts=suspensionDown&&this.sampleSuspension(at,q,suspensionDown,dt,sources);
   const motorcycleContacts=nativeMotorcycle?this.bikeContactFrame:undefined;
   const motorcycleAirborne=!!motorcycleContacts&&motorcycleContacts.front+motorcycleContacts.rear===0;
+  // Air steering rotates the frame. Only tyre contact can redirect travel or
+  // transmit drive and braking forces. Gravity and drag are already in v.
+  const bicycleAirborne=!!tyres&&!support;
   const drivenMotorcycle=(this.occupied||this.autopilot)?motorcycleContacts:undefined;
   let thrust=0;
   if(motorcycleContacts){
@@ -671,37 +722,54 @@ export class WorldBike {
     cheat:CHEATS.isActive('perfectHandling')?'perfect':'none'});
    this.gear=transmission.state.gear;thrust=transmission.acceleration;
   }
-  if(!motorcycleAirborne&&!drivenMotorcycle){
+  if(!bicycleAirborne&&!motorcycleAirborne&&!drivenMotorcycle){
    // CQuadBike delegates power to CAutomobile's engine gate. CBike still calculates drive from the pedals.
-   if((!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
+   if((!tyres||rearTyre)&&(!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
     if(motorcycleContacts){if(motorcycleContacts.rear>0)want+=thrust*50;}
     else if(gas>0){
      // The flat-speed limit caps transmission thrust. Pedal force can push a bicycle faster, with drag still applied.
      const driveLimit=bicycle?Math.max(top,speed):top;
      want=Math.min(driveLimit,speed+accelRate*dt*gas);
     }else want=Math.max(reverse,speed+accelRate*dt*gas);
-   }else want=speed>0?Math.max(0,speed-COAST_DECEL*dt):Math.min(0,speed+COAST_DECEL*dt);
-   if(braking>0)want=speed>0?Math.max(0,speed-brakeRate*dt*braking):Math.min(0,speed+brakeRate*dt*braking);
+   }else if(!tyres)want=speed>0?Math.max(0,speed-COAST_DECEL*dt):Math.min(0,speed+COAST_DECEL*dt);
+   if(braking>0){
+    // A braking wheel receives no transmission thrust.
+    const change=tyres?0:brakeRate*dt*braking;
+    want=speed>0?Math.max(0,speed-change):Math.min(0,speed+change);
+   }
   }
   const requestedSteer=this.steer,lock=h.steeringLock*Math.PI/180;
   const player=this.occupied&&!this.scriptDriven;
+  // CBmx::ProcessAI applies its extra pedal impulse before CBike resolves
+  // each wheel. A held handbrake acts on that impulse too.
+  let pedalImpulse=0;
+  if(rearTyre&&hasDriver&&!poseBlocksPower&&this.pedalCoefficient>5&&this.rearPedalContact(at,q)){
+   const power=playerPedalling?(WorldBike.playerPedalPower?.()??bmxPlayerPedalPower(0,100,0,0)):this.useCarCheats?1.25:1;
+   const delta=bmxPedalVelocityDelta({x:direction.x,y:-direction.z,z:direction.y},{x:v.x/50,y:-v.z/50,z:v.y/50},this.assets.handling.maxFlatVelocity,h.mass,dt*50,power);
+   pedalImpulse=(delta.x*direction.x-delta.y*direction.z+delta.z*direction.y)*50;
+  }
   let wheelAngle=lock*requestedSteer;
-  if(motorcycleContacts){
+  if(motorcycleContacts||bicycle){
    const f=Math.fround,nativeLock=f(f(h.steeringLock*f(Math.PI))/180);
-   const ratios=motorcycleContacts.ratios,rearMaterial=this.lineMaterials[ratios[2]<ratios[3]?2:3];
-   const rearGroup=this.road?.records?.get(rearMaterial)?.adhesionGroup;
-   wheelAngle=motorcycleSteeringAngle({requested:f(f(requestedSteer)*nativeLock),previous:this.previousSteer*lock,
+   const ratios=motorcycleContacts?.ratios;
+   // All three pedal bike handling rows have a slipSteer multiplier of 1.
+   const rearGroup=ratios&&this.road?.records?.get(this.lineMaterials[ratios[2]<ratios[3]?2:3])?.adhesionGroup;
+   const frontContact=motorcycleContacts?motorcycleContacts.front>0:!!frontTyre;
+   // The native wheel angle is positive left (0x1004563b0). Lean stays
+   // positive right. Extra lock applies when steering out of the lean.
+   wheelAngle=-bikeSteeringAngle({requested:f(f(-requestedSteer)*nativeLock),previous:-this.previousSteer*lock,
     lean:this.lean,lock:nativeLock,velocityX:v.x/50,velocityY:-v.z/50,forwardSpeed:speed/50,timeStep:dt*50,player,
-    frontContact:motorcycleContacts.front>0,tarmacAdhesion:this.tarmacAdhesion,
-    rearLoose:player&&motorcycleContacts.front>0&&speed>.5&&(rearGroup==='LOOSE'||rearGroup==='SAND'),
+    frontContact,tarmacAdhesion:this.tarmacAdhesion,
+    rearLoose:player&&frontContact&&speed>.5&&(rearGroup==='LOOSE'||rearGroup==='SAND'),
     traction:h.tractionMultiplier,speedSteer:this.assets.bike.speedSteer,slipSteer:this.assets.bike.slipSteer});
    this.steer=lock>0?wheelAngle/lock:0;
   }else{
    wheelAngle*=1+(this.assets.bike.speedSteer-1)*Math.min(1,Math.abs(speed)/15);
   }
   const steerAngle=-wheelAngle;
-  let yaw=Math.max(-2.5,Math.min(2.5,speed*Math.tan(steerAngle)/WHEELBASE));
-  if(motorcycleContacts?motorcycleContacts.front===0:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5)){
+  let yaw=tyres?(airTurn?airTurn.z*50:this.body.angvel().y)
+   :Math.max(-2.5,Math.min(2.5,speed*Math.tan(steerAngle)/KINEMATIC_WHEELBASE));
+  if(motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5)){
    yaw=airTurn?airTurn.z*50:this.body.angvel().y;
    // A ridden CBmx can keep turning with the stick in the air (CBmx::ProcessAI, iOS 0x100458ddc).
    if(bicycle&&this.occupied){
@@ -709,26 +777,63 @@ export class WorldBike {
     if(spin<BMX_AIR_SPIN_CAP&&x<0||spin>-BMX_AIR_SPIN_CAP&&x>0)yaw-=BMX_AIR_SPIN_RATE*x*dt*50*50;
    }
   }
-  const preserveMomentum=drivenMotorcycle||motorcycleAirborne;
-  const linear={x:preserveMomentum?v.x:forward.x*want,y:verticalSpeed,z:preserveMomentum?v.z:forward.z*want};
-  if(bicycle&&hasDriver&&!this.onGhostRoad&&!poseBlocksPower&&this.pedalCoefficient>5&&this.rearPedalContact(at,q)){
-   const power=playerPedalling?(WorldBike.playerPedalPower?.()??bmxPlayerPedalPower(0,100,0,0)):this.useCarCheats?1.25:1;
-   const delta=bmxPedalVelocityDelta({x:forward.x,y:-forward.z,z:forward.y},{x:v.x/50,y:-v.z/50,z:v.y/50},this.assets.handling.maxFlatVelocity,h.mass,dt*50,power);
-   linear.x+=delta.x*50;linear.z-=delta.y*50;linear.y+=delta.z*50;
+  const preserveMomentum=drivenMotorcycle||motorcycleAirborne||bicycleAirborne;
+  const linear={x:v.x,y:verticalSpeed,z:v.z};
+  if(tyres){
+   // CBmx adds its pedal impulse before the wheels. CBike then applies
+   // transmission thrust, rolling resistance and side grip at the contacts.
+   linear.x+=pedalImpulse*direction.x;linear.y+=pedalImpulse*direction.y;linear.z+=pedalImpulse*direction.z;
+   const motion=this.stepBicycleTyres(dt,q,forward,tyres,linear,yaw,steerAngle,(want-speed)/50,
+    nativeBrake,this.brake||!!input.disabled,player,hasDriver&&accelerate!==0);
+   Object.assign(linear,browserBikeSpeed(motion.linear));
+   yaw=motion.angular.z*50;
+   // CBike applies wheelie steering after tyre forces. The rear wheel
+   // reacts to that angular impulse on the following physics step.
+   if(rearTyre&&!frontTyre&&forward.y>0&&player){
+    const gain=this.assets.bike.wheelieSteer;
+    yaw=bicycleWheelieYaw(yaw,steerAngle,gain,dt);
+    // CBike 0x1004541b8: the sideways force contains speed twice.
+    const right=rotate(q,{x:1,y:0,z:0});
+    const side=(linear.x**2+linear.y**2+linear.z**2)*.01*dt*steerAngle*gain;
+    linear.x+=side*right.x;linear.y+=side*right.y;linear.z+=side*right.z;
+   }
+   want=linear.x*direction.x+linear.y*direction.y+linear.z*direction.z;
+  }else if(!preserveMomentum){
+   linear.x=forward.x*want;linear.z=forward.z*want;
   }
-  if(!springContacts&&!this.onGhostRoad&&gas>.05&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot))this.stepUp(forward,Math.max(0,speed)*dt);
+  if(!springContacts&&(!tyres||rearTyre)&&!this.onGhostRoad&&gas>.05&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot)){
+   // A successful kerb lift replaces the tyre's contact with the step.
+   // The solver can no longer stop that fall. Carrying the downward speed
+   // through successive lifts pins a slow bicycle against the kerb.
+   if(this.stepUp(forward,Math.max(0,speed)*dt)&&bicycle)linear.y=Math.max(0,linear.y);
+  }
   const roll=!this.quad&&!this.wrecked&&(this.occupied||this.autopilot)?uprightRollRate(q,forward):0;
   const angular={x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
-  if(springContacts&&suspensionDown){
+  if(tyres&&this.riderForward){
+   const right=rotate(q,{x:1,y:0,z:0});
+   const pitch=this.bicyclePitch({q,forward,right,velocity:v,front:!!frontTyre,rear:!!rearTyre,
+    gas,brake:nativeBrake,brakingDelta:nativeBrake>0&&speed>0?want-speed:0,dt});
+   angular.x+=right.x*pitch;angular.y+=right.y*pitch;angular.z+=right.z*pitch;
+  }else if(support&&hasDriver&&support.y>0){
+   // Keep damped pitch from the wheels only while it brings the frame
+   // closer to the road tangent. A positive pitch raises the nose, so
+   // the signed slope error and the correction must have opposite signs.
+   // Keeping the rebound away from the road also amplifies small kerbs.
    const right=rotate(q,{x:1,y:0,z:0}),turn=this.body.angvel();
+   const pitch=(turn.x*right.x+turn.y*right.y+turn.z*right.z)*Math.exp(-6*dt);
+   const tilt=forward.x*support.x+forward.y*support.y+forward.z*support.z;
+   if(pitch*tilt<0){
+    angular.x+=right.x*pitch;angular.y+=right.y*pitch;angular.z+=right.z*pitch;
+   }
+  }
+  let beforeTyres=nativeBikeSpeed(v);
+  if(springContacts&&suspensionDown){
+   const right=rotate(q,{x:1,y:0,z:0});
    const centerOfMass=nativeBikeVector(rotate(q,this.body.localCom()));
-   const pitchMotion=player&&motorcycleContacts?browserBikeSpeed(dampMotorcycleTurn({
-    angular:nativeBikeSpeed(turn),right:nativeBikeVector(right),forward:nativeBikeVector(forward),
-    up:nativeBikeVector(rotate(q,{x:0,y:1,z:0})),centerOfMass,turnMass:h.turnMass,timeStep:Math.fround(dt*50),
-    compression:motorcycleContacts.ratios,rearContact:rearContactBeforeStep,skill:WorldBike.ridingSkill?.()??0,
-    ...this.motorcyclePitchTargets,
-   })):turn;
-   const pitch=pitchMotion.x*right.x+pitchMotion.y*right.y+pitchMotion.z*right.z;
+   const turn=this.body.angvel();
+   const pitch=player&&motorcycleContacts
+    ?this.dampedPitch(q,right,forward,turn,centerOfMass,motorcycleContacts.ratios,rearContactBeforeStep,dt)
+    :turn.x*right.x+turn.y*right.y+turn.z*right.z;
    angular.x+=right.x*pitch;angular.y+=right.y*pitch;angular.z+=right.z*pitch;
    const loadedSprings=springContacts.some(Boolean);
    if(loadedSprings||drivenMotorcycle){
@@ -738,6 +843,8 @@ export class WorldBike {
       mass:h.mass,turnMass:h.turnMass,forceLevel:h.suspensionForce,bias:h.suspensionBias,damping:h.suspensionDamping,timeStep:Math.fround(dt*50)});
      Object.assign(angular,browserBikeSpeed(motion.angular));
     }
+    // Suspension travel alone is not a cornering force.
+    beforeTyres=motion.linear;
     // CBike applies both tyre forces to the motion already updated by the springs.
     const drivenLinear=drivenMotorcycle?this.stepMotorcycleTyres(dt,q,nativeBikeVector(forward),motion,centerOfMass,
      drivenMotorcycle,steerAngle,thrust,nativeBrake,this.brake||!!input.disabled,burnout&&!this.brake,player):motion.linear;
@@ -751,10 +858,30 @@ export class WorldBike {
   if(!this.occupied&&!this.quad){const up=rotate(q,{x:0,y:1,z:0}),m=this.body.linvel(),w=this.body.angvel();
    if(Math.abs(up.y)<.707&&(m.x*m.x+m.y*m.y+m.z*m.z)/2500<.0025&&(w.x*w.x+w.y*w.y+w.z*w.z)/2500<.0001){const k=Math.pow(.5,dt*50);this.body.setLinvel({x:m.x*k,y:m.y*k,z:m.z*k},true);}}
   this.lastCollisionSeconds+=dt;
-  // Native lean caps with an authored rate; quads stay level.
-  if(!this.standLean(dt)){
-   const target=this.quad?0:bikeLeanTarget(requestedSteer,Math.abs(speed),this.assets.bike.maxLean);
-   this.lean=approachBikeLean(this.lean,target,this.assets.bike.desLean,dt);
+  if(!this.quad&&!this.standLean(dt)){
+   const normal={x:0,y:0,z:0};
+   if(motorcycleContacts){
+    for(let i=0;i<this.suspensionTimers.length;i++){
+     const n=(springContacts?.[i]??this.tyreContacts[i>>1])?.normal;
+     if(n&&this.suspensionTimers[i]>0){normal.x+=n.x;normal.y+=n.y;normal.z+=n.z;}
+    }
+   }else if(support){
+    normal.x=(frontTyre?.x??0)+(rearTyre?.x??0);
+    normal.y=-(frontTyre?.z??0)-(rearTyre?.z??0);
+    normal.z=(frontTyre?.y??0)+(rearTyre?.y??0);
+   }else normal.z=1;
+   const still=(this.bicycleRider??this.riderAnimation)?.associations.find(a=>a.identifier===195)?.amount??0;
+   this.lean=stepBikeLean({previous:this.filteredLean,before:beforeTyres,after:nativeBikeSpeed(linear),
+    right:bikeRoadRight(nativeBikeVector(forward),normal),steer:requestedSteer,step:dt*50,
+    maximum:this.assets.bike.maxLean,decay:this.assets.bike.desLean,still,burst:this.audio.burst[0],
+    mode:!hasDriver&&!this.autopilot?'empty':bicycleAirborne||motorcycleAirborne?'air':'ground'});
+   // 0x100453fd8 and 0x100454234. Player only, both front contacts
+   // released, rear still bearing weight and the nose above horizontal.
+   const rearOnly=motorcycleContacts?motorcycleContacts.rear>0&&!motorcycleContacts.front:rearTyre&&!frontTyre;
+   if(player&&rearOnly&&forward.y>0){
+    const f=Math.fround;
+    this.visibleLean=f(this.filteredLean+f(f(f(dt*50)*f(-.1))*f(steerAngle)));
+   }
   }
   // CQuadBike::ProcessAI leaves this vehicle-owned lean untouched for NPC/empty quads.
   if(this.quad&&this.occupied){const f=Math.fround,full=f(f(this.assets.bike.fullAnimLean)*f(Math.PI/180));this.riderLean=quadRiderLean(this.riderLean,steerAngle,h.steeringLock,full,this.assets.bike.desLean,f(dt*50));}
@@ -766,11 +893,47 @@ export class WorldBike {
   }else this.floatOnWater(dt);
   this.stepVelocity={...this.body.linvel()};this.stepTurn={...this.body.angvel()};
   this.mountTimer=Math.max(0,this.mountTimer-dt);
-  this.engine01=(this.modelId===481||this.modelId===510||this.modelId===509)?Math.min(1,Math.abs(this.throttle)):Math.min(1,Math.abs(want)/Math.max(1,top));
-  if(this.occupied||this.autopilot)this.stepWheelState(dt,speed,gas,braking,burnout&&!this.brake,!!motorcycleContacts);
+  this.engine01=bicycle?Math.min(1,Math.abs(this.throttle)):Math.min(1,Math.abs(want)/Math.max(1,top));
+  if(this.occupied||this.autopilot)this.stepWheelState(dt,speed,gas,braking,burnout&&!this.brake,!!motorcycleContacts,tyres);
  }
- private stepWheelState(dt:number,speed:number,gas:number,braking:number,burnout:boolean,updatedGear:boolean){
-  const a=this.audio,front=this.wheelsDown(.5)?1:0,rear=this.wheelsDown(-.5)?1:0,timeStep=dt*50,locked=braking>.5&&rear&&Math.abs(speed)>.04*50;
+ /** Shared CBike local pitch damper. The motorcycles have four line
+  * ratios. The pedal bikes use the contacts of their two wheel spheres. */
+ private dampedPitch(q:RAPIER.Rotation,right:WorldPoint,forward:WorldPoint,turn:WorldPoint,centerOfMass:WorldPoint,
+  compression:BikeSuspensionLines,rearContact:boolean,dt:number){
+  const motion=browserBikeSpeed(dampMotorcycleTurn({
+   angular:nativeBikeSpeed(turn),right:nativeBikeVector(right),forward:nativeBikeVector(forward),
+   up:nativeBikeVector(rotate(q,{x:0,y:1,z:0})),centerOfMass,turnMass:this.assets.handling.values.turnMass,
+   timeStep:dt*50,compression,rearContact,skill:WorldBike.ridingSkill?.()??0,...this.pitchTargets,
+  }));
+  return motion.x*right.x+motion.y*right.y+motion.z*right.z;
+ }
+ private bicyclePitch({q,right,forward,velocity,front,rear,gas,brake,brakingDelta,dt}:{
+  q:RAPIER.Rotation;right:WorldPoint;forward:WorldPoint;velocity:WorldPoint;front:boolean;rear:boolean;
+  gas:number;brake:number;brakingDelta:number;dt:number;
+ }){
+  const h=this.assets.handling.values,handling=this.assets.bike,speed=Math.hypot(velocity.x,velocity.y,velocity.z);
+  const com=rotate(q,this.body.localCom());
+  const ratios:BikeSuspensionLines=[front?0:1,front?0:1,rear?0:1,rear?0:1];
+  let pitch=this.dampedPitch(q,right,forward,this.body.angvel(),nativeBikeVector(com),ratios,rear,dt);
+  // Brake force acts at the road, below the shifted COM. The contact
+  // solver's free-sliding wheel spheres provide no longitudinal impulse.
+  if(front&&brakingDelta<0){
+   const {radius,center}=this.wheelSupports[0];
+   const axle=rotate(q,{x:center.x,y:center.z,z:-center.y});
+   pitch+=brakingDelta*(radius+com.y-axle.y)*h.mass/h.turnMass;
+  }
+  pitch+=bicycleLeanImpulse(handling,this.riderForward,speed,gas,brake,this.brake,front||rear,dt);
+  if(front!==rear&&(rear?forward.y>0:forward.y<0)){
+   const target=rear?this.pitchTargets.wheelie:this.pitchTargets.stoppie;
+   const stability=rear?handling.wheelieStabMult:handling.stoppieStabMult;
+   pitch+=bicycleBalanceImpulse(target-forward.y,rear,stability,speed,WorldBike.ridingSkill?.()??0,dt);
+  }
+  return pitch;
+ }
+ private stepWheelState(dt:number,speed:number,gas:number,braking:number,burnout:boolean,updatedGear:boolean,
+  tyres?:{front:WorldPoint|undefined;rear:WorldPoint|undefined}){
+  const a=this.audio,front=Number(tyres?!!tyres.front:this.wheelsDown(.5)),rear=Number(tyres?!!tyres.rear:this.wheelsDown(-.5));
+  const timeStep=dt*50,locked=braking>.5&&rear&&Math.abs(speed)>.04*50;
   let rate:number;a.driveOnGroundLastFrame=a.driveOnGround;
   if(this.quad){
    // CAutomobile::ProcessControl's rate over four wheels: a driven wheel off the ground under more than half gas races.
@@ -784,8 +947,8 @@ export class WorldBike {
    rate*=drive==='4'?.25:.5;a.contactWheels=2*(front+rear);
   }else{
    a.counts[0]=front;a.counts[1]=rear;
-   a.states[0]=updatedGear?MOTORCYCLE_WHEEL_STATES[this.tyreStates[0]]:'normal';
-   a.states[1]=updatedGear?MOTORCYCLE_WHEEL_STATES[this.tyreStates[1]]:rear&&burnout?'spinning':locked?'fixed':'normal';
+   a.states[0]=updatedGear||tyres?MOTORCYCLE_WHEEL_STATES[this.tyreStates[0]]:'normal';
+   a.states[1]=updatedGear||tyres?MOTORCYCLE_WHEEL_STATES[this.tyreStates[1]]:rear&&burnout?'spinning':locked?'fixed':'normal';
    // CAutomobile::ProcessControl's rate for the one driven wheel: off the ground under more than half gas it races.
    rate=!rear&&Math.abs(gas)>.5||a.states[1]==='spinning'?5:0;a.driveOnGround=rear;
    a.contactWheels=this.bikeContactFrame?this.bikeContactFrame.front+this.bikeContactFrame.rear:front+rear;
@@ -799,8 +962,8 @@ export class WorldBike {
  }
  /** CBmx::ProcessBunnyHop (0x6C0590) and LaunchBunnyHopCB (0x6C0390): holding the hop button charges up to 25 steps,
   * letting go plays the hop out, and then, with a front and a rear wheel down, the bike jumps
-  * 0.06 x (1 + charge/25) units a frame along its up axis. The gas is cut while the hop pose holds. The turn force
-  * that tips the nose is left out: this controller keeps the bike from pitching. */
+  * 0.06 x (1 + charge/25) units a frame along its up axis. The gas is cut while the hop pose holds.
+  * Pitch follows wheel contact. The extra nose-up impulse on launch is still missing. */
  /** The ANIM_ID_BIKE_BUNNYHOP clip's length for a CBmx model's ride group, once loaded. */
  static hopClipSeconds?:(modelId:number)=>number|undefined;
  /** Metadata for the same loaded IFP association the rider renderer samples. */
@@ -841,7 +1004,7 @@ export class WorldBike {
    const o=rotate(q,{x:line.x,y:line.z,z:-line.y}),origin={x:p.x+o.x,y:p.y+o.y,z:p.z+o.z};
    // Native wheel lines intersect the model's surface. A line beginning inside a box can cross its exit face.
    const hit=world.castRayAndGetNormal(new RAPIER.Ray(origin,down),line.length,false,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-    undefined,playerCollider,body,bikeGround);
+    VEHICLE_COLLISION_GROUPS,playerCollider,body,bikeGround);
    if(!hit||hit.timeOfImpact>=line.length)return;
    const compression=nativeSuspensionCompression(hit.timeOfImpact/line.length,this.suspensionTravel,line.length);
    if(compression>=1)return;
@@ -862,8 +1025,57 @@ export class WorldBike {
   return contacts;
  }
  private clearSuspensionContacts(){
+  // Pedal bikes use wheel rays without a motorcycle suspension frame.
+  // Placement must discard the last contact's lock and grip on either chassis.
+  this.tyreStates.fill(0);this.lineMaterials.fill(0);
+  this.audio.states[0]=this.audio.states[1]='normal';
   if(!this.bikeContactFrame)return;
-  this.bikeContactFrame=undefined;this.suspensionTimers.fill(0);this.lineMaterials.fill(0);this.tyreContacts.fill(undefined);this.tyreStates.fill(0);
+  this.bikeContactFrame=undefined;this.suspensionTimers.fill(0);this.tyreContacts.fill(undefined);
+ }
+
+ /** CVehicle::ProcessBikeWheel uses the same wet road and damaged
+  * tyre multipliers for the bicycle and motorcycle contacts. */
+ private wheelAdhesion(axle:0|1,material:number,player:boolean){
+  const f=Math.fround,h=this.assets.handling.values;
+  const surface=this.road?.records?.get(material),wheel=this.road?.records?.get(NATIVE_WHEELBASE_SURFACE);
+  const wet=player&&surface?nativeWetMultiplier(nativeWetGripByte(surface.wetGrip),this.wetRoads):1;
+  const adhesive=surface&&wheel&&this.road?surfaceAdhesiveLimit(this.road.rows,wheel,surface):this.tarmacAdhesion;
+  const grip=f(f(f(.0039999997)*h.tractionMultiplier)*.25);
+  const bias=player?f(2*(axle?f(1-h.tractionBias):h.tractionBias)):1;
+  return f(f(f(f(grip*adhesive)*wet)*(this.audio.burst[axle]?f(.4):1))*bias);
+ }
+
+ /** The sphere contacts support the bicycle vertically. Solve slip at
+  * each wheel in its road plane, keeping balance and pitch with the rider. */
+ private stepBicycleTyres(dt:number,q:RAPIER.Rotation,forward:WorldPoint,
+  tyres:{front?:BicycleContact;rear?:BicycleContact},linear:WorldPoint,yaw:number,steering:number,thrust:number,
+  brake:number,handbrake:boolean,player:boolean,accelerating:boolean){
+  const f=Math.fround,h=this.assets.handling.values,timeStep=f(dt*50);
+  const chassis={forward:nativeBikeVector(forward),right:nativeBikeVector(rotate(q,{x:1,y:0,z:0}))};
+  const centerOfMass=nativeBikeVector(rotate(q,this.body.localCom()));
+  const service=f(f(f(brake)*h.brakeDeceleration)*timeStep);
+  let motion:MotorcycleMotion={linear:nativeBikeSpeed(linear),angular:{x:0,y:0,z:f(yaw/50)}};
+  let skidding=false;
+  for(const axle of [0,1] as const){
+   const rear=axle===1,contact=rear?tyres.rear:tyres.front;
+   if(!contact){this.tyreStates[axle]=0;continue;}
+   const {center,radius}=this.wheelSupports[axle];
+   const normal=nativeBikeVector(contact);
+   // Use the leading front and trailing rear suspension line for the
+   // moment arm. The support sphere sits one radius above the road.
+   const point=nativeBikeVector(rotate(q,{x:0,y:center.z-radius,z:-(center.y+(rear?-.5:.5)*radius)}));
+   const bias=player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
+   const result=stepMotorcycleTyre({
+    ...motorcycleWheelBasis(chassis,normal,rear?0:steering),chassis,motion,point,centerOfMass,
+    relativeSpeed:motorcycleWheelSpeed(motion,point,centerOfMass,contact.groundSpeed),
+    mass:h.mass,turnMass:h.turnMass,rear,gas:f(this.gasPedal),thrust:rear?thrust:0,
+    brake:f((rear&&handbrake?20000:service*.5)*bias),adhesion:this.wheelAdhesion(axle,this.lineMaterials[2*axle],player),
+    tractionLoss:h.tractionLoss,sideGrip:1,timeStep,coastScale:dt*30,bicycle:true,accelerating,
+    previousState:this.tyreStates[axle],skidding,mode:axle,burstRoll:this.audio.burst[axle]?motorcycleBurstRoll:undefined,
+   });
+   motion=result.motion;this.tyreStates[axle]=result.state;skidding=result.skidding;
+  }
+  return motion;
  }
 
  /** The rear tyre samples the motion after the front tyre's impulse, as it does in CBike::ProcessControl. */
@@ -871,20 +1083,15 @@ export class WorldBike {
   frame:NonNullable<WorldBike['bikeContactFrame']>,steering:number,thrust:number,pedalBrake:number,handbrake:boolean,burnout:boolean,player:boolean){
   if(!this.tyreContacts[0]&&!this.tyreContacts[1])return motion.linear;
   const f=Math.fround,h=this.assets.handling.values,timeStep=f(dt*50),gas=f(this.gasPedal);
-  const wheelSurface=this.road?.records?.get(NATIVE_WHEELBASE_SURFACE);
   const chassis={right:nativeBikeVector(rotate(q,{x:1,y:0,z:0})),forward};
-  const brake=f(f(f(pedalBrake)*h.brakeDeceleration)*timeStep),grip=f(f(f(.0039999997)*h.tractionMultiplier)*.25);
+  const brake=f(f(f(pedalBrake)*h.brakeDeceleration)*timeStep);
   let skidding=motorcycleSkidding.has(this.sim);
   for(const axle of [0,1] as const){
    const tyre=this.tyreContacts[axle];
    if(!tyre)continue;
    const rear=axle===1,index=axle*2;
-   const surface=this.road?.records?.get(tyre.material);
-   const wet=player&&surface?nativeWetMultiplier(nativeWetGripByte(surface.wetGrip),this.wetRoads):1;
-   const adhesive=surface&&wheelSurface&&this.road?surfaceAdhesiveLimit(this.road.rows,wheelSurface,surface):this.tarmacAdhesion;
    const burst=this.audio.burst[axle];
-   const tractionBias=player?f(2*(rear?f(1-h.tractionBias):h.tractionBias)):1;
-   const adhesion=rear&&burnout?0:f(f(f(grip*adhesive)*wet)*(burst?f(.4):1));
+   const adhesion=rear&&burnout?0:this.wheelAdhesion(axle,tyre.material,player);
    const brakeBias=player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
 
    // The native contact lever uses the leading line at the front and the trailing line at the rear.
@@ -895,8 +1102,8 @@ export class WorldBike {
    const result=stepMotorcycleTyre({...basis,chassis,motion,point,centerOfMass,
     relativeSpeed:motorcycleWheelSpeed(motion,point,centerOfMass,tyre.groundSpeed),
     mass:h.mass,turnMass:h.turnMass,rear,gas,thrust:rear?thrust:0,
-    brake:f((rear&&handbrake?20000:rear&&burnout?0:brake)*brakeBias),coastBrake:this.coastBrake,
-    adhesion:f(adhesion*tractionBias),tractionLoss:h.tractionLoss,sideGrip:1,timeStep,
+    brake:f((rear&&handbrake?20000:rear&&burnout?0:brake)*brakeBias),
+    adhesion,tractionLoss:h.tractionLoss,sideGrip:1,timeStep,coastScale:dt*30,
     previousState:this.tyreStates[axle],skidding,mode:axle,burstRoll:burst?motorcycleBurstRoll:undefined});
    motion=result.motion;this.tyreStates[axle]=result.state;skidding=result.skidding;
   }
@@ -907,20 +1114,68 @@ export class WorldBike {
  private stepUp(forward:{x:number;y:number;z:number},ahead:number){
   // The road it stands on, straight down from the body (the collision bounds reach below the tyres).
   const MAX_STEP=.35,p=this.body.translation(),b=this.assets.collision.bounds;
-  const under=this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y,z:p.z},{x:0,y:-1,z:0}),1.5,true,RAPIER.QueryFilterFlags.ONLY_FIXED);if(!under)return;
+  const under=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x:p.x,y:p.y,z:p.z},{x:0,y:-1,z:0}),1.5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  if(!under||under.normal.y<=.5)return;
   const bottom=p.y-under.timeOfImpact;
   // From the tail of the bike to just past its nose: the rear wheel catches on a step the front has climbed.
   const h=Math.hypot(forward.x,forward.z);if(h<.5)return;const fx=forward.x/h,fz=forward.z/h,reach=b.max[1]-b.min[1]+ahead+.15;
   const o={x:p.x+fx*b.min[1],z:p.z+fz*b.min[1]};
-  const ray=(y:number)=>this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x:o.x,y,z:o.z},{x:fx,y:0,z:fz}),reach,true,RAPIER.QueryFilterFlags.ONLY_FIXED);
+  const ray=(y:number)=>this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x:o.x,y,z:o.z},{x:fx,y:0,z:fz}),reach,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   // A face near vertical is a step; a hill's road is not.
-  const low=ray(bottom+.05);if(!low||Math.abs(low.normal.y)>.5)return;
+  const low=ray(bottom+.05);
+  if(!low){
+   if(!this.motorbike)return this.stepOverOpenEdge(fx,fz,MAX_STEP);
+   return;
+  }
+  if(Math.abs(low.normal.y)>.5)return;
   // How high it reaches: the forward ray raised five hundredths at a time until it passes over (a sliver has no top
   // face to find from above); still blocked at MAX_STEP, it is a wall.
   let lift=0;
   for(let rise=.1;rise<=MAX_STEP+1e-6;rise+=.05){const r=ray(bottom+rise);if(!r||r.timeOfImpact>low.timeOfImpact+.2){lift=rise;break;}}
   if(!lift)return;
-  this.body.setTranslation({x:p.x,y:p.y+lift+.02,z:p.z},true);
+  // The same face stays in reach across many ticks. Raise the lowest tyre
+  // to the step's absolute height once, accounting for any existing gap.
+  const q=this.body.rotation();
+  let clearance=0;
+  for(const {center,radius} of this.wheelSupports){
+   const offset=rotate(q,{x:center.x,y:center.z,z:-center.y});
+   clearance=Math.max(clearance,radius-offset.y);
+  }
+  const target=bottom+lift+.02+clearance;
+  // At a ramp lip the rear wheel can be far below the road under the
+  // frame. Never use that drop to lift the whole bike over a tall face.
+  if(target<=p.y||target-p.y>MAX_STEP+.02)return;
+  this.body.setTranslation({x:p.x,y:target,z:p.z},true);
+  return true;
+ }
+ /** Some road meshes have separate road and pavement triangles with no
+  * vertical face between them. A tyre sphere can still jam on the edge.
+  * Compare the surfaces at each axle and just beyond its leading edge. */
+ private stepOverOpenEdge(fx:number,fz:number,maxStep:number){
+  const p=this.body.translation(),q=this.body.rotation();
+  const sample=(x:number,z:number)=>this.sim.world.castRayAndGetNormal(
+   new RAPIER.Ray({x,y:p.y+maxStep,z},{x:0,y:-1,z:0}),1.5,true,
+   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  let lift=0;
+  for(const {center,radius} of this.wheelSupports){
+   const offset=rotate(q,{x:center.x,y:center.z,z:-center.y});
+   const x=p.x+offset.x,z=p.z+offset.z,reach=radius+.06;
+   const top=sample(x+fx*reach,z+fz*reach);
+   if(!top||top.normal.y<=.5)continue;
+   const clearance=maxStep-top.timeOfImpact-offset.y+radius;
+   if(clearance<=.02||clearance>maxStep)continue;
+   const base=sample(x,z);
+   if(!base||base.normal.y<=.5)continue;
+   const rise=base.timeOfImpact-top.timeOfImpact;
+   // A continuous slope can have the same rise. Only bridge a jump
+   // beyond what either surface's grade accounts for.
+   const grade=(n:typeof top.normal)=>-(fx*n.x+fz*n.z)/n.y;
+   if(rise>maxStep||rise<=.05+reach*Math.max(0,grade(base.normal),grade(top.normal)))continue;
+   lift=Math.max(lift,clearance+.02);
+  }
+  if(!lift)return;
+  this.body.setTranslation({x:p.x,y:p.y+lift,z:p.z},true);
+  return true;
  }
  /** Whether the ground is under the bike (a short ray down from the body), `along` units ahead of its centre. */
  /** CBike::ProcessControl's fake physics (iOS 0x100451b3c, its limits at 0x100595eb0), as CAutomobile's: a bike that is
@@ -941,7 +1196,7 @@ export class WorldBike {
   const q=this.body.rotation(),right=rotate(q,{x:1,y:0,z:0}),forward=rotate(q,{x:0,y:0,z:-1});
   if(Math.abs(right.y)>SIDE_STAND_ROLL||Math.abs(forward.y)>SIDE_STAND_PITCH){this.onSideStand=false;return false;}
   const keep=Math.pow(SIDE_STAND_KEEP,dt*50);
-  this.lean=keep*this.lean-(1-keep)*(Math.asin(right.y)+SIDE_STAND_LEAN);
+  this.lean=keep*this.filteredLean-(1-keep)*(Math.asin(right.y)+SIDE_STAND_LEAN);
   return true;
  }
  private fakeForce={x:0,y:0,z:0};private fakeTorque={x:0,y:0,z:0};private fakeFrames=0;
@@ -955,6 +1210,7 @@ export class WorldBike {
  place(position:{x:number;y:number;z:number},rotation:{x:number;y:number;z:number;w:number}){
   const body=this.body;
   this.clearSuspensionContacts();
+  this.groundCheck.seconds=0;
   body.setTranslation(position,false);body.setRotation(rotation,false);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
   // Idle needs a wheel on the ground (the suspension not at full stretch): one set down in the air comes down first.
   if(this.abandoned&&!this.wrecked&&this.tyreOnGround()){this.fakeFrames=10;this.stepVelocity={x:0,y:0,z:0};this.stepTurn={x:0,y:0,z:0};body.sleep();}
@@ -977,25 +1233,50 @@ export class WorldBike {
   this.fakeFrames=Math.min(this.fakeFrames,10);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);body.sleep();
   this.stepVelocity={x:0,y:0,z:0};this.stepTurn={x:0,y:0,z:0};return true;
  }
- /** A tyre on the ground (its suspension not at full stretch): the ground within a few centimetres under a wheel ball,
-  * which the idle rest asks for. wheelsDown's reach is a ride's (it finds the road a metre under a bike in a hop). */
- private tyreOnGround(){
+ /** Sample the actual wheel supports at the current pose, including on slopes. */
+ private tyreOnGround(along=0){return !!this.tyreSupport(along);}
+ private tyreSupport(along=0,sources?:ReadonlyMap<number,InstalledCollisionSource>){
   // The wheels from the body's own pose: a collider's world place lags a body just set down until the next step.
   const p=this.body.translation(),q=this.body.rotation();
-  for(const wheel of this.wheelSupports){
+  // A vertical ray misses even a resting wheel on a steep bank. Trace
+  // along the suspension axis, except for a bike lying on its side.
+  const up=rotate(q,{x:0,y:1,z:0});
+  // A sphere still touches the road when the suspension ray through its
+  // centre tilts far enough to miss. Use a vertical ray for steep tricks.
+  const down=up.y>(this.riderForward ? .75 : .35)?{x:-up.x,y:-up.y,z:-up.z}:{x:0,y:-1,z:0};
+  for(let i=0;i<this.wheelSupports.length;i++){
+   const front=i<this.assets.wheelFrames.front.length;
+   if(along>0&&!front||along<0&&front)continue;
+   const wheel=this.wheelSupports[i];
    // As a suspension line, from above the wheel to a little under the tyre: a tyre sunk into a slope it was set down on
    // is on the ground too.
    const {center,radius:r}=wheel,o=rotate(q,{x:center.x,y:center.z,z:-center.y}),t={x:p.x+o.x,y:p.y+o.y,z:p.z+o.z};
-   if(this.sim.world.castRay(new RAPIER.Ray({x:t.x,y:t.y+r,z:t.z},{x:0,y:-1,z:0}),2*r+.15,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.body))return true;
+   const start={x:t.x-down.x*r,y:t.y-down.y*r,z:t.z-down.z*r};
+   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(start,down),2*r+.15,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
+   if(hit&&hit.normal.y>0){
+    if(sources){
+     const source=sources.get(hit.collider.handle)?.source;
+     const surface=source&&nativeCollisionSurface(source,hit);
+     this.lineMaterials[i*2]=surface?.material??0;
+     if(surface)this.collisionLighting[i*2]=this.collisionLighting[i*2+1]=surface.light;
+    }
+    const ground=hit.collider.parent();
+    const offset=hit.timeOfImpact-r;
+    const groundSpeed=ground&&!ground.isFixed()?nativeBikeSpeed(ground.velocityAtPoint({
+     x:t.x+down.x*offset,y:t.y+down.y*offset,z:t.z+down.z*offset,
+    })):{x:0,y:0,z:0};
+    return {x:hit.normal.x,y:hit.normal.y,z:hit.normal.z,groundSpeed};
+   }
   }
-  return false;
+  return undefined;
  }
  private wheelsDown(along=0){
   if(this.onGhostRoad)return true;
   const contacts=this.bikeContactFrame;
   if(contacts)return along>0?contacts.front>0:along<0?contacts.rear>0:contacts.front+contacts.rear>0;
+  if(!this.motorbike&&this.wheelSupports.length)return this.tyreOnGround(along);
   const p=this.body.translation(),f=rotate(this.body.rotation(),{x:0,y:0,z:-1});
-  const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x+f.x*along,y:p.y+.2+f.y*along,z:p.z+f.z*along},{x:0,y:-1,z:0}),1.4,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.body);
+  const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x+f.x*along,y:p.y+.2+f.y*along,z:p.z+f.z*along},{x:0,y:-1,z:0}),1.4,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
   return !!hit;
  }
  /** Either of the rear suspension lines can transmit the burst. */
@@ -1005,7 +1286,7 @@ export class WorldBike {
   const touches=(y:number)=>{
    const offset=rotate(rotation,{x:rays.x,y:rays.z,z:-y});
    const hit=this.sim.world.castRay(new RAPIER.Ray({x:position.x+offset.x,y:position.y+offset.y,z:position.z+offset.z},down),rays.length,true,
-    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,this.sim.playerCollider,this.body);
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
    return hit!==null&&hit.timeOfImpact<rays.length;
   };
   return touches(rays.forward)||touches(rays.backward);
@@ -1033,7 +1314,7 @@ export class WorldBike {
       const block=this.assets.vehicle.animation,duration=(id:number)=>WorldBike.riderClipSeconds?.(block,bikeRiderClipName(block,id));
       if(this.bicycleRider||[194,195,196,197,198,199,200,202,203,204,206,207,208].every(id=>(duration(id)??0)>0)){
        const clock=this.bicycleRider??=new NativeBicycleRider(id=>duration(id)!),full=Math.fround(Math.fround(this.assets.bike.fullAnimLean)*Math.fround(Math.PI/180));
-       clock.step(dt,{model:this.modelId,speed:this.speed()/50,coefficient:this.pedalCoefficient,gear:this.gear,maxFlatVelocity:this.assets.handling.maxFlatVelocity,maxReverseVelocity:this.assets.handling.maxReverseVelocity,fullAnimLean:full,lean:this.lean,leanFwd:0,gas:this.gasPedal,brake:this.brakePedal,player:this.occupied,passenger:!!this.pillion||!!WorldBike.hasPassengerPed?.(this),status:this.occupied?0:3},!!this.hopState?.animation,this.crankAngle,this.riderDriveBy);
+       clock.step(dt,{model:this.modelId,speed:this.speed()/50,coefficient:this.pedalCoefficient,gear:this.gear,maxFlatVelocity:this.assets.handling.maxFlatVelocity,maxReverseVelocity:this.assets.handling.maxReverseVelocity,fullAnimLean:full,lean:this.lean,leanFwd:this.riderForward,gas:this.gasPedal,brake:this.brakePedal,player:this.occupied,passenger:!!this.pillion||!!WorldBike.hasPassengerPed?.(this),status:this.occupied?0:3},!!this.hopState?.animation,this.crankAngle,this.riderDriveBy);
        this.riderDriveByReady=clock.driveByShotReady;this.rideTime=clock.time;
       }
      }
@@ -1055,7 +1336,10 @@ export class WorldBike {
   if(this.pendingExplosion){this.pendingExplosion=false;return true;}
   if(!this.playersVehicle)return false;
   const up=rotate(this.body.rotation(),{x:0,y:1,z:0});
-  if(up.y<0){this.finishExit();this.message='The bike tipped over.';return false;}
+  if(up.y<0||this.overBalanced()){
+   this.finishExit();
+   if(!this.playersVehicle){this.message='The bike tipped over.';return false;}
+  }
   this.syncPlayer();return false;
  }
  private advanceWheelRoll(dt:number){
@@ -1078,8 +1362,8 @@ export class WorldBike {
  /** WATER.DAT's level at a native (x, y), which the fleet hands its bikes. */
  waterLevel?:(x:number,y:number,z?:number,touchingWater?:boolean,normal?:number[])=>number|undefined;
  private water={touching:false};inWater=false;drowning=false;
- /** CBike::ProcessBuoyancy over WATER.DAT surfaces, at native gravity (unscaled). The controller keeps the
-  * bike from pitching or rolling, so of the turn force only the yaw damping stays. Drowning with CJ on board, he loses
+ /** CBike::ProcessBuoyancy over WATER.DAT surfaces, at native gravity (unscaled). This applies only the
+  * yaw component of buoyancy damping. Drowning with CJ on board, he loses
   * breath (HandlePlayerBreath) while a wheel still touches the bottom, and is knocked off (KNOCK_OFF_TYPE_FALL) once
   * none does; a bike with no rider has its engine cut. */
  private floatOnWater(dt:number){
@@ -1243,7 +1527,7 @@ export class WorldBike {
  /** CTaskSimpleCarSetPedOut: the rider is off the bike at `spot`. */
  private leave(spot:{x:number;y:number;z:number}){
   if(this.playerPassengerSeat){this.setPlayerOutAsPassenger(spot);return;}
-  this.playerPedals=undefined;
+  this.playerPedals=undefined;this.setRiderForward(0);
   this.occupied=false;this.throttle=0;this.steer=0;this.rawSteer=0;this.sim.cameraExcludedBody=undefined;this.sim.playerCollider.setEnabled(true);this.sim.player.position=spot;this.sim.player.previous={...spot};this.sim.playerBody.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z},true);this.sim.playerBody.setNextKinematicTranslation({x:spot.x,y:spot.y+.9,z:spot.z});this.sim.playerCollider.setTranslation({x:spot.x,y:spot.y+.9,z:spot.z});
  }
  update(alpha:number){
@@ -1275,7 +1559,7 @@ export class WorldBike {
   const owner=bicycle?this.bicycleRider:this.riderAnimation,partials=owner?.associations.filter(a=>a.identifier!==194&&a.amount>0).map(a=>({clip:bikeRiderClipName(prefix,a.identifier),seconds:a.time,amount:a.amount}));
   const riding=this.quad||owner||bicycle&&hop;
   const idle=riding?`${clipPrefix}_ride`:speed>.5?(bicycle?`${clipPrefix}_pedal`:`${clipPrefix}_ride`):`${clipPrefix}_still`;
-  const lean=this.quad?this.riderLean:this.lean,amount=bikeRiderLean(lean,this.assets.bike.fullAnimLean),right=this.quad?lean>0:this.steer>0;
+  const lean=this.quad?this.riderLean:this.lean,amount=bikeRiderLean(lean,this.assets.bike.fullAnimLean),right=lean>0;
   return {block:prefix,seat:this.seat(),time:this.rideTime,baseTime:bicycle?this.bicycleRider?.baseTime:this.riderAnimation?.time,idle:prefix?idle.toLowerCase():idle,partials,passenger:`${clipPrefix}_${bicycle?'ride':'passenger'}`.toLowerCase(),overlay:!owner&&amount>.05?{clip:`${clipPrefix}_${right?'right':'left'}`.toLowerCase(),amount}:undefined,hop:bicycle&&hop?{clip:`${clipPrefix}_bunnyhop`,seconds:hop.seconds,amount:hop.amount}:undefined};
  }
  private updateReflection(lighting:number){

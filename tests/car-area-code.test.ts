@@ -1,11 +1,18 @@
 import {expect,test} from 'vitest';
-import {WorldCar} from '../src/simulation/WorldCar';
+import {setVehicleRenderRange,showVehicleForArea} from '../src/simulation/vehicleVisibility';
 
-const car=(areaCode:number,scriptVisible=true)=>({areaCode,scriptVisible,car:{root:{visible:true}}} as any);
-const show=(c:any,area:number)=>{(WorldCar.prototype as any).showForArea.call(c,area);return c.car.root.visible;};
-test('a car shows in the outside world everywhere, in an interior only while that interior shows',()=>{
- expect(show(car(0),0)).toBe(true);expect(show(car(0),3)).toBe(true);
- expect(show(car(3),0)).toBe(false);expect(show(car(3),3)).toBe(true);
- // SET_CAR_VISIBLE false keeps it hidden whatever the area.
- expect(show(car(3,false),3)).toBe(false);
+test('script visibility, distance and area independently control the vehicle model',()=>{
+ const root={visible:true};
+ const vehicle={root,car:{root},areaCode:0,scriptVisible:true,inRenderRange:true};
+ const show=(area:number)=>{showVehicleForArea(vehicle,area);return vehicle.car.root.visible;};
+ expect(show(0)).toBe(true);expect(show(3)).toBe(false);
+ vehicle.areaCode=3;
+ expect(show(0)).toBe(false);expect(show(3)).toBe(true);
+ vehicle.scriptVisible=false;expect(show(3)).toBe(false);
+ setVehicleRenderRange(vehicle,false);setVehicleRenderRange(vehicle,true);expect(root.visible).toBe(false);
+ vehicle.areaCode=13;expect(show(0)).toBe(false);
+ vehicle.scriptVisible=true;
+ expect(show(0)).toBe(true);expect(show(3)).toBe(true);
+ setVehicleRenderRange(vehicle,false);expect(root.visible).toBe(false);expect(show(3)).toBe(false);
+ setVehicleRenderRange(vehicle,true);expect(root.visible).toBe(true);expect(show(3)).toBe(true);
 });

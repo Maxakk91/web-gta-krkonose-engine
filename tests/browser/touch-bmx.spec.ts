@@ -15,6 +15,24 @@ test('a phone bunny-hops a BMX with the Bunny hop button where Fire stands',asyn
  await expect.poll(()=>page.evaluate(()=>(window as any).__game.fleet()?.occupiedBike?.modelId??null),{timeout:20000}).toBe(481);
  const hop=page.getByRole('button',{name:'Bunny hop',exact:true});
  await expect(hop).toBeVisible();await expect(page.getByRole('button',{name:'Fire',exact:true})).toBeHidden();
+ await page.locator('.touch-steering-choice [data-steering=stick]').tap();
+ // INTRO1's actual help command names the alternate vehicle action. It needs the
+ // label and glyph of the visible control, including when the input device changes.
+ await page.evaluate(async()=>{
+  const m=(window as any).__game.missionForProfiling(),r=m.runtime;
+  r.world.loadMissionText('INTRO1');
+  const script=new Uint8Array(await (await fetch('/play/world/files/scripts/main.scm')).arrayBuffer());
+  r.start(0,[],{space:Uint8Array.of(...script.subarray(464177,464188),0x4e,0)});
+ });
+ const help=page.locator('.help-box');
+ await expect(help).toContainText(/bunny hop/i,{timeout:8000});
+ await expect(help.locator('.help-key')).toHaveText('BUNNY HOP',{timeout:1500});
+ await expect(help.locator('.help-key svg')).toHaveCount(1);
+ await page.keyboard.press('KeyV');
+ await expect(help).toContainText('CTRL');
+ await page.touchscreen.tap(426,170);
+ await expect(hop).toBeVisible();
+ await expect(help.locator('.help-key')).toHaveText('BUNNY HOP');
  const press=async(type:string)=>page.evaluate(type=>{const b=document.querySelector('.touch-button.hop')!,r=b.getBoundingClientRect();
   b.dispatchEvent(new PointerEvent(type,{pointerId:31,pointerType:'touch',clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true}));},type);
  const bike=()=>page.evaluate(()=>{const b=(window as any).__game.fleet().occupiedBike;return {charge:b.controlJump as number,vy:b.body.linvel().y as number};});

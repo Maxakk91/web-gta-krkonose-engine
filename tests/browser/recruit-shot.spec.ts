@@ -33,12 +33,14 @@ test('an entrance that accepts the group warps CJ\'s recruits in beside him',asy
    const [a,b]=crowd.people;if(!b)throw new Error('no peds');
    a.follow=true;a.retaliate=5;b.follow=false;
    const at={x:2500,y:12.55,z:1690},bBefore={...b.actor.player.position};
-   const warped=crowd.warpGangWithPlayer(at,5,()=>true);
+   const moved:unknown[]=[];
+   crowd.warpGangWithPlayer(at,5,()=>false,(p:unknown)=>moved.push(p));
+   const warped=crowd.warpGangWithPlayer(at,5,()=>true,(p:unknown)=>moved.push(p));
    const q=a.actor.player.position;
-   return {warped,distance:Math.hypot(q.x-at.x,q.z-at.z),area:a.areaCode,retaliate:a.retaliate,strangerStayed:b.actor.player.position.x===bBefore.x&&b.actor.player.position.z===bBefore.z};
+   return {warped,onlyFollower:moved.length===1&&moved[0]===a,distance:Math.hypot(q.x-at.x,q.z-at.z),area:a.areaCode,retaliate:a.retaliate,strangerStayed:b.actor.player.position.x===bBefore.x&&b.actor.player.position.z===bBefore.z};
   }finally{crowd.dispose?.();sim.dispose();}
  });
- expect(result.warped).toBe(1);
+ expect(result.warped).toBe(1);expect(result.onlyFollower).toBe(true);
  expect(result.distance).toBeLessThan(2);
  expect(result.area).toBe(5);
  expect(result.retaliate).toBe(0);

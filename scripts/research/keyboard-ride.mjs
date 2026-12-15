@@ -1,0 +1,714 @@
+// A fresh browser session, natural mission triggers and keyboard or touch input.
+// --watch lets all prologue and chase cinematics run without Skip input.
+// --touch --compact uses a 667 × 375 viewport and maximum button size.
+// --touch stages the trip to the house and uses touch for the chase.
+// --touch --full rides from the alley to the house on the original BMX too.
+// --touch --ryder continues on foot through the house to the next mission.
+// --incidents records bicycle exits, damage to nearby and distant cars and changes to the wanted level.
+// --pass-traffic compares early steering around oncoming and stopped cars with the usual fixed route.
+// --stage-gap is a separate streaming check. Move only the player to
+// the midpoint and observe the companion until the checkpoint advances.
+// --stage-hold moves the player away and back after the distance check is armed.
+import { touchRideInput } from './touch-ride-input.mjs';
+import { followToRyder } from './house-handoff.mjs';
+import { chromium } from '@playwright/test';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { withSources } from '../port/ts.mjs';
+const label = process.argv[3] ?? 'ride';
+if (!/^[a-z0-9-]+$/.test(label)) throw Error('Invalid label');
+const mobile = process.argv.includes('--touch');
+const compact = mobile && process.argv.includes('--compact');
+const full = process.argv.includes('--full');
+const watch = process.argv.includes('--watch');
+const ryder = process.argv.includes('--ryder');
+const follow = process.argv.includes('--follow');
+const passTraffic = process.argv.includes('--pass-traffic');
+const stageGap = process.argv.includes('--stage-gap');
+const stageHold = process.argv.includes('--stage-hold');
+if (stageHold && stageGap) throw Error('Choose one distance check');
+if (ryder && (!mobile || stageHold || stageGap)) throw Error('Use --ryder with a touch chase without distance staging');
+const dir = 'artifacts/gameplay-audit/' + (mobile ? 'touch-' : 'keys-') + label;
+mkdirSync(dir, { recursive: true });
+writeFileSync(dir + '/trace.jsonl', '');
+if (passTraffic) writeFileSync(dir + '/passes.jsonl', '');
+const { rideTutorialToJohnsonHouse, skipPrologueScene } = await withSources((load) =>
+  load('/tests/browser/introTutorial.ts'),
+);
+const browser = await chromium.launch(
+  process.env.PW_CHROMIUM_EXECUTABLE
+    ? { executablePath: process.env.PW_CHROMIUM_EXECUTABLE }
+    : { channel: 'chrome' },
+);
+const page = await browser.newPage(
+  mobile
+    ? { viewport: compact ? { width: 667, height: 375 } : { width: 844, height: 390 }, hasTouch: true, isMobile: true }
+    : { viewport: { width: 1280, height: 800 } },
+);
+if (compact) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('grove-touch-v1')) localStorage.setItem('grove-touch-v1', JSON.stringify({ buttonScale: 1.3 }));
+  });
+}
+const phone = mobile ? await touchRideInput(page, dir) : undefined;
+const errors = [];
+page.on('pageerror', (err) => errors.push(err.message));
+const held = new Set();
+// A test rider's choice of direction. Only change button presses, never physics or traffic.
+function steerClear(s, keys) {
+  if (!s.ride || !keys.length || keys.includes('KeyS')) return;
+  const { x, y, fx, fy, speed } = s.ride;
+  for (const c of s.nearby ?? []) {
+    const ahead = (c.x - x) * fx + (c.y - y) * fy;
+    const left = (c.y - y) * fx - (c.x - x) * fy;
+    const alignment = c.fx * fx + c.fy * fy;
+    if (c.order || ahead < 1 || (alignment > -0.65 && Math.hypot(c.vx, c.vy) > 1)) continue;
+    const eta = ahead / Math.max(1, speed - c.vx * fx - c.vy * fy);
+    const cross = left + (c.vy * fx - c.vx * fy) * eta;
+    const radius = c.width * Math.abs(alignment) + c.length * Math.abs(c.fy * fx - c.fx * fy);
+    if (Math.abs(cross) > radius + 1 || (eta > 1.4 && ahead > 7)) continue;
+    const turn = cross > -0.35 ? 'ArrowRight' : 'ArrowLeft';
+    keys.splice(0, keys.length, turn, ...keys.filter((key) => !key.startsWith('Arrow')));
+    appendFileSync(dir + '/passes.jsonl', JSON.stringify({ms:s.ms, model:c.id, ahead, cross, keys}) + '\n');
+    return;
+  }
+}
+async function drive(keys, mounted) {
+  if (phone) return phone.drive(keys, mounted);
+  for (const k of held)
+    if (!keys.includes(k)) {
+      await page.keyboard.up(k);
+      held.delete(k);
+    }
+  for (const k of keys)
+    if (!held.has(k)) {
+      await page.keyboard.down(k);
+      held.add(k);
+    }
+}
+const outbound = [
+  [962, -1128],
+  [966, -1145],
+  [986, -1148],
+  [1335, -1149],
+  [1363, -1146],
+  [1365, -1123.75],
+  [1365, -1097.625],
+  [1365.25, -1078],
+  [1368.125, -1060.125],
+  [1368.375, -1036.375],
+  [1391.75, -1035.625],
+  [1432, -1033.75],
+  [1515, -1039],
+  [1587, -1040],
+  [1644.773, -1051.334],
+];
+const home = [
+  [1704, -1060],
+  [1748, -1080],
+  [1778, -1086],
+  [1778, -1163],
+  [1785, -1185],
+  [1785, -1268],
+  [1845, -1268],
+  [1845, -1345],
+  // The crew stays on the paved strips around the two bowls.
+  [1892, -1346],
+  [1901, -1364],
+  [1919, -1375],
+  [1926, -1390],
+  [1947, -1399],
+  [1968, -1417],
+  [1967, -1435],
+  // Follow the opening west of the fence at the skate park exit.
+  [1959, -1447],
+  [1959, -1459],
+  [1976, -1502],
+  [1989, -1514],
+  [2015, -1525],
+  [2029, -1542],
+  [2042, -1572],
+  [2044, -1616],
+  [2111, -1618],
+  [2183, -1643],
+  [2262, -1663],
+  [2464, -1663],
+  [2493.82, -1669.91],
+];
+function observe(keepDamage = false) {
+  const g = window.__game,
+    m = g.missionForProfiling(),
+    r = m.runtime,
+    w = r.world,
+    cs = r.game.cutscene;
+  const t = r.active.find((s) => s.thread.name === 'INTRO1' && s.thread.thisMustBeTheOnlyMissionRunning)?.thread;
+  const local = (i) => t?.locals.getInt32(i * 4, true);
+  const bike = local(37),
+    b = g.fleet().occupiedBike;
+  const station = document.querySelector('.radio-name');
+  const mounting = g.bikeMount();
+  const cameraBike = b ?? (mounting.phase === 'mount' ? mounting.bike : undefined);
+  const row = {
+    ms: g.gameTimeMs(),
+    ip: t && t.ip - t.base,
+    scene: cs.running && cs.time > 0 ? cs.name : null,
+    sceneTime: cs.time,
+    control: m.playerControl,
+    passes: r.game.stats.get(147),
+    stage: r.globals.getInt32(448 * 4, true),
+    health: g.sim.player.health,
+    damage: keepDamage ? undefined : window.rideDamage?.splice(0),
+    player: w.pedPosition(1),
+    yaw: g.state().camera.yaw,
+    mountPhase: mounting.phase,
+    viewErrorDeg: cameraBike && Math.acos(Math.cos(g.render().viewYaw - cameraBike.heading() + Math.PI)) * 180 / Math.PI,
+    station: station && !station.hidden ? station.textContent : undefined,
+    wanted: g.state().wanted.level,
+    crimes: g.police()?.law.native.crimes.filter(Boolean),
+    help: r.game.help.message,
+    bike,
+    vehicle: w.pedVehicle(1),
+    mount: !!(g.bikeMount().active || g.bikeApproach()),
+    down: g.sim.knockdown,
+    faults: g.state().subsystemFaults,
+    abandoned: m.gaveUp,
+    skipped: [...m.skipped.values()],
+  };
+  if (bike > 0 && m.vehicles.entity(bike)) row.target = w.vehiclePosition(bike);
+  if (b) {
+    const p = b.body.translation(),
+      v = b.body.linvel(),
+      q = b.body.rotation();
+    row.ride = {
+      x: p.x,
+      y: -p.z,
+      fx: -2 * (q.x * q.z + q.w * q.y),
+      fy: 1 - 2 * (q.x * q.x + q.y * q.y),
+      yawRate: b.body.angvel().y,
+      lean: b.lean,
+      steer: b.steer,
+      rawSteer: b.rawSteer,
+      pitch: Math.asin(Math.max(-1, Math.min(1, 2 * (q.w * q.x - q.y * q.z)))),
+      vertical: v.y,
+      tyres: b.wheelContacts(),
+      speed: Math.hypot(v.x, v.z),
+      script: b.scriptDriven,
+      boost: b.playerBoost,
+      gas: b.gasPedal,
+      pressures: b.pedalPressures,
+      brake: b.brake,
+    };
+    row.contacts = [];
+    for (let i = 0; i < b.body.numColliders(); i++)
+      g.sim.world.contactPairsWith(b.body.collider(i), (other) => {
+        if (!other.isSensor())
+          row.contacts.push(
+            g.terrainForProfiling()?.sources?.get(other.handle)?.modelName ??
+              g.fleet().carByBody(other.parent()?.handle)?.modelId ??
+              g.fleet().vehicleByBody(other.parent()?.handle)?.modelId ??
+              'body',
+          );
+      });
+  }
+  if (row.contacts) row.contacts = [...new Set(row.contacts)];
+  if (row.control) {
+    row.nearby = [];
+    const traffic = g.traffic();
+    for (const c of g.fleet().cars) {
+      if (c.disposed || !c.car.body.isEnabled()) continue;
+      const body = c.car.body,
+        p = body.translation(),
+        v = body.linvel(),
+        q = body.rotation();
+      const distance = Math.hypot(row.player.x - p.x, row.player.y + p.z);
+      if (distance > 16) continue;
+      const ai = g.scriptCars().missions.get(c);
+      const driver = traffic?.drivers.find((d) => d.car === c);
+      row.nearby.push({
+        id: c.modelId,
+        body: body.handle,
+        width: c.nativeBody.boundsMax.x,
+        length: Math.max(c.nativeBody.boundsMax.y, -c.nativeBody.boundsMin.y),
+        health: c.health,
+        wrecked: c.wrecked,
+        traffic: driver && {
+          seed: c.randomSeed,
+          avoids: driver.avoidCars,
+          stopped: driver.stopped,
+          elapsed: Math.floor(traffic.elapsed * 1000),
+          sinceProgress: Math.floor(traffic.elapsed * 1000) - driver.timeToStartMission,
+          lastRecovery: driver.lastRecovery,
+          temporary: driver.temp,
+          collisionAge: c.collisionAge,
+          obstruction: c.obstructingEntity?.modelId,
+        },
+        x: p.x,
+        y: -p.z,
+        vx: v.x,
+        vy: -v.z,
+        distance,
+        fx: -2 * (q.x * q.z + q.w * q.y),
+        fy: 1 - 2 * (q.x * q.x + q.y * q.y),
+        contact: !!b && c.hasBodyContact(b),
+        order: ai?.kind,
+        side: ai?.escort,
+        cruise: ai?.cruise,
+        temp: ai?.temp?.action,
+        leader: ai?.target === b,
+        block: ai?.blockedRider,
+        gas: c.gasPedal,
+        brake: c.brakePedal,
+        steer: c.steerAngle,
+      });
+    }
+  }
+  row.friends = [65, 66, 67].map(local).map((h) => (h > 1 && w.pedExists(h) ? w.pedPosition(h) : null));
+  if (t && row.control) row.convoy = row.friends.map((point, index) => {
+    if (!point) return null;
+    const handle = local(65 + index), vehicle = w.pedVehicle(handle);
+    const bike = vehicle > 0 && m.vehicles.entity(vehicle);
+    if (bike?.body) {
+      const order = g.scriptCars().missions.get(bike);
+      const contacts = new Set();
+      if (bike.body.isEnabled())
+        for (let i = 0; i < bike.body.numColliders(); i++)
+          g.sim.world.contactPairsWith(bike.body.collider(i), (other) => {
+            if (!other.isSensor()) contacts.add(g.terrainForProfiling()?.sources?.get(other.handle)?.modelName ??
+              g.fleet().carByBody(other.parent()?.handle)?.modelId ??
+              g.fleet().vehicleByBody(other.parent()?.handle)?.modelId ?? 'body');
+          });
+      return {
+        handle, vehicle, inRange: local(58 + index), enabled: bike.body.isEnabled(), frozen: bike.frozen,
+        contacts: [...contacts], sleeping: bike.body.isSleeping(), rotation: bike.body.rotation(),
+        bodyType: bike.body.bodyType(), autopilot: bike.autopilot?.native, jammed: order?.jammed,
+        waiting: order?.waitingForApproach, speedLimit: order?.cruise, brake: bike.brakePedal,
+        route: order?.route?.length, stopped: bike.stoppedForLight, task: w.scriptTaskStatus(handle, 0x05d1),
+        speed: bike.body.linvel(), position: bike.body.translation(), ghost: bike.scriptGhostRoad,
+        loaded: bike.groundCheck?.loaded, order: order?.kind, link: !!order?.link, goal: order?.goal,
+        gas: bike.gasPedal, temp: order?.temp?.action, wheels: bike.wheelContacts?.(),
+      };
+    }
+    return {handle, vehicle};
+  });
+  row.rider = row.convoy?.[2]?.position ? row.convoy[2] : undefined;
+  return row;
+}
+let route = outbound,
+  lastRide,
+  leg = 0,
+  stalledAt,
+  reverseUntil = 0,
+  reverseTurn,
+  pressed = -Infinity,
+  tap = -Infinity,
+  logged = -Infinity,
+  previous = '';
+try {
+  await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5331) + (mobile ? '/?touch=1' : '/'));
+  const play=page.getByRole('button', { name: 'Explore San Andreas', exact: true });
+  if (phone) await play.tap({ timeout: 90000 });
+  else await play.click({ timeout: 90000 });
+  if (watch) {
+    const log = dir + '/prologue.jsonl';
+    writeFileSync(log, '');
+    const until = Date.now() + 420000;
+    let last;
+    for (;;) {
+      if (Date.now() > until) throw Error('Prologue did not return control');
+      const row = await page.evaluate(() => {
+        const g = window.__game, m = g?.missionForProfiling();
+        if (!m) return;
+        const r = m.runtime, scene = r.game.cutscene;
+        const thread = r.active.find(({thread}) => thread.name === 'INTRO')?.thread;
+        return {
+          ms: g.gameTimeMs(), ip: thread?.ip, scene: scene.running ? scene.name : null,
+          sceneTime: scene.time, control: m.playerControl, ready: r.game.displayAreaName &&
+            g.sim.money === 350 && !!m.vehicles.entity(r.globals.getInt32(240, true))?.body.isEnabled(),
+          stage: r.globals.getInt32(448 * 4, true), passes: r.game.stats.get(147),
+          skipped: [...m.skipped.values()], faults: g.state().subsystemFaults, abandoned: m.gaveUp,
+        };
+      });
+      if (row) {
+        appendFileSync(log, JSON.stringify(row) + '\n');
+        if (row.scene !== last) {
+          console.log('Prologue', row.ms, row.scene, row.ip, row.stage, row.passes);
+          last = row.scene;
+        }
+        if (row.control && row.ready && !row.scene) break;
+      }
+      await page.waitForTimeout(200);
+    }
+  } else if (phone) {
+    await page.waitForFunction(
+      () => window.__game?.missionForProfiling()?.runtime.game.cutscene.running,
+      undefined,
+      { timeout: 90000 },
+    );
+    await phone.tap('Skip');
+  } else await skipPrologueScene(page, 'PROLOG1');
+  const info = await page.waitForFunction(
+    () => {
+      const g = window.__game,
+        m = g.missionForProfiling(),
+        r = m.runtime,
+        bike = r.globals.getInt32(240, true);
+      if (
+        m.playerControl &&
+        r.game.displayAreaName &&
+        g.sim.money === 350 &&
+        m.vehicles.entity(bike)?.body.isEnabled() &&
+        g.sim.player.grounded
+      )
+        return { bike, at: r.world.vehiclePosition(bike) };
+    },
+    undefined,
+    { timeout: 90000 },
+  );
+  const { bike, at } = await info.jsonValue();
+  console.log('Alley', bike, at);
+  if (process.argv.includes('--incidents')) {
+    const path = dir + '/incidents.jsonl';
+    writeFileSync(path, '');
+    await page.exposeFunction('recordRideIncident', event => appendFileSync(path, JSON.stringify(event) + '\n'));
+    await page.evaluate(async () => {
+      const g = window.__game, { WorldCar } = await import('/src/simulation/WorldCar.ts');
+      const stack = () => new Error().stack.split('\n').slice(2, 7).map(line => line.trim().split(' (')[0]);
+      // Rider exits may happen between two route samples, including on
+      // frames where neither vehicle damage nor player health changes.
+      const { WorldBike } = await import('/src/simulation/WorldBike.ts');
+      const leave = WorldBike.prototype.leave;
+      WorldBike.prototype.leave = function (...args) {
+        if (this.occupied) {
+          const contacts = new Set();
+          for (const [, other] of this.contactPairs()) {
+            const source = g.terrainForProfiling()?.sources?.get(other.handle);
+            contacts.add(source?.modelName ?? other.parent()?.handle ?? other.handle);
+          }
+          void window.recordRideIncident({
+            ms: g.gameTimeMs(), key: 'bikeExit', model: this.modelId, body: this.body.handle,
+            position: this.body.translation(), speed: this.body.linvel(), rotation: this.body.rotation(),
+            contacts: [...contacts], stack: stack(),
+          });
+        }
+        return leave.apply(this, args);
+      };
+      const wanted = g.police().law.native, update = wanted.updateWantedLevel;
+      wanted.updateWantedLevel = function (...args) {
+        const before = this.level, result = update.apply(this, args);
+        if (this.level !== before) void window.recordRideIncident({
+          ms: g.gameTimeMs(), before, level: this.level, chaos: this.chaos,
+          crimes: this.crimes.filter(Boolean), stack: stack(),
+        });
+        return result;
+      };
+      const register = wanted.registerCrime;
+      wanted.registerCrime = function (type, victim, ...args) {
+        const result = register.call(this, type, victim, ...args);
+        void window.recordRideIncident({ ms: g.gameTimeMs(), key: 'registerCrime', type, victim, stack: stack() });
+        return result;
+      };
+      const inverted = new WeakSet();
+      for (const key of ['collisionDamage', 'damage', 'blowUp', 'upsideDownDamage']) {
+        const original = WorldCar.prototype[key];
+        WorldCar.prototype[key] = function (...args) {
+          const before = this.health, wrecked = this.wrecked, burn = this.burnTimer;
+          const result = original.apply(this, args);
+          if (key === 'upsideDownDamage') {
+            if (before === this.health) inverted.delete(this);
+            else {
+              if (inverted.has(this) && !(before >= 250 && this.health < 250)) return result;
+              inverted.add(this);
+            }
+          }
+          if (before !== this.health || wrecked !== this.wrecked) {
+            const body = this.car.body, impact = key === 'collisionDamage' ? args[0] : undefined;
+            const other = impact?.other.parent();
+            void window.recordRideIncident({
+              ms: g.gameTimeMs(), key, model: this.modelId, seed: this.randomSeed, body: body.handle,
+              position: body.translation(), speed: body.linvel(), rotation: body.rotation(), before, after: this.health, burn,
+              wrecked: this.wrecked, intensity: impact?.intensity, other: other?.handle,
+              otherModel: other && g.fleet().vehicleByBody(other.handle)?.modelId, stack: stack(),
+            });
+          }
+          return result;
+        };
+      }
+    });
+  }
+  if (process.argv.includes('--health'))
+    await page.evaluate(() => {
+      const g = window.__game, sim = g.sim;
+      const damage = sim.damagePlayer;
+      window.rideDamage = [];
+      sim.damagePlayer = function (...args) {
+        const before = this.player.health;
+        const result = damage.apply(this, args);
+        window.rideDamage.push({
+          ms: g.gameTimeMs(), before, after: this.player.health,
+          head: this.headScriptName?.(), source: args[2]?.attackerHandle,
+          caller: new Error().stack.split('\n')[2]?.trim().split(' (')[0],
+        });
+        return result;
+      };
+    });
+  const approachLog = dir + '/approach.jsonl';
+  writeFileSync(approachLog, '');
+  const progress = setInterval(async () => {
+    const s = await page.evaluate(observe).catch(() => null);
+    if (!s) return;
+    appendFileSync(approachLog, JSON.stringify(s) + '\n');
+    if (s.damage?.length || s.wanted || Math.floor(s.ms / 1000) % 10 === 0)
+      console.log('Tutorial', s.ms, Math.round(s.player.x), Math.round(s.player.y), s.contacts, s.health, s.wanted);
+  }, 1000);
+  try {
+    if (phone && !full) await phone.house();
+    else {
+      let tutorial = phone;
+      if (phone && passTraffic) {
+        let stopped, backingUntil = 0, turn;
+        tutorial = { ...phone, async drive(keys, mounted) {
+          if (mounted && keys.length) {
+            const row = await page.evaluate(observe, true);
+            // The chase already backs out of obstacles. Use the same brake
+            // button in the tutorial if the rider pedals in place for 1.5 s.
+            if (row.ms >= backingUntil && keys.includes('KeyW') && row.ride?.speed < 0.5 && row.contacts.length) {
+              stopped ??= row.ms;
+              if (row.ms - stopped > 1500) {
+                backingUntil = row.ms + 1200;
+                turn = keys.includes('ArrowRight') ? 'ArrowLeft' : 'ArrowRight';
+                stopped = undefined;
+              }
+            } else stopped = undefined;
+            if (row.ms < backingUntil) {
+              keys.splice(0, keys.length, 'KeyS', turn);
+              appendFileSync(dir + '/passes.jsonl', JSON.stringify({ms:row.ms, keys}) + '\n');
+            } else steerClear(row, keys);
+          }
+          return phone.drive(keys, mounted);
+        } };
+      }
+      await rideTutorialToJohnsonHouse(page, bike, at, tutorial);
+    }
+  } finally {
+    clearInterval(progress);
+  }
+  console.log('House');
+  const deadline = Date.now() + (watch ? 900000 : 480000);
+  let stagedAt, awayAt, heldAt, heldPosition, returnedAt;
+  for (;;) {
+    const s = await page.evaluate(observe);
+    if (stageHold && s.ip === 7319 && s.ride && s.rider?.inRange && !awayAt && s.rider.position.x > 1050) {
+      awayAt = s.ms;
+      await drive([]);
+      await page.evaluate(() => {
+        const w = window.__game.missionForProfiling().runtime.world;
+        w.setVehicleCoordinates(w.pedVehicle(1), 1310, -1148, 23.5);
+      });
+    }
+    if (awayAt) {
+      appendFileSync(dir + '/trace.jsonl', JSON.stringify(s) + '\n');
+      if (!s.rider || s.ms - awayAt > 27000 || Date.now() > deadline) throw Error('Distance check unfinished');
+      const b = s.rider;
+      if (b.frozen && !heldAt) {
+        heldAt = s.ms;
+        heldPosition = b.position;
+        console.log('Held', heldAt, heldPosition);
+      }
+      if (heldAt && (!returnedAt || b.frozen)) {
+        if (!b.frozen || b.inRange || b.jammed || ['x', 'y', 'z'].some((axis) => b.position[axis] !== heldPosition[axis]))
+          throw Error('Held bike moved or entered jam recovery');
+        if (!returnedAt && s.ms - heldAt >= 10000) {
+          returnedAt = s.ms;
+          await page.evaluate(({x, z}) => {
+            const w = window.__game.missionForProfiling().runtime.world;
+            w.setVehicleCoordinates(w.pedVehicle(1), x + 60, -z, 23.5);
+          }, heldPosition);
+        }
+      }
+      if (returnedAt && b.inRange && !b.frozen && b.position.x > heldPosition.x + 10) {
+        console.log('Resumed', s.ms, b.position);
+        break;
+      }
+      await page.waitForTimeout(90);
+      continue;
+    }
+    if (stageGap && s.ip === 7319 && s.ride && s.rider && !stagedAt) {
+      stagedAt = s.ms;
+      leg = route.length - 1;
+      await page.evaluate(() => {
+        const w = window.__game.missionForProfiling().runtime.world;
+        w.setVehicleCoordinates(w.pedVehicle(1), 1644.773, -1051.334, 22.898);
+      });
+      await drive([]);
+      continue;
+    }
+    if (stagedAt && s.ms - stagedAt > 90000) throw Error('Companion did not reach the midpoint in 90 seconds');
+    if (stagedAt && s.ip === 9256) {
+      appendFileSync(dir + '/trace.jsonl', JSON.stringify({ ...s, leg, keys: [...held] }) + '\n');
+      console.log('Staged checkpoint', s.ms, s.ip, s.friends[2]);
+      break;
+    }
+    if (s.control && s.ip === 11567 && route !== home) {
+      route = home;
+      leg = 0;
+    }
+    const phase = [s.scene, s.control, route === home, leg, !!s.ride].join('/');
+    appendFileSync(dir + '/trace.jsonl', JSON.stringify({ ...s, leg, keys: [...held] }) + '\n');
+    if (phase !== previous || s.ms - logged >= 3000) {
+      console.log(
+        Math.round(s.ms),
+        s.ip,
+        phase,
+        Math.round(s.player.x),
+        Math.round(s.player.y),
+        s.health,
+        Math.round(s.ride?.speed ?? 0),
+        s.contacts?.join(','),
+        s.help,
+      );
+      previous = phase;
+      logged = s.ms;
+    }
+    if (s.control && s.passes === 1 && s.stage === 1 && s.ip == null) {
+      console.log('PASS');
+      if (ryder) await followToRyder(page,phone,dir);
+      break;
+    }
+    if (s.health <= 0 || s.ip == null || Date.now() > deadline) throw Error('Mission unfinished');
+    const keys = [];
+    const riding = s.control && !s.scene && s.ride && (s.ip === 7319 || s.ip === 11567);
+    if (!riding) {
+      stalledAt = undefined;
+      reverseUntil = 0;
+    }
+    if (s.scene || !s.control || s.ip < 7000 || (s.ip >= 13684 && s.ip !== 22211)) {
+      await drive([]);
+      if (!watch && s.scene && s.ms - pressed > 1000) {
+        pressed = s.ms;
+        if (phone) await phone.tap('Skip');
+        else await page.keyboard.press('Space', { delay: 150 });
+      }
+    } else if (!s.ride) {
+      if (s.target && !s.mount && !s.down) {
+        const dx = s.target.x - s.player.x,
+          dz = s.player.y - s.target.y;
+        if (Math.hypot(dx, dz) > 1.8) {
+          const angle = Math.atan2(
+            dx * Math.cos(s.yaw) - dz * Math.sin(s.yaw),
+            -dx * Math.sin(s.yaw) - dz * Math.cos(s.yaw),
+          );
+          keys.push(
+            ...[
+              ['KeyW'],
+              ['KeyW', 'KeyD'],
+              ['KeyD'],
+              ['KeyS', 'KeyD'],
+              ['KeyS'],
+              ['KeyS', 'KeyA'],
+              ['KeyA'],
+              ['KeyW', 'KeyA'],
+            ][(Math.round(angle / (Math.PI / 4)) + 8) % 8],
+          );
+        } else if (s.ms - pressed > 1300) {
+          await drive([]);
+          pressed = s.ms;
+          if (phone) await phone.tap('Enter');
+          else await page.keyboard.press('KeyF', { delay: 145 });
+        }
+      }
+    } else {
+      const { x, y, fx, fy, yawRate, speed } = s.ride;
+      while (leg < route.length - 1) {
+        // The fence exit is much narrower than the ordinary route tolerance.
+        // A bike that has already cleared it should continue down the street.
+        if (route === home && leg === 15) {
+          if (y > -1451 && Math.hypot(x - 1959, y + 1447) > 1.85) break;
+        } else if (
+          Math.hypot(route[leg][0] - x, route[leg][1] - y) >=
+          (route === outbound && [1, 4, 9].includes(leg)
+            ? 3.2
+            : route === home && (leg === 13 || leg === 14)
+              ? 2.8
+              : route === home && leg >= 8 && leg < 15
+                ? 4
+                : 7)
+        )
+          break;
+        leg++;
+      }
+      const [tx, ty] = route[leg],
+        // Look a short distance ahead on the long straight to stay in lane.
+        dx = route === outbound && leg === 3 ? Math.min(28, tx - x) : tx - x,
+        dy = ty - y,
+        distance = Math.hypot(dx, dy);
+      const angle = Math.atan2(fx * dy - fy * dx, fx * dx + fy * dy),
+        steer = angle - yawRate * 0.1;
+      const next = route[leg + 1],
+        turn = next
+          ? Math.abs(
+              Math.atan2(dx * (next[1] - ty) - dy * (next[0] - tx), dx * (next[0] - tx) + dy * (next[1] - ty)),
+            )
+          : Math.PI;
+      let pace =
+        Math.abs(angle) > 0.45 || (distance < 16 && turn > 0.65)
+          ? 7
+          : (route === outbound && leg < 3) || (route === home && leg >= 8 && leg <= 15)
+            ? 14
+            : route === outbound && leg === 3
+              ? 17
+              : 20;
+      // Optional comparison with a rider who matches a slower companion's
+      // pace instead of trying to pass through their rear wheel.
+      if (follow && lastRide && s.ms > lastRide.ms && s.ms - lastRide.ms < 500) {
+        s.friends.forEach((p, i) => {
+          const prev = lastRide.friends[i];
+          if (!p || !prev || Math.abs(p.z - s.player.z) > 2) return;
+          const ahead = (p.x - x) * fx + (p.y - y) * fy;
+          const offset = (p.y - y) * fx - (p.x - x) * fy;
+          if (ahead < 0 || ahead > 16 || Math.abs(offset) > 2) return;
+          const lead = ((p.x - prev.x) * fx + (p.y - prev.y) * fy) * 1000 / (s.ms - lastRide.ms);
+          if (lead > 2) pace = Math.min(pace, Math.max(3, lead + (ahead - 7) * 0.6));
+        });
+      }
+      lastRide = s;
+      // Build up speed rolling back into the bowl, then pedal straight
+      // up the opposite slope rather than braking on the approach.
+      const inBowl = route === home && leg >= 10 && leg <= 15 && s.player.z < 12.7;
+      if (inBowl && s.ms < reverseUntil && s.player.z < 10.2) reverseUntil = s.ms;
+      if (next || distance > (route === home ? 2.7 : 5)) {
+        if (steer > 0.1) keys.push('ArrowLeft');
+        else if (steer < -0.1) keys.push('ArrowRight');
+        if (inBowl || speed < pace) keys.push('KeyW');
+        else if (speed > pace + 2) keys.push('Space');
+      } else if (speed > 1) keys.push('Space');
+      if (keys.includes('KeyW') && s.ms - tap > 180) {
+        keys.push('ShiftLeft');
+        tap = s.ms;
+      }
+      // Any solid contact can block the rider, including poles and fences.
+      // Give a stopped escort time to yield. No special obstacle model names.
+      const waitingForCar = s.nearby?.some((car) => car.contact);
+      if (riding && s.ms >= reverseUntil && keys.includes('KeyW') && speed < 0.8 && s.contacts.length) {
+        stalledAt ??= s.ms;
+        if (s.ms - stalledAt > (waitingForCar ? 1800 : 900)) {
+          reverseUntil = s.ms + (inBowl ? 2300 : Math.min(2100, 1000 + Math.abs(angle) * 680));
+          reverseTurn = angle < 0 ? 'ArrowLeft' : 'ArrowRight';
+          stalledAt = undefined;
+        }
+      } else stalledAt = undefined;
+      if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(inBowl ? [] : [reverseTurn]));
+    }
+    if (passTraffic && riding) steerClear(s, keys);
+    const applied = await drive(keys, !!s.ride);
+    if (phone) {
+      held.clear();
+      if (applied !== false) for (const key of keys) if (key !== 'ShiftLeft') held.add(key);
+      await phone.capture(s, leg, route === home);
+    }
+    await page.waitForTimeout(90);
+  }
+  if (stageHold && !returnedAt) throw Error('Distance check never exercised a hold');
+  if (errors.length) throw Error(errors.join('\n'));
+} finally {
+  await page.screenshot({ path: dir + '/end.jpg' }).catch(() => {});
+  await browser.close();
+}

@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
-import {endStoryMission} from './freeRoam';
-test("Smoke boards his parked BMX on INTRO1's opening slope",async({page})=>{
+import {endStoryMission,stageGroveStreet} from './freeRoam';
+for(const knockdown of [false,true])test("Smoke boards his parked BMX on INTRO1's opening slope"+(knockdown?' after a knockdown':''),async({page})=>{
  test.setTimeout(150000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -26,6 +26,26 @@ test("Smoke boards his parked BMX on INTRO1's opening slope",async({page})=>{
   const w=(window as any).__game.missionForProfiling().runtime.world;
   w.givePedScriptedTask(ped,{kind:'enterCarAsDriver',vehicle:bike,time:-1},0x05cb);
  },made);
+ if(knockdown){
+  await page.waitForFunction(({ped})=>{
+   const m=(window as any).__game.missionForProfiling(),p=m.peds.entity(ped);
+   return p?.order?.kind==='enterCar'&&p.order.seek<29.7&&p.down===0;
+  },made,{timeout:10000});
+  await page.evaluate(({ped})=>{
+   const g=(window as any).__game,p=g.missionForProfiling().peds.entity(ped);
+   g.pedestrians().hit(p,-1,1,2,'ko_skid_front',1000);
+   if(!(p.down>0))throw Error('Knockdown did not start');
+  },made);
+  await page.waitForFunction(({ped})=>{
+   const p=(window as any).__game.missionForProfiling().peds.entity(ped);
+   return p?.down===0;
+  },made,{timeout:15000});
+  const recovered=await page.evaluate(({ped})=>{
+   const p=(window as any).__game.missionForProfiling().peds.entity(ped);
+   return {task:p.order?.kind,flee:p.flee};
+  },made);
+  expect(recovered).toEqual({task:'enterCar',flee:0});
+ }
  await expect.poll(()=>page.evaluate(({ped,bike})=>{
   const m=(window as any).__game.missionForProfiling(),p=m.runtime.world.vehiclePosition(bike);
   return {seated:m.runtime.world.pedVehicle(ped)===bike,near:Math.hypot(p.x-971.4,p.y+1110.5)<2};
@@ -175,4 +195,72 @@ test('seated targets skip a rider as soon as the bike leaves the world',async({p
  },{bike,rider});
  expect(result).toEqual({before:true,after:false,disposed:true});
  expect(staleBodies.filter(message=>message.includes('seatedPeds'))).toEqual([]);
+});
+
+test('an on-foot companion finds a free bike and resumes an unnamed drive task',async({page})=>{
+ test.setTimeout(100000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const actors=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {
+   player:m.vehicles.create(481,{x:2510,y:-1680,z:-100},270),
+   bike:m.vehicles.create(481,{x:2517,y:-1680,z:-100},90),
+   ped:m.peds.create(24,'SMOKE',{x:2512,y:-1681,z:g.sim.player.position.y}),
+  };
+ });
+ await page.waitForFunction(({player,bike,ped})=>{
+  const m=(window as any).__game.missionForProfiling(),seen=m.peds.entity(ped)?.vehicleScanner?.entities;
+  return [player,bike].every(h=>m.vehicles.entity(h)?.body.isEnabled()&&seen?.includes(m.vehicles.entity(h)));
+ },actors,{timeout:20000});
+ const start=await page.evaluate(({player,bike,ped})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  w.warpPedIntoCar(1,player);
+  const start=w.vehiclePosition(bike);
+  w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:start.x-45,y:start.y,z:start.z,speed:10,driveStyle:0,model:-1,drivingStyle:2},0x05d1);
+  return {order:m.peds.entity(ped)?.order?.vehicle,from:start.x,driver:w.pedVehicle(ped)};
+ },actors);
+ expect(start.order).toBe(actors.bike);
+ expect(start.driver).not.toBe(actors.bike);
+ await page.waitForFunction(({actors:{bike,ped},from})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world;
+  const goal=g.scriptCars().missions.get(m.vehicles.entity(bike))?.goal;
+  return w.pedVehicle(ped)===bike&&goal?.x===from-45&&w.vehiclePosition(bike).x<from-5;
+ },{actors,from:start.from},{timeout:25000});
+ expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1))).toBe(actors.player);
+});
+
+for(const occupied of [false,true])test(occupied?'an unnamed drive with no free seat continues on foot':'an unnamed destination survives loss of the last available driver seat',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await stageGroveStreet(page);
+ const actors=await page.evaluate(()=>{
+  const g=(window as any).__game,m=g.missionForProfiling();
+  return {bike:m.vehicles.create(481,{x:2510,y:-1680,z:-100},90),
+   ped:m.peds.create(24,'SMOKE',{x:2515,y:-1681,z:g.sim.player.position.y})};
+ });
+ await page.waitForFunction(({ped,bike})=>{
+  const m=(window as any).__game.missionForProfiling(),b=m.vehicles.entity(bike);
+  return b?.body.isEnabled()&&m.peds.entity(ped)?.vehicleScanner?.entities?.includes(b);
+ },actors);
+ const target=await page.evaluate(({ped,bike,occupied})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world;
+  if(occupied)w.warpPedIntoCar(1,bike);
+  w.givePedScriptedTask(ped,{kind:'carDriveToCoord',vehicle:-1,x:2501,y:-1673,z:13,speed:10,driveStyle:0,model:-1,drivingStyle:2},0x05d1);
+  const chosen=m.peds.entity(ped).order?.vehicle;
+  // Lose the seat between selection and boarding.
+  if(!occupied)w.warpPedIntoCar(1,bike);
+  return chosen;
+ },{...actors,occupied});
+ expect(target).toBe(occupied?undefined:actors.bike);
+ await expect.poll(()=>page.evaluate(({ped})=>{
+  const m=(window as any).__game.missionForProfiling(),order=m.peds.entity(ped)?.order;
+  return [order?.kind,order?.target?.x,order?.target?.z,order?.moveState];
+ },actors)).toEqual(['followNodeRoute',2501,1673,6]);
+ await page.waitForFunction(ped=>(window as any).__game.missionForProfiling().runtime.world.pedPosition(ped).x<2512,actors.ped,{timeout:15000});
+ expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1))).toBe(actors.bike);
 });

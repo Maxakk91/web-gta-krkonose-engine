@@ -93,7 +93,7 @@ const BROWSER_CONTROLS:Readonly<Record<string,string>>={VEHICLE_ENTER_EXIT:'F',P
  VEHICLE_RADIO_STATION_UP:'N',PED_FIREWEAPON:'LEFT MOUSE',PED_LOCK_TARGET:'RIGHT MOUSE',CAMERA_CHANGE_VIEW_ALL_SITUATIONS:'V',GROUP_CONTROL_FWD:'G',
  GROUP_CONTROL_BWD:'H',CONVERSATION_YES:'Y',CONVERSATION_NO:'N',TOGGLE_SUBMISSIONS:'2',GO_FORWARD:'W',GO_BACK:'S',GO_LEFT:'A',GO_RIGHT:'D',
  VEHICLE_ACCELERATE:'W',VEHICLE_BRAKE:'S',VEHICLE_STEERLEFT:'A',VEHICLE_STEERRIGHT:'D',VEHICLE_STEERUP:'UP',VEHICLE_STEERDOWN:'DOWN',
- VEHICLE_HANDBRAKE:'SPACE',VEHICLE_HORN:'H',VEHICLE_LOOKLEFT:'Q',VEHICLE_LOOKRIGHT:'E',PED_LOOKBEHIND:'MIDDLE MOUSE',
+ VEHICLE_FIREWEAPON:'CTRL',VEHICLE_FIREWEAPON_ALT:'CTRL',VEHICLE_HANDBRAKE:'SPACE',VEHICLE_HORN:'H',VEHICLE_LOOKLEFT:'Q',VEHICLE_LOOKRIGHT:'E',PED_LOOKBEHIND:'MIDDLE MOUSE',
  PED_SNIPER_ZOOM_IN:'PGUP',PED_SNIPER_ZOOM_OUT:'PGDN',PED_CYCLE_WEAPON_LEFT:'Q',PED_CYCLE_WEAPON_RIGHT:'E',
  VEHICLE_TURRETUP:'NUM 2',VEHICLE_TURRETDOWN:'NUM 8',VEHICLE_TURRETLEFT:'NUM 4',VEHICLE_TURRETRIGHT:'NUM 6',SNEAK_ABOUT:'ALT'};
 /** The same controls named by the touch controls' buttons (src/input/TouchControls.ts), the stick for the movement
@@ -149,13 +149,14 @@ const TOUCH_MENU:Readonly<Record<string,string>>={GO_FORWARD:'▲',GO_BACK:'▼'
 /** How the HUD's text names controls: by the keys, the touch buttons (the steering as the settings give it, a script
  * menu's own while one is up), or a game controller's buttons while one is played; flying, by an aircraft's buttons.
  * A touch screen whose keyboard is being played (`keys`, a tablet's) names the keys. */
-interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
+interface ControlNaming{touch:boolean;steering:'stick'|'arrows'|'tilt';flying:boolean;bicycle?:boolean;jetpack?:boolean;menu?:boolean;pad?:'playstation'|'xbox';keys?:boolean}
 let naming:ControlNaming={touch:false,steering:'stick',flying:false},controlNames=BROWSER_CONTROLS,touchNames=false;
 function rebuildControlNames(){
  const touch=naming.touch&&!naming.keys;
  touchNames=touch||!!naming.pad;
  controlNames=naming.pad?{...BROWSER_CONTROLS,...padControlNames(naming.pad,naming.flying)}
-  :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
+  :touch?{...BROWSER_CONTROLS,...TOUCH_CONTROLS,...TOUCH_STEERING[naming.steering],...naming.flying?TOUCH_FLYING:{},
+   ...naming.bicycle&&!naming.flying?{VEHICLE_FIREWEAPON_ALT:'BUNNY HOP'}:{},...naming.menu?TOUCH_MENU:{}}:BROWSER_CONTROLS;
 }
 /** Name the controls in HUD text by the touch buttons rather than the keys: the steering as the settings give it, and
  * the buttons an aircraft has while flying. Left out, the steering and the flying stay as they were; off, the keys
@@ -190,6 +191,12 @@ export function gxtHudText(text:string,preserveColours=false){
  const named:string[]=[];
  // CFont::ParseToken consumes closed numeric tokens too; unresolved placeholders have no glyph or state effect.
  let out=gxtControlKeyText(text,named).replace(/~[0-9][^~]*~/g,'').replace(/~n~/gi,'\n').replace(/~[a-z]~/gi,tag=>preserveColours&&/^~[rRgGbBpPsSwWyYhHl]~$/.test(tag)?tag:'');
+ // HELP27 refers to the bike's vertical axis. Keep its direction visible
+ // when the usual list of stick directions would collapse to just STICK.
+ if(controlNaming()==='touch'&&!naming.menu&&named.includes('VEHICLE_STEERUP')&&named.includes('VEHICLE_STEERDOWN')){
+  out=out.replace(/Push STICK UP and STICK DOWN,? to shift your weight on the bike\./,
+   naming.steering==='arrows'?'Slide up or down above the arrows to shift your weight.':'Push the STICK up or down to shift your weight.');
+ }
  if(touchNames){for(const [run,name] of DIRECTION_RUNS)out=out.replace(run,name);out=out.replace(...SNEAK_PHRASE);
   // Two controls one button stands for ("RADIO and RADIO", "FIRE or FIRE") are named once.
   out=out.replace(/(?<![A-Z0-9+−◀▶-]|[A-Z0-9+−◀▶-] )([A-Z][A-Z0-9 +−◀▶-]*[A-Z0-9+−◀▶])(?:,? (?:and|or) |\/)\1(?![A-Za-z0-9+−◀▶-]| [A-Z0-9+−◀▶-])/g,'$1');}

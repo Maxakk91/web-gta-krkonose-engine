@@ -15,11 +15,14 @@ test('a recruited homie boards, rides and climbs back out',async({page})=>{
   // This isolated scene has no SCM stat store; supply the recruit fixture's total respect.
   crowd.totalRespect=()=>400;
   const occupants=new VehicleOccupants(scene,base);
-  // A gang party takes its model from the gang roster, whose residents are the gangs the zone needs: the Families.
-  crowd.gangTurf=()=>({gang:1,strength:255});crowd.gangsNeeded=()=>1<<1;entry.crowd=crowd;
+  entry.crowd=crowd;
   const out:Record<string,unknown>={};
   try{
-   for(let i=0;i<300&&!crowd.snapshot().people.some((p:any)=>p.gang===1);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
+   // Supply a recruit beside the test car. A random pedestrian population can
+   // reach its cap without producing a single eligible member.
+   await crowd.catalogLoad;
+   if(!await crowd.spawnPassenger('fam1',{x:2486,y:12.55,z:1680},0,false,{health:100,gang:1}))
+    throw new Error(crowd.snapshot().error??'Recruit did not load');
    const tick=()=>{entry.stepPassengers(1/60);crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();occupants.update([...entry.passengerPoses()]);};
    for(let i=0;i<30;i++)tick();
    const mark=crowd.snapshot().people.find((p:any)=>p.gang===1);

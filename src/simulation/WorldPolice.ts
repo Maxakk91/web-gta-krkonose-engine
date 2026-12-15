@@ -1,3 +1,4 @@
+import {roadVehicleView,roadVehicles,type RoadVehicle} from './roadTraffic';
 import type {SetPieceCar} from './nativeSetPieces';
 import {nativeCarSeatPose} from '../vehicle/nativeSeatPosition';
 import {pedEnteredVehicleLeaveDelay} from './nativePedEnteredVehicle';
@@ -189,7 +190,7 @@ interface Unit {
  joinedAt?:number;
  aim?:{x:number;z:number};link?:TrafficLink;previousLink?:TrafficLink;route:TrafficLink[];routeAt:number;routeGoal?:{x:number;y:number;z:number};seconds:number;
  /** CAutoPilot lanes, CVehicle::m_nRandomSeed, and the ram mission's temporary turn or reverse. */
- lane?:number;nextLane?:number;cruiseNext?:TrafficLink;seed?:number;turn?:{dir:'left'|'right';until:number};reverseUntil?:number;
+ lane?:number;nextLane?:number;cruiseNext?:TrafficLink;turn?:{dir:'left'|'right';until:number};reverseUntil?:number;
  speedCode?:number;speedMult?:number;
  pedStop?:{action:'wait'|'brake';until:number};
  /** The cruising autopilot takes DRIVINGSTYLE_AVOID_CARS after resolving a head-on standoff. */
@@ -1049,13 +1050,12 @@ export class WorldPolice {
   // back-off), or the player stands in a no-police cull zone.
   const chaseOff=!this.law.level||this.law.native.backOff||!!this.noPoliceZone?.();
   const closeInZone=this.law.level>0&&!!this.playerCloseInZone?.();
-  let trafficViews:Map<WorldCar,TrafficDangerView&{vehicle:WorldCar}>|undefined;
+  let trafficViews:Map<RoadVehicle,TrafficDangerView&{vehicle:RoadVehicle}>|undefined;
   const sampleTraffic=()=>{
    if(trafficViews)return trafficViews;
    trafficViews=new Map();
-   for(const vehicle of this.fleet.cars){
-    if(vehicle.disposed)continue;
-    const view={...vehicle.dangerView(),vehicle};
+   for(const vehicle of roadVehicles(this.fleet)){
+    const view=roadVehicleView(vehicle);
     trafficViews.set(vehicle,view);this.roadStandoff.observe(vehicle,view.moveSpeed,signalMs);
    }
    return trafficViews;
@@ -1177,8 +1177,7 @@ export class WorldPolice {
    u.slowTimer=alreadyClose&&u.mission==='close'&&suspectBody&&playerStopped?Math.trunc(u.slowTimer+dt*50*1000/60)&0xffff:0;
    const upsideDown=!!qPlayer&&1-2*(qPlayer.x*qPlayer.x+qPlayer.z*qPlayer.z)<=-.9;
    // A Rhino's crew gets out only when its random seed is over 10000 (of 32768).
-   u.seed??=car.randomSeed;
-   const crewMayLeave=car.modelId!==432||u.seed>10000;
+   const crewMayLeave=car.modelId!==432||car.randomSeed>10000;
    if(car.lawEnforcer&&alreadyClose&&u.mission==='close'&&distance<=10&&crewMayLeave&&(!suspectBody||upsideDown||playerStopped&&u.slowTimer>2500)){
     this.orderPursuitCrewExit(u);
    }
@@ -1217,7 +1216,7 @@ export class WorldPolice {
    if(temporary)u.recovery=undefined;
    const clock=u.jam??=newCarAIJamState(signalMs),cruising=u.mission==='cruise';
    const recovery=carAIJam(clock,{now:signalMs,previousNow:previousMs,moveSpeed:state.moveSpeed,collisionAgeMs:car.collisionAge*1000,
-    seed:u.seed??car.randomSeed,style:cruising&&!u.avoidTraffic?0:2,createdBy:car.missionCar?2:1,
+    seed:car.randomSeed,style:cruising&&!u.avoidTraffic?0:2,createdBy:car.missionCar?2:1,
     shortRecoveryAllowed:cruise>0&&!u.blockStop,cruising,tempAction:temporary||!!u.recovery||!!u.pedStop||u.goForwardUntil!==undefined,
     bridgeStop:cruising&&nativeShouldStopForBridge(u.link?.navigation,u.cruiseNext?.navigation)});
    if(recovery){
@@ -1262,7 +1261,7 @@ export class WorldPolice {
     // at the player, at the set piece's cruise speed.
     pedals=steerHeadingForTarget(state,u.mission==='slowly1'&&u.goal?u.goal:goal,u.cruise,weave);
    }else if(u.mission==='forwardBack'||u.mission==='close'&&ram){
-    const intercept=ramPlayerCloseTarget({seed:u.seed,player:goal,car:{position:state.position,forward:f3,halfWidth:car.nativeBody.boundsMax.x,moveSpeed:state.moveSpeed},
+    const intercept=ramPlayerCloseTarget({seed:car.randomSeed,player:goal,car:{position:state.position,forward:f3,halfWidth:car.nativeBody.boundsMax.x,moveSpeed:state.moveSpeed},
      playerVehicle:ramTargetVehicle});
     if(u.mission==='close'&&intercept.turn&&!turn&&u.reverseUntil===undefined)u.turn={dir:intercept.turn,until:u.seconds+.25};
     pedals=steerHeadingForTarget(state,intercept.target,cruise,weave);
@@ -1348,7 +1347,7 @@ export class WorldPolice {
   }
  }
  /** SlowCarDownForCarsSectorList for a STOP_FOR_CARS patrol. */
- private cruiseTrafficSpeed(unit:Unit,curSpeed:number,views:ReadonlyMap<WorldCar,TrafficDangerView&{vehicle:WorldCar}>,now:number){
+ private cruiseTrafficSpeed(unit:Unit,curSpeed:number,views:ReadonlyMap<RoadVehicle,TrafficDangerView&{vehicle:RoadVehicle}>,now:number){
   const car=unit.car,own=views.get(car);
   if(!own)return curSpeed;
   return slowCarDownForCars(own,views.values(),curSpeed,curSpeed,(other,proximity,speed)=>{
