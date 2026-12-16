@@ -45,6 +45,9 @@ src/render/Renderer.ts	477	AST	33	3	313,392,404
 src/render/VehicleOccupants.ts	165	AST	39	0	-
 src/render/cameraLook.ts	46	AST	5	0	-
 src/render/cameraProjection.ts	29	AST	3	0	-
+src/render/nativeCarFrames.ts	26	AST	3	0	-
+src/render/nativeWheelAnimation.ts	36	AST	5	0	-
+src/render/nativeWheelRestPose.ts	15	AST	1	1	4-5
 src/simulation/BicycleEscort.ts	197	AST	9	0	-
 src/simulation/BikeApproach.ts	63	AST	4	0	-
 src/simulation/BikeMount.ts	256	AST	45	0	-
@@ -60,7 +63,7 @@ src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
 src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/WorldBike.ts	1636	AST	149	6	79,202,292-294,341-343,345-347,465-469
 src/simulation/WorldBoat.ts	548	AST	67	0	-
-src/simulation/WorldCar.ts	2076	AST	216	5	84,200-202,338-339,763-767,1025
+src/simulation/WorldCar.ts	2075	AST	216	5	84,200-202,338-339,763-767,1025
 src/simulation/WorldFleet.ts	1574	AST	276	1	1002
 src/simulation/WorldPedestrians.ts	8142	AST	835	25	457-458,570-572,590,595-596,611,642,662,887-888,895-896,1005-1006,1029,1541,1553,1782-1784,1805-1810,1838,3210-3213,3299-3304,4098-4104,5272,5422-5429,5749-5750,6555,7348,7952-7955
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
@@ -70,6 +73,7 @@ src/simulation/WorldTraffic.ts	1040	AST	118	7	40-41,83-85,125,471,561,934-937,95
 src/simulation/characterMovement.ts	192	AST	14	0	-
 src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
+src/simulation/installNativeCar.ts	339	AST	57	0	-
 src/simulation/introCheckpoint.ts	386	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	54	AST	7	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-

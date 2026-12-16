@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[The first ride profile](ride-profile.md) covers a vehicle upgrade lookup bug and wheels reappearing after detachment. The recorded ride went from 896 nodes searched per frame to zero on the measured Three.js search path. Both builds stayed near 30 FPS in desktop Chrome with touch emulation.
+
 [The barber recheck](barber-rendering.md) covers the first haircut, cancellation, the cutscene model and the stage 2 save. All 33 catalog choices have distinct combinations of textures and geometry. The hairstyles are procedural approximations.
 
 [The escort at a wall](escort-wall.md) replays the approach after a fall. The car and bike went from 26 and 25 ticks of contact to zero on both sides. A separate touch ride reached Ryder with 73.07 health after one fall.
@@ -12,11 +14,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,037 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,040 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `606ddb76` parsed 842 TypeScript files and inventoried two stylesheets, a total of 116,796 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 15 new files and 88 earlier files with changed measurements. A dash means no value. The scan counts 17,151 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `a12c9666` parsed 843 TypeScript files and inventoried two stylesheets, a total of 116,834 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 16 new files and 91 earlier files with changed measurements. A dash means no value. The scan counts 17,145 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

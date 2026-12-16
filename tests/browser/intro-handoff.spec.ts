@@ -8,8 +8,11 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
  test.skip(!scene&&process.env.SWEEP_FULL_PROLOGUE!=='1','set SWEEP_FULL_PROLOGUE=1 to play the full opening');
  test.setTimeout(scene==='PROLOG1'&&stagedPass||scene==='PROLOG3'&&keyboardTravel||!scene?480000:240000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');
- await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
+ // The staged retry fixture uses automatic saves. Play the uninterrupted
+ // prologue through the same explicit campaign menu as a fresh browser.
+ await page.goto(scene?'/':'/?campaign');
+ const buttons=scene?['Explore San Andreas']:['Start Game','New Game','Start new game'];
+ for(const name of buttons)await page.getByRole('button',{name,exact:true}).click({timeout:120000});
  if(scene){
   await skipPrologueScene(page,scene);
   // INTRO checks WAS_CUTSCENE_SKIPPED after CLEAR_CUTSCENE at both sites, then sets $5353 to 1.
