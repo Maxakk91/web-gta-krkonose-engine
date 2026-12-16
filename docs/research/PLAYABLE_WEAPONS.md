@@ -58,8 +58,9 @@ The [native PC task](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991
 fires the ped's active weapon. A sampled scripted motorcycle pillion uses
 the right-hand bone for the muzzle and the selected face of the bike for
 the collision origin. Other riders still use approximate window origins.
-Animation phase and burst timing remain approximate, and the port only
-tracks one weapon per scripted ped.
+[Passenger poses](gameplay-audit/passenger-and-escort.md) now hold at the
+aim frame between task events. Burst timing remains approximate and the
+port tracks one weapon per scripted ped.
 The [targeting and sight checks](https://github.com/pedrokilo/ReSA/blob/d9b2031e99aaaa4ba991c63fdaa2c3c2117bb2e7/source/game_sa/Tasks/TaskTypes/TaskSimpleGangDriveBy.cpp#L483-L572)
 use the rider's seat position and transform entity-relative offsets through
 the target's matrix. Weapon range is strict and separate from the abort

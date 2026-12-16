@@ -35,6 +35,8 @@ The [bike test](../../../tests/browser/bmx-cadence.spec.ts) used New Game, Skip 
 
 ## The chase still varies considerably
 
+The [next two rides](passenger-and-escort.md) reproduced an escort stall and tracked the passenger separately from the car.
+
 The continuous [touch run](../../../scripts/research/keyboard-ride.mjs) ran with the world scheduler at `8277a923`, before the parked-car adjustment. It used the normal buttons at 667 × 375, the known route and intentional Skip taps. The car was close for much of the first straight. Across the previous three rides and this one, the median separation was similar but the rider lost very different amounts of health.
 
 | Run | Time on straight in seconds | Median distance to model 412 in m | Samples under 4 m | Health lost |
