@@ -29,9 +29,18 @@ test('a phone skips a cutscene with the Skip button',async({page})=>{
  await expect(page.getByRole('button',{name:'Camera view',exact:true})).toBeVisible();
  // A scripted scene (SWITCH_WIDESCREEN on): no stick or buttons over the subtitles, and no Skip until the script sets
  // SKIP_CUTSCENE_START's label.
- // The skip label goes on one thread and comes off the same one (the active list may reorder in between).
+ // Use dedicated waiting threads (WAIT 60000, END). An arbitrary
+ // ambient thread can retire before the next label is installed.
+ const startHead=(name:string)=>page.evaluate(name=>{
+  const w=window as any,r=w.__game.missionForProfiling().runtime;
+  const t=r.start(0,[],{space:new Uint8Array([1,0,1,0x60,0xea,0,0,0x4e,0])}).thread;
+  t.name=name;
+  if(name==='LABEL')w.__skipThread=t;
+  return {head:r.headName,offered:r.offersSceneSkip};
+ },name);
+ await startHead('LABEL');
  const scene=(widescreen:boolean,skipLabel:number|undefined)=>page.evaluate(({widescreen,skipLabel})=>{const w=window as any,r=w.__game.missionForProfiling().runtime;
-  r.game.widescreenOn=widescreen;w.__skipThread??=r.active[0].thread;w.__skipThread.sceneSkipIp=skipLabel;},{widescreen,skipLabel});
+  r.game.widescreenOn=widescreen;w.__skipThread.sceneSkipIp=skipLabel;},{widescreen,skipLabel});
  await scene(true,undefined);
  await expect(controls).toHaveAttribute('data-mode','cutscene');await expect(page.locator('.touch-stick-zone')).toBeHidden();
  await expect(page.locator('.touch-buttons .touch-button:not([hidden])')).toHaveCount(0);
@@ -48,16 +57,22 @@ test('a phone skips a cutscene with the Skip button',async({page})=>{
   t.usesMissionCleanup=t.thisMustBeTheOnlyMissionRunning=false;
   t.name='CRASH1';
  },loop);
- const guards=(ready:number,used:number,name='CRASH1')=>page.evaluate(async({ready,used,name})=>{
+ const guards=(ready:number,used:number)=>page.evaluate(async({ready,used})=>{
   const t=(window as any).__pollSkip;
-  t.name=name;t.locals.setInt32(352*4,ready,true);t.locals.setInt32(354*4,used,true);
+  t.locals.setInt32(352*4,ready,true);t.locals.setInt32(354*4,used,true);
   for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);
- },{ready,used,name});
+ },{ready,used});
  await guards(0,0);await expect(skip).toBeHidden();
  await guards(1,1);await expect(skip).toBeHidden();
  await guards(1,0);await expect(skip).toBeVisible();
- await guards(1,0,'ZERO1');await expect(skip).toBeHidden();
- await guards(1,0);await skip.tap();
+ // The mobile exception checks the newest active script, while any
+ // thread can offer Skip. Ambient scripts may have started since CRASH1.
+ // Put a new waiting script at the head for each case.
+ expect(await startHead('ZERO1')).toEqual({head:'ZERO1',offered:true});
+ await expect(skip).toBeHidden();
+ expect(await startHead('NEWER')).toEqual({head:'NEWER',offered:true});
+ await expect(skip).toBeVisible();
+ await skip.tap();
  await page.waitForFunction(()=>(window as any).__pollSkip.terminated);
  expect(await page.evaluate(()=>(window as any).__pollSkip.locals.getInt32(354*4,true))).toBe(1);
  await expect(skip).toBeHidden();
