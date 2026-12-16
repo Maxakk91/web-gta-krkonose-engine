@@ -62,6 +62,29 @@ try{
    return update.call(this,force);
   };
  },bike);
+ // Count only work inside the driver lookups. Other consumers still
+ // need the complete vehicle sets to update traffic and draw the scene.
+ if(process.argv.includes('--fleet'))await page.evaluate(()=>{
+  const fleet=window.__game.fleet();
+  const counts=window.rideCounts??={};
+  for(const [name,key] of [['cars','occupied'],['bikes','occupiedBike'],['boats','occupiedBoat'],['planes','occupiedPlane']]){
+   const pool=fleet[name],iterate=pool[Symbol.iterator],read=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fleet),key).get;
+   const visits=name+'Visited',calls=name+'Lookups';
+   counts[visits]=counts[calls]=0;
+   let checking=false;
+   pool[Symbol.iterator]=function*(){
+    for(const vehicle of iterate.call(this)){
+     if(checking)counts[visits]++;
+     yield vehicle;
+    }
+   };
+   Object.defineProperty(fleet,key,{get(){
+    checking=true;
+    counts[calls]++;
+    try{return read.call(this);}finally{checking=false;}
+   }});
+  }
+ });
  const read=()=>page.evaluate(()=>{
   const g=window.__game,s=g.state();
   return {time:performance.now(),ms:g.gameTimeMs(),location:s.player.position,profile:s.frameProfile,

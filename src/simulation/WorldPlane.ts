@@ -1,3 +1,4 @@
+import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {aircraftGunDummy,planeGunPosition} from './nativePlaneGunPosition';
@@ -84,7 +85,7 @@ export function aircraftWeaponDamageScale(modelId:number,weapon:number){
  return weapon===16||weapon===19||weapon===20||weapon===51?1:Math.fround(.4);
 }
 
-export class WorldPlane {
+export class WorldPlane extends DrivableVehicle {
  inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[]);
  private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
@@ -173,7 +174,7 @@ export class WorldPlane {
  /** STATUS_PLAYER_REMOTE receives controls without making CJ an occupant. */
  remoteControlled=false;
  get controlled(){return this.occupied||this.remoteControlled;}
- occupied=false;gearUp=false;throttle=0;grounded=true;stall=false;airspeed=0;altitude=0;
+ gearUp=false;throttle=0;grounded=true;stall=false;airspeed=0;altitude=0;
  /** A player passenger does not own the aircraft's controls, AI or recorded playback. */
  playerPassengerSeat=0;
  get playersVehicle(){return this.occupied||this.playerPassengerSeat>0;}
@@ -392,6 +393,7 @@ export class WorldPlane {
   return nativeWheelContactBrightness(light[0],light[1],light[2],light[3],night);
  }
  constructor(private sim:Simulation,scene:Scene,readonly assets:Assets,position:{x:number;y:number;z:number},heading=0,colors?:NativeCarColors){
+  super();
   requireAsset(PLAYABLE_PLANES[assets.vehicle.id]&&assets.collision&&assets.flyingHandling&&!assets.missingTextures.length,'Unresolved aircraft resources.');
   this.movingComponent=new NativeMovingComponent(assets.vehicle.id);
   this.modelId=assets.vehicle.id;this.name=PLAYABLE_PLANES[this.modelId];

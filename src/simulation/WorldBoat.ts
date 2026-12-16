@@ -1,3 +1,4 @@
+import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
@@ -47,7 +48,7 @@ type Assets=Awaited<ReturnType<Awaited<ReturnType<typeof openStaticWorldVehicles
 /** Drivable hulls over WATER.DAT. Buoyancy, wake trail, spray, drive forces,
  * seated driver pose, engine audio speed and swim-push boarding follow the
  * reversed boat sources; entry clips arrive with the animation set. */
-export class WorldBoat {
+export class WorldBoat extends DrivableVehicle {
  inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[],material=>this.components?.opacity(material));
  private components?:ReturnType<typeof bindNativeBoatComponents>;
@@ -139,6 +140,7 @@ export class WorldBoat {
  private previous:{x:number;y:number;z:number};private previousRotation:RAPIER.Rotation;
  /** `colors`: CVehicleModelInfo::ChooseVehicleColour's paint for the hull's colour-coded materials, as for any vehicle. */
  constructor(private sim:Simulation,scene:Scene,readonly assets:Assets,position:{x:number;y:number;z:number},heading=0,colors?:NativeCarColors){
+  super();
   requireAsset(PLAYABLE_BOATS[assets.vehicle.id]&&assets.collision,'Unresolved boat resources.');
   const boat=readBoatHandling(assets.supplements).get(assets.vehicle.handling);
   requireAsset(boat,`Unresolved boat handling: ${assets.vehicle.handling}.`);
@@ -316,7 +318,7 @@ export class WorldBoat {
   {const q=this.body.rotation(),upZ=1-2*(q.x*q.x+q.z*q.z),move=Math.abs(this.gasPedal)>.05?1:speed;
    if(upZ>-.6&&this.onWater&&move>.05){const p=this.body.translation();addWakePoint(this.wake,{x:p.x,y:-p.z},Math.hypot(v.x,v.y,v.z)/50,this.occupied?31:this.missionCar?20:15);}}
  }
- occupied=false;throttle=0;steer=0;brake=false;waveVolume=0;
+ throttle=0;steer=0;brake=false;waveVolume=0;
  private playerPedals?:VehiclePedals;
  private playerBrakeFrames=0;
  get pedalPressures(){return this.playerPedals??splitThrottle(this.throttle);}

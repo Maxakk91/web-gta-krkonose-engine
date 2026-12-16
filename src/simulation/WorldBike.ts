@@ -1,3 +1,4 @@
+import {DrivableVehicle} from './VehiclePool';
 import {setVehicleRenderRange} from './vehicleVisibility';
 import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
@@ -106,7 +107,7 @@ function withinBikePhysicsRange(at:WorldPoint,focus:WorldPoint){
  * the tyre impulse, knock-off from the reversed force formula,
  * jumpon/getoff mount timing, bike drive-by
  * lean-fire and engine audio hooks. Pillion passengers share the rear seat. */
-export class WorldBike {
+export class WorldBike extends DrivableVehicle {
  inRenderRange=true;
  private readonly alphaBinding=bindClumpAlpha(()=>this.visual?.materialBindings??[]);
  private readonly clumpAlpha=new NativeClumpAlpha(this.alphaBinding);
@@ -203,7 +204,7 @@ export class WorldBike {
  health=1000;burnTimer=0;wrecked=false;
  /** Set by blowUp until the weapon system spawns its explosion. */
  pendingExplosion=false;
- occupied=false;throttle=0;steer=0;brake=false;message?:string;
+ throttle=0;steer=0;brake=false;message?:string;
  private playerPedals?:VehiclePedals;
  get pedalPressures(){return this.playerPedals??splitThrottle(this.throttle);}
  get brakeLightsActive(){return this.brakePedal>0&&!this.brake&&(this.occupied||!!WorldBike.hasDriverPed?.(this));}
@@ -389,6 +390,7 @@ export class WorldBike {
  /** The camera's squared distance this frame, which picks the bike's detail (as for cars). */
  setViewDistance(distanceSquared:number,generationMultiplier:number){return this.lod?.update(distanceSquared,generationMultiplier);}
  constructor(private sim:Simulation,scene:Scene,readonly assets:NativeBikeAssets,position:{x:number;y:number;z:number},heading=0,private readonly road?:RoadMaterials){
+  super();
   requireAsset(PLAYABLE_BIKES[assets.vehicle.id]&&assets.collision,'Unresolved bike resources.');
   requireAsset(assets.bike,`Unresolved bike handling: ${assets.vehicle.handling}.`);
   this.modelId=assets.vehicle.id;this.name=PLAYABLE_BIKES[this.modelId];

@@ -1,3 +1,4 @@
+import {DrivableVehicle} from './VehiclePool';
 import {applyScriptVehicleForce,type ScriptVehicleForceBasis} from './nativeScriptVehicleForce';
 import {nativeSeatPosition,nativeCarSeatPose} from '../vehicle/nativeSeatPosition';
 import {NativeClumpAlpha} from './nativeClumpAlpha';
@@ -120,7 +121,7 @@ const WRECKED_CONTROLS={steerAngle:0,gas:0,brake:.05,handbrake:true} as const;
 const FORCED_STOP_CONTROLS={steerAngle:0,gas:0,brake:1,handbrake:true} as const;
 /** How far under a surface a waiting car's underside may be and still be set on it when its collision comes in. */
 const WAITING_CAR_LIFT_LIMIT=1.5;
-export class WorldCar {
+export class WorldCar extends DrivableVehicle {
  readonly car:ReturnType<typeof installNativeCar>;
  readonly movingComponent:NativeMovingComponent;
  readonly swingingChassis?:NativeSwingingChassis;
@@ -306,7 +307,6 @@ export class WorldCar {
   /** STATUS_PLAYER_REMOTE takes input independently of the actual driver/passenger. */
   remoteControlled=false;
   get controlled(){return this.occupied||this.remoteControlled;}
-  occupied=false;
   trafficOrigin=false;
   partOfConvoy?:boolean;
   forcedRandomRouteSeed?:number;
@@ -419,6 +419,7 @@ export class WorldCar {
  private sourceOwner?:ReadonlyMap<number,{source:NativeCollisionSource}>;
  private readonly sources={get:(handle:number)=>this.sourceOwner?.get(handle)?.source};
  constructor(private sim:Simulation,scene:Scene,readonly assets:NativeCarAssets,position:{x:number;y:number;z:number},road:Awaited<ReturnType<typeof loadWorldRoadMaterials>>,heading=0,takeComponents?:TakeVehicleExtraSlots){
+  super();
   this.movingComponent=new NativeMovingComponent(assets.vehicle.id);
   this.modelId=assets.vehicle.id;this.name=assets.vehicle.id===492?'Greenwood':assets.vehicle.model;this.surfaces=road.records;
   if(assets.flyingHandling)this.hovercraftDrive={input:{accel:0,pitch:0,roll:0,rudder:0},propeller:0};

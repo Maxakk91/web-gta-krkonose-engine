@@ -1,3 +1,4 @@
+import {VehiclePool} from './VehiclePool';
 import {vehicleInsideFireSphere} from './nativeVehicleFire';
 import {chooseVehicleColors,carColorVariationCount,carPaintGrid,carPaintRgb} from '../assets/carColors';
 /** CVehicleModelInfo::ChooseVehicleColour for a boat or aircraft: the model's colour rotation picks the variation. */
@@ -100,7 +101,8 @@ export function pickRandomCar(pool:readonly number[],info:(modelId:number)=>Pick
  * day and night parked limits, a minute's wait after the player takes the car, regeneration once the car is gone)
  * and fitted with the record's door lock and alarm chances. */
 export class WorldFleet {
- readonly cars=new Set<WorldCar>();
+ private readonly carPool=new VehiclePool<WorldCar>();
+ readonly cars:Set<WorldCar>=this.carPool;
  keepConvoyVehicle?:(vehicle:WorldCar|WorldBike)=>boolean;
  /** CPlayerInfo::m_pRemoteVehicle, separate from every occupied getter. */
  remoteVehicle?:WorldCar|WorldPlane;
@@ -136,9 +138,12 @@ export class WorldFleet {
  raining?:()=>boolean;
  /** The player's own vehicle paint, which ChooseVehicleColour avoids repeating on a new car of the same model. */
  private playerColours(){const car=this.occupied;const indices=car?.assets.colourIndices;return car&&indices?{model:car.assets.vehicle.model,indices}:undefined;}
- readonly planes=new Set<WorldPlane>();
- readonly boats=new Set<WorldBoat>();
- readonly bikes=new Set<WorldBike>();
+ private readonly planePool=new VehiclePool<WorldPlane>();
+ readonly planes:Set<WorldPlane>=this.planePool;
+ private readonly boatPool=new VehiclePool<WorldBoat>();
+ readonly boats:Set<WorldBoat>=this.boatPool;
+ private readonly bikePool=new VehiclePool<WorldBike>();
+ readonly bikes:Set<WorldBike>=this.bikePool;
  /** The live members of the native vehicle pool, across all supported classes. */
  *nativeVehicles(){
   for(const vehicle of this.cars)if(!vehicle.disposed)yield{vehicle,automobile:true};
@@ -1191,7 +1196,7 @@ export class WorldFleet {
  removeTrafficCar(car:WorldCar){if(car.trafficOrigin&&this.cars.delete(car))car.dispose();}
  setGenerators(records:readonly WorldCarGenerator[]){this.records=records;}
   get entryPlane(){for(const plane of this.planes)if(plane.entryBusy)return plane;return undefined;}
-  get occupiedPlane(){for(const plane of this.planes)if(plane.occupied)return plane;return undefined;}
+  get occupiedPlane(){return this.planePool.occupied;}
   /** The nearest plane; `forEntry` passes over one a script took out of the player's consideration. */
   nearestPlane(forEntry=false){
     const occupied=this.occupiedPlane;
@@ -1210,7 +1215,7 @@ export class WorldFleet {
   this.installCustomPlate(assets,undefined,plateText);
   const plane=new WorldPlane(this.sim,this.scene,assets,{x,y:1000-groundDistance-assets.collision.bounds.min[2]+1,z},heading,rotatedColours(catalog,assets.vehicle.model));plane.waterLevel=this.waterLevel;this.planes.add(plane);return plane;
  }
-  get occupied(){for(const car of this.cars)if(car.occupied)return car;return undefined;}
+  get occupied(){return this.carPool.occupied;}
   /** The car a snapshot id names ('starter', a generator id or `traffic:<handle>`). */
   carById(id:string){for(const car of this.cars)if(`handle:${car.car.body.handle}`===id||(this.generated.get(car)??(car.trafficOrigin?`traffic:${car.car.body.handle}`:'starter'))===id)return car;return undefined;}
   nearest(){
@@ -1221,7 +1226,7 @@ export class WorldFleet {
     for(const car of this.cars){const d=car.distance();if(d<bestDist){bestDist=d;best=car;}}
     return best;
   }
-  get occupiedBoat(){for(const boat of this.boats)if(boat.occupied)return boat;return undefined;}
+  get occupiedBoat(){return this.boatPool.occupied;}
   /** The nearest boat; `forEntry` passes over one a script took out of the player's consideration. */
   nearestBoat(forEntry=false){
     const occupied=this.occupiedBoat;
@@ -1231,7 +1236,7 @@ export class WorldFleet {
     for(const boat of this.boats){if(forEntry&&boat.consideredByPlayer===false)continue;const d=boat.distance();if(d<bestDist){bestDist=d;best=boat;}}
     return best;
   }
-  get occupiedBike(){for(const bike of this.bikes)if(bike.occupied)return bike;return undefined;}
+  get occupiedBike(){return this.bikePool.occupied;}
   /** The nearest bike; `forEntry` passes over one a script took out of the player's consideration, and `skip` over
    * any other the caller cannot board (a script ped's saddle), so a free bike parked beside a ridden one is found. */
   nearestBike(forEntry=false,skip?:(bike:WorldBike)=>boolean){
