@@ -1115,6 +1115,10 @@ test('the escort stations beside, behind or ahead of the car it escorts',async()
  expect(at('left')).toEqual({x:-4,y:.25});expect(at('right')).toEqual({x:4,y:.25});
  expect(at('rear')).toEqual({x:0,y:-11.75});expect(at('front')).toEqual({x:0,y:12.25});
  expect(escortStation('left',{...target,right:{x:.5,y:0}},own)).toEqual({x:-2,y:.25});
+ // The first addition rounds to 2300.125 before the leader advances.
+ // Rounding the combined result instead would put it at exactly 2300.5.
+ const moving={...target,position:{x:2304.125,y:0},halfWidth:1.0001,moveSpeed:{x:.37518,y:0}};
+ expect(escortStation('left',moving,own).x).toBe(2300.500244140625);
 });
 
 test('a ram on the player closes in within the straight-line distance, and a block stops in front of a target car',()=>{
@@ -1277,15 +1281,15 @@ test('an escort catches up independently of cruise and brakes when the station f
   return (escort.raw.autopilot as NonNullable<WorldCar['autopilot']>).native;
  };
  // The controller caps catch-up at the leader's speed plus ten even when the cruise speed is one.
- expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
+ expect(pedals()).toMatchObject({gas:0,brake:Math.fround(.1),steerAngle:0,handbrake:false});
  expect(missions.mission(escort.car)).toBe('escort');
- escort.at.z=9;expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
+ escort.at.z=9;expect(pedals()).toMatchObject({gas:0,brake:Math.fround(.1),steerAngle:0,handbrake:false});
  escort.raw.car.body.linvel=()=>({x:0,y:0,z:-5});
  expect(pedals()).toMatchObject({gas:1,brake:0,steerAngle:0,handbrake:false});
  escort.at.z=-4;expect(pedals()?.gas).toBeCloseTo(.96);
  escort.raw.car.body.linvel=()=>({x:0,y:0,z:-20});
  expect(pedals()?.brake).toBeCloseTo(.42);
- escort.at.z=-8;expect(pedals()).toMatchObject({gas:0,brake:.1,steerAngle:0,handbrake:false});
+ escort.at.z=-8;expect(pedals()).toMatchObject({gas:0,brake:Math.fround(.1),steerAngle:0,handbrake:false});
  escort.at.z=-12;expect(pedals()).toMatchObject({gas:0,brake:1,steerAngle:0,handbrake:false});
 });
 

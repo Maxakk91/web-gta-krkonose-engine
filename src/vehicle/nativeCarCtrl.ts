@@ -26,9 +26,6 @@ type V2={x:number;y:number};
 const dot=(a:V2,b:V2)=>a.x*b.x+a.y*b.y;
 /** CGeneral::LimitRadianAngle. */
 export function limitRadianAngle(angle:number){while(angle>Math.PI)angle-=2*Math.PI;while(angle<=-Math.PI)angle+=2*Math.PI;return angle;}
-/** CGeneral::GetATanOfXY, as an angle comparable through limitRadianAngle. */
-const atanOf=(v:V2)=>Math.atan2(v.y,v.x);
-
 /** A navigation link as a car travels it: its point, its direction of travel (the link direction times the
  * travel sign), CCarPathLink::OneWayLaneOffset and the packed CCarPathLinkAddress. */
 export interface TravelLink {position:V2;forward:V2;laneOffset:number;navigationId:number}
@@ -59,8 +56,6 @@ function physicsPlanarLength(x:number,y:number){
  const f=Math.fround;
  return f(Math.sqrt(f(f(x*x)+f(y*y))));
 }
-/** CCarCtrl::FindMaxSteerAngle (0x427FE0 in SA, reversed). */
-export const findMaxSteerAngle=(moveSpeed:number)=>Math.min(.7,Math.max(.2,.9-moveSpeed));
 /** CCarCtrl::FindSpeedMultiplier. */
 export function findSpeedMultiplier(angleChange:number,minAngle:number,maxAngle:number,coef:number){
  const n=Math.max(0,Math.abs(limitRadianAngle(angleChange))-minAngle),d=maxAngle-minAngle;
@@ -188,6 +183,7 @@ const FOLLOW_PATH_PULL=Math.fround(.35);
 const PHYSICS_MAX_STEER=Math.fround(.7),PHYSICS_MIN_STEER=Math.fround(.2),PHYSICS_STEER_BASE=Math.fround(.9);
 const PHYSICS_HEADING_RANGE=Math.fround(Math.fround(MAX_ANGLE_FOR_SPEED_LIMITING)-Math.fround(MIN_ANGLE_FOR_SPEED_LIMITING));
 const PHYSICS_MAX_REDUCTION=Math.fround(1-Math.fround(MIN_LOWERING_SPEED_COEFFICIENT));
+/** CCarCtrl::FindMaxSteerAngle (0x427FE0 in SA, reversed). */
 export function physicsSteerLimit(speed:number){
  return speed>PHYSICS_MAX_STEER?PHYSICS_MIN_STEER:Math.min(PHYSICS_MAX_STEER,Math.fround(PHYSICS_STEER_BASE-speed));
 }
@@ -616,32 +612,42 @@ export function steerHeadingForTarget(car:{position:V2;forward:V2;forward3?:V3;m
  const handbrake=move>f(MIN_SPEED_TO_APPLY_HANDBRAKE)&&Math.abs(steer)>f(MIN_ANGLE_TO_APPLY_HANDBRAKE);
  const maxAngle=physicsSteerLimit(move),swerve=Math.min(maxAngle,Math.max(-maxAngle,steer));
  const speed=f(cruiseSpeed*cruiseHeadingMultiplier(angleToTarget,angleForward));
- const current=f(move*GAME_SPEED_TO_CARAI_SPEED),difference=f(speed-current);
+ return targetPedals(move,speed,swerve,handbrake,car.bicycle);
+}
+/** Heading and escort orders share the speed correction once each has
+ * computed its own target. Road cruise has a separate braking curve. */
+function targetPedals(move:number,desired:number,swerve:number,handbrake:boolean,bicycle=false):Pedals{
+ const f=Math.fround;
+ const current=f(move*GAME_SPEED_TO_CARAI_SPEED),difference=f(desired-current);
  if(difference<=0)return {swerve,accel:0,brake:Math.min(.5,f(difference/-20)),handbrake};
  const pedals:Pedals={swerve,accel:current<25?Math.min(1,f(difference/10)):1,brake:0,handbrake};
- if(car.bicycle&&difference>3)pedals.bmxPedalBurst=10;
+ if(bicycle&&difference>3)pedals.bmxPedalBurst=10;
  return pedals;
 }
 /** CCarCtrl::SteerAICarTowardsPointInEscort (iOS 0x10019cdc0). Control pedals against the moving station in CarAI speed units. */
 export function steerInEscort(car:FollowPathCar,station:V2,leaderForward:V2,leaderMoveSpeed:V3,weave?:SteeringHeading):Pedals{
- const forward=car.forward.x===0&&car.forward.y===0?{x:1,y:0}:car.forward;
- const gap={x:station.x-car.position.x,y:station.y-car.position.y};
- const ahead=dot(gap,forward),distance=Math.hypot(gap.x,gap.y);
- if(ahead<=.5&&distance<15)return {swerve:0,accel:0,brake:ahead< -3?1:.1,handbrake:false};
+ const f=Math.fround,x=f(car.position.x),y=f(car.position.y),sx=f(station.x),sy=f(station.y);
+ const dx=f(sx-x),dy=f(sy-y),distance=physicsPlanarLength(dx,dy);
+ const fx=f(car.forward3.x),fy=f(car.forward3.y),length=physicsPlanarLength(fx,fy);
+ const nx=length===0?1:f(fx/length),ny=length===0?0:f(fy/length);
+ const ahead=f(f(dx*nx)+f(dy*ny));
+ if(ahead<=.5&&distance<15)return {swerve:0,accel:0,brake:ahead< -3?1:f(.1),handbrake:false};
 
- const angleForward=atanOf(forward),angleToTarget=atanOf({x:gap.x+3*leaderForward.x,y:gap.y+3*leaderForward.y});
- const move=Math.hypot(car.moveSpeed.x,car.moveSpeed.y,car.moveSpeed.z),maxSteer=findMaxSteerAngle(move);
- const heading=limitRadianAngle((weave?.(angleToTarget,angleForward)??angleToTarget)-angleForward);
+ // Project the station before subtracting the car's position. The order
+ // matters on city streets where a float has less than millimetre precision.
+ const angleForward=nativeAtanOfXY(nx,ny);
+ const angleToTarget=nativeAtanOfXY(f(f(sx+f(3*f(leaderForward.x)))-x),f(f(sy+f(3*f(leaderForward.y)))-y));
+ const move=physicsMoveMagnitude(f(car.moveSpeed.x),f(car.moveSpeed.y),f(car.moveSpeed.z)),maxSteer=physicsSteerLimit(move);
+ const heading=nativeRadianDelta(weave?.(angleToTarget,angleForward)??angleToTarget,angleForward);
  const swerve=Math.max(-maxSteer,Math.min(maxSteer,heading));
  let desired=8;
  if(ahead>.5){
-  const leader=Math.hypot(leaderMoveSpeed.x,leaderMoveSpeed.y,leaderMoveSpeed.z)*GAME_SPEED_TO_CARAI_SPEED;
-  desired=distance>=15?300:Math.max(distance*3.5,leader+Math.min(ahead-.6,4));
-  desired=Math.min(desired,leader+10);
+  const leader=f(physicsMoveMagnitude(f(leaderMoveSpeed.x),f(leaderMoveSpeed.y),f(leaderMoveSpeed.z))*GAME_SPEED_TO_CARAI_SPEED);
+  const gain=Math.min(f(f(ahead-.5)-f(.1)),4);
+  desired=distance>=15?300:Math.max(f(distance*3.5),f(leader+gain));
+  desired=Math.min(desired,f(leader+10));
  }
- const current=move*GAME_SPEED_TO_CARAI_SPEED,difference=desired-current;
- if(difference<=0)return {swerve,accel:0,brake:Math.min(.5,-difference/20),handbrake:false};
- return {swerve,accel:current<25?Math.min(1,difference/10):1,brake:0,handbrake:false};
+ return targetPedals(move,desired,swerve,false);
 }
 /** MISSION_BLOCKPLAYER_CLOSE's target, SteerAICarWithPhysicsTryingToBlockTarget (re3; SA's own steering is unreversed):
  * the player's spot a CARAI second of his speed ahead, the speed capped at MAX_SPEED_TO_ACCOUNT_IN_INTERCEPTING (0.13 a

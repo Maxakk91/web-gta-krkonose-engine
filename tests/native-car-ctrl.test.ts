@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest';
 import {shouldPickNextRacingLink,steerRacingPath,type RacingLink} from '../src/vehicle/nativeRacingCarCtrl';
-import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,findMaxSteerAngle,findPathDirection,findSpeedMultiplier,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
+import {LANE_WIDTH,PATH_DIRECTION,RoadTrafficStandoff,physicsSteerLimit,findPathDirection,findSpeedMultiplier,forcedCarRouteRandom,initialLaneChangeCountdown,isThisAnAppropriateNode,laneChangeCountdown,lanePoint,nextLaneOnLink,oneWayLaneOffset,pickNextNodeRandomly,
  isRoadBarrierModel,ramPlayerCloseTarget,shouldPickNextNode,slowCarDownForBarriers,slowCarDownForCars,slowCarDownForOtherCar,slowCarDownForPeds,standoffApplies,steerFollowPath,steerHeadingForTarget,steerInEscort,weaveForTraffic,weaveObjectOffsets,testFrontBumperCrossing,testFrontCornersEnterRect,carAIJam,newCarAIJamState,tempActionPedals,makeWayForCarWithSiren,type NextCandidate,type TravelLink,type WeaveVehicle} from '../src/vehicle/nativeCarCtrl';
 
 // A road running north (+y) with its link at the origin.
@@ -13,6 +13,27 @@ test('an escort limits speed correction to half brake and can brake fully when i
  const steerTo=(station:{x:number;y:number})=>steerInEscort(escort,station,leader.forward,leader.moveSpeed);
  expect(steerTo(leader.position)).toMatchObject({accel:0,brake:.5,handbrake:false});
  expect(steerTo({x:3,y:-5})).toEqual({swerve:0,accel:0,brake:1,handbrake:false});
+});
+
+test('an escort recovering a station directly behind retains both native half-turn directions',()=>{
+ for(const x of [1,-1]){
+  const self=car(0,0,0,{x,y:0}),leader=car(-20*x,0,0,{x:-x,y:0});
+  const weave=(target:number,forward:number)=>weaveForTraffic(target,forward,
+   {position:{...self.position,z:0},moveSpeed:self.moveSpeed,halfWidth:1},{});
+  for(const adjust of [undefined,weave]){
+   const p=steerInEscort(self,leader.position,leader.forward,leader.moveSpeed,adjust);
+   expect(p.swerve).toBe(-x*Math.fround(.7));
+   expect(p.accel).toBe(Math.fround(.8));
+  }
+ }
+});
+
+test('an escort uses the station as placed in the world before testing the half-metre gap',()=>{
+ const self=car(2300,-1660,0,{x:1,y:0}),leader=car(2300,-1660,.3,{x:1,y:0});
+ // The smaller offset rounds to the boundary at this coordinate.
+ const at=(x:number)=>steerInEscort(self,{x,y:-1660},leader.forward,leader.moveSpeed);
+ expect(at(2300.50006)).toMatchObject({swerve:0,accel:0,brake:Math.fround(.1)});
+ expect(at(2300.50013)).toMatchObject({swerve:0,accel:1,brake:0});
 });
 
 test('racing steers through the bend and scales cruise by the turn and distance',()=>{
@@ -107,7 +128,7 @@ test('lanes sit to the right of travel: half a lane on two-way roads, spread abo
 });
 
 test('FindMaxSteerAngle, FindSpeedMultiplier and FindPathDirection',()=>{
- expect([0,.3,.8].map(findMaxSteerAngle)).toEqual([.7,.6000000000000001,.2]);
+ expect([0,.3,.8].map(v=>physicsSteerLimit(Math.fround(v)))).toEqual([Math.fround(.7),Math.fround(.9)-Math.fround(.3),Math.fround(.2)]);
  expect(findSpeedMultiplier(.3,.4,1.2,.4)).toBe(1);
  expect(findSpeedMultiplier(.8,.4,1.2,.4)).toBeCloseTo(.7);
  expect(findSpeedMultiplier(2,.4,1.2,.4)).toBe(.4);

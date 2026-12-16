@@ -112,9 +112,15 @@ export function escortStation(side:EscortSide,target:{position:{x:number;y:numbe
  moveSpeed:{x:number;y:number};halfWidth:number;halfLength:number},own:{halfWidth:number;halfLength:number}){
  const lateral=side==='left'||side==='right';
  const direction=lateral?target.right:target.forward;
- const gap=lateral?target.halfWidth+own.halfWidth+2:target.halfLength+own.halfLength+7;
+ const f=Math.fround;
+ const gap=lateral?f(f(f(target.halfWidth)+f(own.halfWidth))+2):f(f(f(target.halfLength)+f(own.halfLength))+7);
  const offset=(side==='left'||side==='rear')?-gap:gap;
- return {x:target.position.x+direction.x*offset+target.moveSpeed.x,y:target.position.y+direction.y*offset+target.moveSpeed.y};
+ // Multiply by the matrix, add the world origin, then advance with the
+ // target's speed. Each addition rounds separately on the mobile build.
+ return {
+  x:f(f(f(target.position.x)+f(f(direction.x)*offset))+f(target.moveSpeed.x)),
+  y:f(f(f(target.position.y)+f(f(direction.y)*offset))+f(target.moveSpeed.y)),
+ };
 }
 interface PursuitVehicle extends ScriptVehicleBody {
  readonly modelId?:number;readonly gasPedal?:number;
