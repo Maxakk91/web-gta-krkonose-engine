@@ -553,14 +553,14 @@ export class WorldFleet {
  private cleared=new Set<string>();
  /** CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter: the start window lets nearby generators fill at once. */
  private closeCounter=GENERATE_EVEN_IF_CLOSE_FRAMES;
- /** The start window's frames, counted down once a frame (CTheCarGenerators::Process), not per 500 ms update. */
- /** A game frame: the start window's count, and CPlayerPed::ProcessControl's RegisterVehicleOfInterest for the
-  * vehicle he is in (`passengerOf`, the car he rides in as a passenger) with CCarCtrl::PruneVehiclesOfInterest. */
- tickFrame(frame=0,timeMs=0,passengerOf?:WorldCar|WorldPlane|WorldBike){
-  if(this.closeCounter>0)this.closeCounter--;
+ /** Vehicle interest persists through a film. CTheCarGenerators::Process
+  * skips the film and counts down the nearby window only after processing. */
+ tickFrame(frame=0,timeMs=0,passengerOf?:WorldCar|WorldPlane|WorldBike,cutscene=false){
   const ridden=this.occupied??this.occupiedBike??this.occupiedBoat??this.occupiedPlane??passengerOf;
   if(ridden)this.vehiclesOfInterest.register(ridden,timeMs);
   this.vehiclesOfInterest.prune(timeMs,frame,this.sim.player.position.y);
+  this.update(timeMs,cutscene);
+  if(!cutscene&&this.closeCounter>0)this.closeCounter--;
  }
  /** The model a random-model generator picked (saved as -actualModelId), kept until the player takes its car, and the
   * colours its first car got (m_nPrimaryColor and m_nSecondaryColor, from -1). */
@@ -1310,8 +1310,11 @@ export class WorldFleet {
  outside:()=>boolean=()=>true;
  /** TheCamera.IsSphereVisible for a boat generator's origin (browser coordinates), for the 240-unit visible range. */
  sphereVisible?:(x:number,y:number,z:number)=>boolean;
- update(now:number){
-  if(this.disposed||now<this.nextCheck)return;this.nextCheck=now+GENERATOR_PROCESS_MS;
+ update(now:number,cutscene=false){
+  if(this.disposed||now<this.nextCheck)return;
+  // Game timestamps are whole milliseconds. Four 30 Hz frames span
+  // 133 or 134 ms. Requiring 133.33 ms sometimes skipped the fourth.
+  this.nextCheck=now+Math.floor(GENERATOR_PROCESS_MS);
   const focus=this.sim.worldFocus,distanceToFocus=(vehicle:{car:{body:Pick<RAPIER.RigidBody,'translation'>}})=>{const p=vehicle.car.body.translation();return Math.hypot(p.x-focus.x,p.y-focus.y,p.z-focus.z);};
   // Keep the occupied car and starter. Released native cars retire outside the
   // loaded neighborhood; a generator is used once per browser session.
@@ -1347,6 +1350,9 @@ export class WorldFleet {
   for(const plane of [...this.planes])if(!plane.occupied&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
   for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generatedOther.delete(boat);}
   for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generatedOther.delete(bike);}
+  if(!cutscene)this.processGenerators(now);
+ }
+ private processGenerators(now:number){
   if(!this.catalog)return;
   // CCarGenerator::Process: generators under 950 work while the player is outside, those at 950 or higher (the
   // interiors) while he is inside.

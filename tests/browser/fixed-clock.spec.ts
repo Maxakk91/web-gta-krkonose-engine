@@ -207,3 +207,51 @@ test('reading the map does not age a street pedestrian or advance population tim
   expect.soft(offsets.every(offset=>offset===0)).toBe(true);
  }
 });
+
+test('the opening film preserves the nearby parked car window and parked cars check every fourth frame',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.missionForProfiling()?.runtime.game.cutscene.running&&!!g.fleet()?.catalog;
+ });
+ const opening=await page.evaluate(()=>{
+  const g=(window as any).__game,fleet=g.fleet();
+  // A teleport reopens the 20-frame window even while a film is running.
+  fleet.generateEvenIfClose();
+  const process=fleet.processGenerators;
+  fleet.filmChecks=0;
+  fleet.processGenerators=function(ms:number){this.filmChecks++;return process.call(this,ms);};
+  return {start:g.gameFrame(),window:fleet.closeCounter};
+ });
+ await page.waitForFunction(start=>(window as any).__game.gameFrame()>=start+24,opening.start);
+ const film=await page.evaluate(()=>{
+  const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
+  return {running:game.cutscene.running,processing:game.playerInfo.cutsceneProcessing,window:g.fleet().closeCounter,checks:g.fleet().filmChecks};
+ });
+ await page.keyboard.press('Space',{delay:150});
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g?.missionForProfiling()?.playerControl&&g.sim.money===350&&g.sim.player.grounded;
+ });
+ const ticks=await page.evaluate(async()=>{
+  const g=(window as any).__game,fleet=g.fleet(),process=fleet.processGenerators,frames:number[]=[];
+  fleet.processGenerators=function(ms:number){
+   frames.push(g.gameFrame());
+   return process.call(this,ms);
+  };
+  try{
+   const start=g.gameFrame();
+   while(g.gameFrame()<start+30)await new Promise(requestAnimationFrame);
+   return frames;
+  }finally{fleet.processGenerators=process;}
+ });
+ console.log('Generator frames',JSON.stringify({opening,film,ticks}));
+ expect(film.running).toBe(true);
+ expect(opening.window).toBe(20);
+ expect.soft(film.window).toBe(20);
+ expect.soft(film.checks).toBe(0);
+ expect(ticks.length).toBeGreaterThanOrEqual(7);
+ expect(ticks.slice(1).map((f,i)=>f-ticks[i])).toEqual(Array(ticks.length-1).fill(4));
+});

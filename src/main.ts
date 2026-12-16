@@ -5369,8 +5369,8 @@ async function boot() {
     checkForbiddenTerritory(frame);
     if((frame&255)===56&&!game?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
     guard('fleet.update',()=>{
-      fleet?.tickFrame(frame,now,playerPassenger?.car);
-      fleet?.update(now);
+      const cutscene=!!(game?.playerInfo.cutsceneProcessing||game?.cutscene.running||cutscenes?.running);
+      fleet?.tickFrame(frame,now,playerPassenger?.car,cutscene);
     });
     const c=render.camera.position,p=sim.player.position;
     // CWaterLevel::PreRenderWater finds the nearest water every 32nd frame in outside areas.
