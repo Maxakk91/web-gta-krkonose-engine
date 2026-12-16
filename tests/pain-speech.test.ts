@@ -118,3 +118,30 @@ describe('CJ’s pain',()=>{
   engine.playerPain('high');expect(engine.painCries).toBe(1);
  });
 });
+
+test('script pain requests return the phrase offset and only accepted lines start their own timer',async()=>{
+ const loader=new NativeBankLoader({version:1,packageSha256:'',banks:[]},async()=>new Uint8Array());
+ const asked:number[][]=[];
+ loader.otherSound=async(bank,sound)=>{
+  asked.push([bank,sound]);
+  return {samples:new Float32Array(100),sampleRate:22050,headroom:0,loopStart:-1};
+ };
+ const engine=new NativeAudioEngine(loader,undefined,()=>.999),position={x:1,y:2,z:3};
+ const say=(context:number)=>engine.scriptSpeechContext(context,position,undefined,PAIN_VOICE_CARL);
+ expect(say(353)).toBe(9);
+ expect(say(354)).toBe(-1); // slot still loading
+ await new Promise(r=>setTimeout(r,0));
+ expect(engine.pedSpeechPlaying()).toBe(true);
+ expect(asked).toEqual([[144,143]]);
+ engine.stopPedSpeech();
+ expect(say(353)).toBe(-1); // this context is still cooling down
+ expect(say(354)).toBe(11);
+ engine.stopPedSpeech();
+ expect(say(355)).toBe(6);
+ expect(asked).toEqual([[144,143],[144,155],[144,162]]);
+ expect(engine.scriptSpeechContext(353,position,{},PAIN_VOICE_FEMALE)).toBe(-1);
+ expect(say(42)).toBe(-1);
+ expect(engine.scriptSpeechContext(345,position,{},PAIN_VOICE_FEMALE)).toBe(32);
+ await new Promise(r=>setTimeout(r,0));
+ expect(loader.isSoundLoaded(146,68,22)).toBe(true);
+});

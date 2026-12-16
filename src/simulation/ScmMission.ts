@@ -567,6 +567,7 @@ export interface ScmMissionWorld {
  /** An omitted speaker denotes the player. Mission audio plays on separate channels. */
  stopPedSpeech?(ped?:object):void;
  pedSpeechPlaying?(ped?:object):boolean;
+ sayPedContext?(phrase:number,position:{x:number;y:number;z:number},ped:object|undefined,forceAudible:boolean,frontEnd:boolean):number;
  hideScriptPedWeapon(ped:unknown,hidden:boolean):void;
  /** CExplosion::AddExplosion at a point in the script's own coordinates; `sound` false for ADD_EXPLOSION_NO_SOUND. */
  addExplosion(position:{x:number;y:number;z:number},type:number,options?:{sound?:boolean}):void;
@@ -2035,10 +2036,8 @@ export class ScmMission {
    enableEntryExitPlayerGroupWarping:(x,y,radius,on)=>{this.world.setEntryExitGroupWarping?.(x,y,radius,on);},
    // CInteriorManager_c::ActivatePeds is separate from the one-shot entry/exit population fill.
    activateInteriorPeds:on=>{this.runtime.game.interiorPedsActive=on;},
-   // CPed::Say: the speech banks and CAEPedSpeechAudioEntity's contexts are not ported, so nothing is said and the
-   // sound comes back as -1.
-   pedSayContext:handle=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);return -1;},
-   pedSayContextImportant:handle=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);return -1;},
+   pedSayContext:(handle,phrase)=>this.sayContext(handle,phrase),
+   pedSayContextImportant:(handle,phrase,override,force,front)=>this.sayContext(handle,phrase,override,force,front),
    // AddScriptSayEvent plays the line from the scripted speech banks (GetSoundAndBankIDsForScriptedSpeech), which are
    // in AUDIO/SFX and not published: the casino's dealers deal on without their lines.
    pedSayScript:handle=>{if(handle!==PLAYER_PED_HANDLE)this.livePed(handle);},
@@ -5773,6 +5772,13 @@ export class ScmMission {
   if(!disabled)gate.delete(handle);
   else if(!gate.has(handle))gate.set(handle,!!this.runtime.currentThread?.usesMissionCleanup);
   if(stop)this.world.stopPedSpeech?.(ped);
+ }
+ private sayContext(handle:number,phrase:number,override=false,forceAudible=false,frontEnd=false){
+  const ped=handle===PLAYER_PED_HANDLE?undefined:this.livePed(handle);
+  // Override silence only bypasses the ordinary per-ped mute.
+  if(this.globalMute||this.scriptedMute.has(handle)||!override&&this.regularMute.has(handle))return -1;
+  const position=ped?this.ridingIn(handle)??this.peds.positionOf(handle):this.world.playerPed().position;
+  return this.world.sayPedContext?.(phrase,position,ped,forceAudible,frontEnd)??-1;
  }
  pedSpeechAllowed(ped?:object){
   if(this.globalMute)return false;

@@ -17,7 +17,7 @@ import {NativeWeatherAudio,type NativeWeatherAudioInput} from './NativeWeatherAu
 import {VEHICLE_AUDIO_SETTINGS} from './vehicleAudioSettings';
 import {RADIO_STATIONS,speechSample,radioBedParams,type RadioStation,type SpeechEvent} from './radioSpeech';
 import {NativeTwinLoopSound} from './NativeTwinLoopSound';
-import {PAIN_CONTEXTS,PAIN_VOICE_CARL,painSound,type PainContext} from './painSpeech';
+import {PAIN_CONTEXTS,PAIN_VOICE_CARL,SCRIPT_PAIN_CONTEXTS,painRange,painSound,type PainContext} from './painSpeech';
 import {AE_CRIME_COMMITTED,NativePoliceScanner,type ScannerCrimeScene} from './NativePoliceScanner';
 import type {AudioRandom} from './nativeAudioUtility';
 import {NativeRadioTrackManager,type RadioTrackHardware,type RadioWorld} from './NativeRadioTrackManager';
@@ -33,6 +33,8 @@ const PAIN_SPEECH_SLOTS=6;
 /** Separate ownership keeps a speech stop from cancelling the same character's footsteps. */
 class SpeechVoice {
  next=0;
+ // CAEPedSpeechAudioEntity::GetNextPlayTimeRef indexes pain by speaker and context.
+ readonly painNext=new Map<PainContext,number>();
  // One-shot vocals retain their initial position.
  updateParameters(){}
 }
@@ -330,23 +332,33 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
  private readonly painUtterances:(PainUtterance|undefined)[]=Array.from({length:PAIN_SPEECH_SLOTS});
  /** Play the requested PAIN_A clip when it reaches its speech slot. Other comments use the shared vocal bank. */
  speech(event:SpeechEvent,position:NativeVec,seed=0,speaker:SpeechVoice=this.playerVoice,voice?:{voice:number;context:PainContext}){
-  const repeat=event==='pain'&&voice?PAIN_CONTEXTS[voice.context].repeatMs:SPEECH_REPEAT_MS[event];
-  const next=this.timeMs+repeat+1+Math.floor(this.random()*1000);
+  if(event==='pain'&&voice)return this.sayPain(speaker,position,voice.voice,voice.context,seed);
+  const next=this.timeMs+SPEECH_REPEAT_MS[event]+1+Math.floor(this.random()*1000);
   if(event==='pain'){if(this.timeMs<speaker.next)return;speaker.next=next;}
   else{if(this.timeMs<(this.speechNext.get(event)??0))return;this.speechNext.set(event,next);}
-  if(event==='pain'&&voice){
-   const pick=painSound(voice.context,voice.voice,this.random);
-   if(pick){
-    this.queuePainSpeech(pick,voice.voice,voice.context,position,seed,speaker);return;
-   }
-  }
   this.playSpeechFallback(event,position,seed,speaker);
+ }
+ /** GetSoundAndBankIDs returns the phrase offset within the context, not the bank's absolute sample ID. */
+ scriptSpeechContext(id:number,position:NativeVec,key:object|undefined,voice:number,forceAudible=false,frontEnd=false){
+  const context=SCRIPT_PAIN_CONTEXTS[id];
+  if(!context)return -1;
+  const speaker=key===undefined?this.playerVoice:this.pedAudio(key,position).voice;
+  return this.sayPain(speaker,position,voice,context,0,forceAudible,frontEnd);
+ }
+ private sayPain(speaker:SpeechVoice,position:NativeVec,voice:number,context:PainContext,seed:number,forceAudible=false,frontEnd=false){
+  if(this.timeMs<(speaker.painNext.get(context)??0))return -1;
+  const range=painRange(context,voice);
+  if(!range)return -1;
+  const pick=painSound(context,voice,this.random)!;
+  if(!this.queuePainSpeech(pick,voice,context,position,seed,speaker,forceAudible,frontEnd))return -1;
+  speaker.painNext.set(context,this.timeMs+PAIN_CONTEXTS[context].repeatMs+1+Math.floor(this.random()*1000));
+  return pick.sound-range[0];
  }
  private playSpeechFallback(event:SpeechEvent,position:NativeVec,seed:number,speaker:SpeechVoice){
   const s=speechSample(event,seed);
   if(this.bank.isSoundBankLoaded(BANK.weapons,SLOT.weaponGen))this.manager.playSound({entity:speaker,slot:SLOT.weaponGen,sound:s.sample,position,volume:this.defaultVolume(AE_SPEECH_PED),rollOff:this.playerInVehicle?3:2,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
  }
- private queuePainSpeech(pick:{bank:number;sound:number},preferred:number,context:PainContext,position:NativeVec,seed:number,speaker:SpeechVoice){
+ private queuePainSpeech(pick:{bank:number;sound:number},preferred:number,context:PainContext,position:NativeVec,seed:number,speaker:SpeechVoice,forceAudible:boolean,frontEnd:boolean){
   const occupied=(index:number)=>{
    const request=this.painUtterances[index];
    return request&&(!request.sound||request.sound.inUse&&!request.sound.requestedStop&&request.sound.entity===request.speaker&&request.sound.slot===SLOT.speechFirst+index);
@@ -356,17 +368,19 @@ export class NativeAudioEngine implements NativeVehicleAudioContext {
   const index=!occupied(preferred)?preferred:preferred===PAIN_VOICE_CARL?-1:this.painUtterances.findIndex((_,i)=>i>0&&!occupied(i));
   if(index<0)return;
   const slot=SLOT.speechFirst+index,request:PainUtterance={speaker};
-  const volume=this.defaultVolume(AE_SPEECH_PED)+(PAIN_CONTEXTS[context].volume??0),rollOff=this.playerInVehicle?3:2;
+  const volume=forceAudible||frontEnd?3:this.defaultVolume(AE_SPEECH_PED)+(PAIN_CONTEXTS[context].volume??0),rollOff=frontEnd?1:this.playerInVehicle?3:2;
   this.painUtterances[index]=request;
   const loaded=(ok:boolean)=>{
    if(this.painUtterances[index]!==request)return;
-   if(ok)request.sound=this.manager.playSound({entity:speaker,slot,sound:pick.sound,position,volume,rollOff,speed:1,flags:SOUND.requestUpdates|SOUND.uncancellable});
+   if(ok)request.sound=this.manager.playSound({entity:speaker,slot,sound:pick.sound,position:frontEnd?{x:0,y:1,z:0}:position,volume,rollOff,speed:1,
+    flags:SOUND.requestUpdates|SOUND.uncancellable|(frontEnd?SOUND.frontEnd:0)});
    else this.playSpeechFallback('pain',position,seed,speaker);
    if(request.sound)this.painCries++;
    else this.painUtterances[index]=undefined;
   };
   if(this.bank.isSoundLoaded(pick.bank,pick.sound,slot))loaded(true);
   else void this.bank.loadSoundAsync(pick.bank,pick.sound,slot).then(loaded,()=>loaded(false));
+  return this.painUtterances[index]===request;
  }
  clearPainSpeech(speaker?:SpeechVoice){
   for(const [index,request] of this.painUtterances.entries()){

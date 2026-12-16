@@ -9776,6 +9776,12 @@ async function boot() {
                  playerAnimProgress:animation=>{const view=render.nativeCharacter;return view&&(view.reactionName??'').toLowerCase()===animation.toLowerCase()?view.reactionProgress:undefined;},
                  stopPedSpeech:ped=>{sound.nativeEngine?.stopPedSpeech(ped);},
                  pedSpeechPlaying:ped=>sound.nativeEngine?.pedSpeechPlaying(ped)??false,
+                 sayPedContext:(phrase,position,ped,forceAudible,frontEnd)=>{
+                  const camera=render.camera.position;
+                  if((camera.x-position.x)**2+(camera.y-position.z)**2+(camera.z+position.y)**2>=40**2)return -1;
+                  const voice=painVoice(!ped,(ped as {pedType?:string}|undefined)?.pedType);
+                  return sound.nativeEngine?.scriptSpeechContext(phrase,position,ped,voice,forceAudible,frontEnd)??-1;
+                 },
                  hideScriptPedWeapon:(ped,hidden)=>{const p=onFoot(ped);if(p)pedestrians?.hideWeapon(p,hidden);},
                  // CExplosion::AddExplosion, which the weapon system already runs for its own blasts.
                  addExplosion:(position,type,options)=>{weapons.debugExplosion({x:position.x,y:position.z,z:-position.y},type,options?.sound??true);},
