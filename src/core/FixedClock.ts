@@ -10,7 +10,7 @@ export class FixedClock {
   /** `maxElapsed`: the most a frame may advance the simulation (s); a slower frame plays in slow motion instead of
    * catching up. */
   constructor(public maxElapsed = 0.1) {}
-  advance(elapsed: number, simulate: (dt: number, endMs: number, gameFrame: number) => void): number {
+  advance(elapsed: number, simulate: (dt: number, endMs: number, gameFrame: number, remainingSeconds: number) => void): number {
     this.accumulator += Math.max(0, Math.min(elapsed, this.maxElapsed));
     const maxSteps = Math.ceil(this.maxElapsed / this.step - 1e-9);
     let steps = 0;
@@ -20,7 +20,9 @@ export class FixedClock {
       // Adding 1000/60 each step puts some exact frame boundaries a
       // millisecond early after truncation. Keep time on the tick grid.
       const next = this.tick + 1;
-      simulate(this.step, next * 1000 / TICKS_PER_SECOND, Math.floor(next / TICKS_PER_GAME_FRAME));
+      // Include fractional time through the end of this redraw. The input
+      // sampler uses it to locate this tick on the browser's event clock.
+      simulate(this.step, next * 1000 / TICKS_PER_SECOND, Math.floor(next / TICKS_PER_GAME_FRAME), Math.max(0, this.accumulator));
       this.tick = next;
       steps++;
     }

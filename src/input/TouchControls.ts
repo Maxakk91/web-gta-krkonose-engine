@@ -346,14 +346,14 @@ export class TouchControls {
    button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(button,e.pointerId);
     if(this.editing){this.drag(e,spec,button);return;}
     this.buzz();if(spec.toggle){if(this.latched.has(spec.code)){this.latched.delete(spec.code);input.release(spec.code);button.classList.remove('on');}else{this.latched.add(spec.code);input.hold(spec.code);button.classList.add('on');}return;}
-    this.holdButton(e.pointerId,button,spec.code);},options);
+    this.holdButton(e.pointerId,button,spec.code,e.timeStamp);},options);
    if(spec.slide)button.addEventListener('pointermove',e=>{if(!this.editing)this.slide(e);},options);
    if(spec.looksIn){const last=new Map<number,{x:number;y:number}>();
     button.addEventListener('pointerdown',e=>{if(!this.editing)last.set(e.pointerId,{x:e.clientX,y:e.clientY});},options);
     button.addEventListener('pointermove',e=>{const from=last.get(e.pointerId);if(!from||this.held.get(e.pointerId)?.element!==button||!spec.looksIn!.includes(this.mode??'foot'))return;
      input.lookX+=(e.clientX-from.x)*LOOK_GAIN*this.settings.lookSpeed;input.lookY+=(e.clientY-from.y)*LOOK_GAIN*this.settings.lookSpeed;last.set(e.pointerId,{x:e.clientX,y:e.clientY});input.touches++;},options);
     for(const type of POINTER_END)button.addEventListener(type,e=>{last.delete(e.pointerId);},options);}
-   if(!spec.toggle)for(const type of POINTER_END)button.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
+   if(!spec.toggle)for(const type of POINTER_END)button.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup',type==='pointerup'?e.timeStamp:undefined),options);
    pad.append(button);this.buttons.push({spec,element:button});
   }
   const top=document.createElement('div');top.className='touch-top';
@@ -542,10 +542,10 @@ export class TouchControls {
   // A light push walks (the PC's walk key); past half way CJ runs.
   if(Math.hypot(stick.x,stick.y)<.55)this.input.hold('AltLeft');else this.input.release('AltLeft');
  }
- private holdButton(id:number,element:HTMLElement,code:string){
-  this.held.set(id,{code,element});this.input.hold(code);element.classList.add('on');
+ private holdButton(id:number,element:HTMLElement,code:string,at?:number){
+  this.held.set(id,{code,element});this.input.hold(code,'touch',true,at);element.classList.add('on');
  }
- private releaseButton(id:number,completed:boolean){
+ private releaseButton(id:number,completed:boolean,at?:number){
   const held=this.held.get(id);if(!held)return;
   this.held.delete(id);
   let codeHeld=this.latched.has(held.code),elementHeld=false;
@@ -553,7 +553,7 @@ export class TouchControls {
    if(other.code===held.code)codeHeld=true;
    if(other.element===held.element)elementHeld=true;
   }
-  if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code,'touch',held.element);else this.input.cancel(held.code);}
+  if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code,'touch',held.element,at);else this.input.cancel(held.code,'touch',at);}
   if(!elementHeld)held.element.classList.remove('on');
  }
  private releaseElement(element:HTMLElement){
@@ -622,7 +622,7 @@ export class TouchControls {
   const to=this.buttons.find(b=>b.element===over&&b.spec.slide&&!b.element.hidden);if(!to)return;
   // Transfer this finger immediately. Completing a short tap would keep
   // the old pedal or direction pressed alongside the new one for a tick.
-  this.releaseButton(e.pointerId,false);this.holdButton(e.pointerId,to.element,to.spec.code);this.buzz();
+  this.releaseButton(e.pointerId,false,e.timeStamp);this.holdButton(e.pointerId,to.element,to.spec.code,e.timeStamp);this.buzz();
  }
  /** The steering question, the first time at the wheel (not in a passenger seat). */
  private askSteering(){this.steeringPopup.hidden=!(this.mode==='vehicle'&&!this.passenger&&!this.settings.steeringChosen);}

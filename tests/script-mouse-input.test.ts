@@ -217,3 +217,55 @@ test('repeated holds do not restart a sampled pedal or create a second press',()
   expect(input.down('KeyW')).toBe(false);
  }finally{input.dispose();}
 });
+
+test('vehicle steering samples a hold through its release and preserves shorter taps',()=>{
+ const {input}=setup(false);
+ const sample=(ms:number)=>{input.frameStart(ms);return input.vehicleSteering();};
+ try{
+  input.hold('KeyA','touch',true,19);
+  expect([16,33,50].map(sample)).toEqual([0,-1,-1]);
+  input.releaseAfterFrame('KeyA','touch',undefined,69);
+  input.hold('KeyD','touch',true,78);
+  input.releaseAfterFrame('KeyD','touch',undefined,79);
+  expect([66,83,100].map(sample)).toEqual([-1,1,0]);
+  input.hold('KeyD','touch',true,102);
+  input.releaseAfterFrame('KeyD','touch',undefined,109);
+  input.dropPresses();
+  expect(sample(117)).toBe(0);
+ }finally{input.dispose();}
+});
+
+test('canceling a timed steering input leaves other devices and analog priority intact',()=>{
+ const {input,target}=setup(false);
+ try{
+  target.dispatchEvent(Object.assign(new Event('keydown'),{code:'ArrowLeft'}));
+  input.hold('KeyD');
+  input.frameStart();
+  expect(input.vehicleSteering()).toBe(0);
+  input.cancel('KeyD');
+  input.frameStart();
+  expect(input.vehicleSteering()).toBe(-1);
+  input.tilt=.3;
+  expect(input.vehicleSteering()).toBe(.3);
+  input.stick={x:.5,y:.1};
+  expect(input.vehicleSteering()).toBeLessThan(.5);
+  input.stickFromPad=true;
+  expect(input.vehicleSteering()).toBe(.5);
+  input.tilt=undefined;
+  input.clear();
+  input.frameStart();
+  expect(input.vehicleSteering()).toBe(0);
+ }finally{input.dispose();}
+});
+
+test('hiding a touch button retires its turn even when the event is newer than the last redraw',()=>{
+ const {input}=setup(false),button={};
+ try{
+  input.hold('KeyD','touch',true,52);
+  input.releaseAfterFrame('KeyD','touch',button,54);
+  for(const ms of [16,33,50])input.frameStart(ms);
+  input.cancelTouchTaps(button);
+  input.frameStart(66);
+  expect(input.vehicleSteering()).toBe(0);
+ }finally{input.dispose();}
+});

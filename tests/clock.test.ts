@@ -65,3 +65,12 @@ describe('fixed simulation time', () => {
     expect(slow.advance(0.001, () => {})).toBeCloseTo(0.051 * 60 - 3, 6);
   });
 });
+
+it('reports time left to the redraw including a previous fractional tick and the elapsed cap',()=>{
+  const clock = new FixedClock(NATIVE_MAX_FRAME_SECONDS);
+  const steps:number[]=[];
+  clock.advance(.01,()=>{throw Error('early tick');});
+  clock.advance(.5,(_dt,_ms,_frame,remaining)=>steps.push(remaining));
+  expect(steps).toHaveLength(4);
+  steps.forEach((remaining,i)=>expect(remaining).toBeCloseTo(.07-(i+1)/60,10));
+});

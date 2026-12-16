@@ -13,7 +13,8 @@ export function takesBrowserShortcut(e: { code: string; altKey: boolean; ctrlKey
 type VirtualSource = 'touch' | 'gamepad' | 'scriptMenu';
 type ButtonSource = VirtualSource | 'physical';
 const MOVEMENT_KEYS = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight']);
-type ButtonHold = { pressFrame?: number; pendingRelease: boolean; tapOwner?: object };
+type Turn = { right: boolean; start: number; end: number; tap: boolean; source: ButtonSource; owner?: object };
+type ButtonHold = { pressFrame?: number; turn?: Turn; pendingRelease: boolean; tapOwner?: object };
 const MOUSE_BUTTONS = ['MouseFire', 'MouseAim', 'MouseMiddle'] as const;
 
 export class Input {
@@ -54,21 +55,21 @@ export class Input {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home'].includes(e.code) || takesBrowserShortcut(e)) e.preventDefault();
       // Pause and overlays clear the input state. Auto-repeat can restore
       // a continuous action, but cannot press Enter Vehicle a second time.
-      if (e.repeat) { this.beginHold(e.code, 'physical', false); return; }
+      if (e.repeat) { this.beginHold(e.code, 'physical', false, e.timeStamp); return; }
       // CCheat::DoCheats feeds every standard key just pressed to the cheat string: a digit, the space or a punctuation
       // key breaks a code being typed (it can match nothing itself).
       if (!this.physicallyHeld(e.code)) {
         // Gameplay may consume Space before the script update. Preserve
         // its edge independently, including a tap between two frames.
         if (['Space','Enter','NumpadEnter'].includes(e.code)) this.pressed.add('SceneSkip');
-        this.holdPhysical(e.code);
+        this.beginHold(e.code, 'physical', true, e.timeStamp);
         if (/^Key[A-Z]$/.test(e.code)) this.onLetter?.(e.code.slice(3)); else if (/^Digit[0-9]$/.test(e.code)) this.onLetter?.(e.code.slice(5)); else if (e.code === 'Space' || /^(Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Backslash)$/.test(e.code)) this.onLetter?.(' ');
       }
     }, options);
     window.addEventListener('keyup', e => {
       // Preserve short steering, pedal and movement taps across a slow redraw.
       // Action keys already have independent one-shot consumers.
-      if (MOVEMENT_KEYS.has(e.code)) this.releaseAfterFrame(e.code, 'physical');
+      if (MOVEMENT_KEYS.has(e.code)) this.releaseAfterFrame(e.code, 'physical', undefined, e.timeStamp);
       else this.buttons.physical.delete(e.code);
       // Releasing Alt alone shows or focuses the browser's menu bar.
       if (isModifierButton(e.code) && !(e.target as HTMLElement).closest('input, select, textarea, button')) e.preventDefault();
@@ -153,7 +154,7 @@ export class Input {
     return false;
   }
   private holdPhysical(code: string) { this.beginHold(code, 'physical', true); }
-  private beginHold(code: string, source: ButtonSource, recordPress: boolean) {
+  private beginHold(code: string, source: ButtonSource, recordPress: boolean, at?: number) {
     // A released tap can still be visible to physics. Only a live finger,
     // key or pad button suppresses the next press. Repeats keep the original tick.
     const held = this.buttons[source];
@@ -161,23 +162,42 @@ export class Input {
     // Joining an existing hold (or restoring one after a menu) is not a tap.
     const pressed = recordPress && !this.liveHold(code);
     if (pressed) { this.queuePress(code); this.scriptPresses.add(code); }
-    held.set(code, { pressFrame: pressed ? this.frames : undefined, pendingRelease: false });
+    const state: ButtonHold = { pressFrame: pressed ? this.frames : undefined, pendingRelease: false };
+    held.set(code, state);
+    const right = code === 'KeyD' || code === 'ArrowRight';
+    if (right || code === 'KeyA' || code === 'ArrowLeft') {
+      state.turn = { source, right, start: at ?? performance.now(), end: Infinity, tap: pressed };
+      this.turns.add(state.turn);
+    }
   }
-  hold(code: string, source: VirtualSource = 'touch', recordPress = true) {
-    this.beginHold(code, source, recordPress);
+  hold(code: string, source: VirtualSource = 'touch', recordPress = true, at?: number) {
+    this.beginHold(code, source, recordPress, at);
     this.touches++;
   }
   heldBy(code: string, source: VirtualSource) { return this.buttons[source].has(code); }
-  release(code: string, source: VirtualSource = 'touch') { this.buttons[source].delete(code); }
+  release(code: string, source: VirtualSource = 'touch', transferAt?: number) {
+    const held = this.buttons[source], turn = held.get(code)?.turn;
+    // A slide ends the old direction at the crossing. Keep earlier ticks
+    // but do not turn a fleeting brush into an extra tap on the old side.
+    if (turn && transferAt !== undefined) {
+      turn.end = transferAt;
+      turn.tap = false;
+    } else if (turn) this.turns.delete(turn);
+    return held.delete(code);
+  }
   /** A canceled gesture clears its unconsumed press unless another input still holds the action. */
-  cancel(code: string, source: VirtualSource = 'touch') {
-    if (this.buttons[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
+  cancel(code: string, source: VirtualSource = 'touch', transferAt?: number) {
+    if (this.release(code, source, transferAt) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
   }
   /** Keep a quick tap until physics has sampled the button at least once. */
-  releaseAfterFrame(code: string, source: ButtonSource = 'touch', tapOwner?: object) {
+  releaseAfterFrame(code: string, source: ButtonSource = 'touch', tapOwner?: object, at?: number) {
     const held = this.buttons[source];
     const state = held.get(code);
     if (!state) return;
+    if (state.turn) {
+      state.turn.end = at ?? performance.now();
+      state.turn.owner = tapOwner;
+    }
     if (state.pressFrame !== this.frames) held.delete(code);
     else {
       state.pendingRelease = true;
@@ -187,14 +207,38 @@ export class Input {
   /** A lifted finger has left the pointer list, but its tap may still be
    * waiting for physics. Retire only taps from the controls going away. */
   cancelTouchTaps(owner?: object) {
+    // A delayed steering sample can outlive the one-tick button state.
+    for (const turn of this.turns) {
+      if (turn.source === 'touch' && turn.end !== Infinity && (!owner || turn.owner === owner)) this.turns.delete(turn);
+    }
     for (const [code, state] of this.buttons.touch) {
       if (state.pendingRelease && (!owner || state.tapOwner === owner)) this.cancel(code);
     }
   }
-  /** Called at the start of each physics tick, independently of rendering. */
-  frameStart() {
+  // A redraw can contain several physics ticks. Retain completed steering
+  // gestures until their last tick, including a tap shorter than one step.
+  private readonly turns = new Set<Turn>();
+  private stepSteer = 0;
+  frameStart(throughMs = performance.now()) {
     this.frames++;
     this.retireReleases(this.frames - 2);
+    let left = false, right = false;
+    for (const turn of this.turns) {
+      if (turn.start > throughMs) continue;
+      if (turn.end <= throughMs) {
+        this.turns.delete(turn);
+        if (!turn.tap) continue;
+      }
+      turn.tap = false;
+      if (turn.right) right = true;
+      else left = true;
+    }
+    this.stepSteer = Number(right) - Number(left);
+  }
+  vehicleSteering() {
+    const stick = this.activeStick;
+    if (stick) return this.stickFromPad ? stick.x : stickSteering(stick.x);
+    return this.tilt ?? this.stepSteer;
   }
   private retireReleases(through: number) {
     for (const held of this.sources) {
@@ -293,7 +337,12 @@ export class Input {
   }
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
-  dropPresses() { this.pressed.clear(); this.retireReleases(this.frames); this.finishScriptFrame(); }
-  clear() { this.dropPresses(); for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  dropPresses() {
+    this.pressed.clear();
+    this.retireReleases(this.frames);
+    for (const turn of this.turns) if (turn.end !== Infinity) this.turns.delete(turn);
+    this.finishScriptFrame();
+  }
+  clear() { this.dropPresses(); this.turns.clear(); this.stepSteer = 0; for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

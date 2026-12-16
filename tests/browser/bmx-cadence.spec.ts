@@ -29,7 +29,16 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
     time+=elapsed;
     for(const callback of queue.splice(0))callback(time);
    };
-   draw(40);
+   // Start the timed sequence at a fixed fraction of a physics tick.
+   // The first real frame can leave any fraction in the clock.
+   const render=g.render(),update=render.update;
+   let fraction=0;
+   render.update=function(dt:number,alpha:number,...rest:unknown[]){
+    fraction=alpha;
+    return update.call(this,dt,alpha,...rest);
+   };
+   try{draw(40);}finally{render.update=update;}
+   draw((1.25-fraction)*1000/60);
    const key=(code:string,down:boolean)=>document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code,key:code.slice(-1).toLowerCase(),bubbles:true}));
    const start=g.gameTimeMs(),tick=g.state().tick,frame=g.gameFrame(),p=b.body.translation(),before=c.clock;
    let upward=0;
@@ -53,6 +62,21 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
    key('ArrowRight',false);
    for(let i=0;i<hz/10;i++)draw(1000/hz);
    series.push(read());
+   // A 50 ms correction straddles redraws. At 20 Hz the key first goes
+   // down partway through a three-step draw. At 30 Hz the edges fall in
+   // the first and third draws. In each case it spans exactly three ticks.
+   const startTurn=time;
+   const events=[{at:19,down:true},{at:69,down:false}];
+   for(let i=1;i<=hz/10;i++){
+    while(events.length&&events[0].at<=i*1000/hz){
+     const {at,down}=events.shift()!;
+     const event=new KeyboardEvent(down?'keydown':'keyup',{code:'ArrowLeft',key:'ArrowLeft',bubbles:true});
+     Object.defineProperty(event,'timeStamp',{value:startTurn+at});
+     document.body.dispatchEvent(event);
+    }
+    draw(1000/hz);
+   }
+   series.push(read());
    return series;
   }finally{
    window.requestAnimationFrame=request;
@@ -61,7 +85,12 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
  },hz);
  console.log('cadence',hz,JSON.stringify(rows));
  await page.screenshot({path:info.outputPath('ride.png')});
- const [,fast,braking,turn]=rows;
+ const [,fast,braking,turn,correction]=rows;
+ expect(correction.tick).toBe(132);
+ // With a quarter tick carried in, samples fall at 12.5, 29.17, 45.83,
+ // 62.5, 79.17 and 95.83 ms. Only the middle three see the left key.
+ const remaining=turn.steer*(5/6)**6;
+ expect(correction.steer).toBeCloseTo(remaining-(1-(5/6)**3)*(5/6)**2,6);
  expect(turn.tick).toBe(126);
  expect(turn.steer).toBeCloseTo((1/6)*(5/6)**5,6);
  expect(fast).toMatchObject({tick:90,frame:45,ms:1500,occupied:true,health:100});

@@ -310,3 +310,28 @@ test('two quick Gas taps each reach the bicycle while the other thumb keeps stee
   });
   expect(samples).toEqual([[1, 1, true, true], [1, 1, true, true], [0, 0, false, false]]);
 });
+
+test('a timed thumb slide steers on the correct side of each physics tick', async ({ page }) => {
+  const samples = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    controls.apply({ ...controls.settings, steering: 'arrows', steeringChosen: true });
+    controls.setMode('vehicle');
+    const button = (name: string) => controls.element.querySelector('.touch-button.steer-' + name + ':not([hidden])');
+    const send = (type: string, time: number, over: string) => {
+      const box = button(over).getBoundingClientRect();
+      const event = new PointerEvent(type, {
+        pointerType: 'touch', pointerId: 1, bubbles: true,
+        clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+      });
+      Object.defineProperty(event, 'timeStamp', { value: time });
+      button('left').dispatchEvent(event);
+    };
+    const sample = (ms: number) => { input.frameStart(ms); return input.vehicleSteering(); };
+    send('pointerdown', 19, 'left');
+    const first = [16, 33].map(sample);
+    send('pointermove', 58, 'right');
+    send('pointerup', 86, 'right');
+    return [...first, ...[50, 66, 83, 100].map(sample)];
+  });
+  expect(samples).toEqual([0, -1, -1, 1, 1, 0]);
+});

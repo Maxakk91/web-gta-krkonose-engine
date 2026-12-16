@@ -5841,10 +5841,11 @@ async function boot() {
       }
       if(!scriptAim)aimCameraPrepared=render.prepareAimCamera(dt,input,elapsed);
       stepSnapShot(dt);
-      alpha = clock.advance(savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale(), (step,endMs,endFrame) => {
-        // A short virtual press must survive redraws without a tick and
-        // expire before the next tick, even within this same redraw.
-        input.frameStart();
+      const scale=savedTransfer||savedTransferInstalling||scriptAreaHold?0:timeScale();
+      alpha = clock.advance(dt*scale, (step,endMs,endFrame,remaining) => {
+        // DOM events and animation timestamps share a clock. Convert the
+        // remaining simulated time back to wall time before sampling.
+        input.frameStart(now-remaining*1000/scale);
         const gameFrameDue=endFrame!==gameFrameCounter;
         sim.beginPlayerBreathFrame(step);
         if(walkDemo&&importedScene){
@@ -6181,8 +6182,8 @@ async function boot() {
         const controlsOff=playerControlsDisabled();
         const gettingHit=render.nativeCharacter?.gettingHit;
         const axes = weapons.stealth||entryBusy||controlsOff||gettingHit?{x:0,y:0}:input.axes();
-        // At the wheel the touch stick steers on the iOS port's curve (stickSteering); on foot, and a pad's stick, read straight.
-        const steerAxes='touchStick' in axes&&axes.touchStick?{...axes,x:stickSteering(axes.x)}:axes;
+        const steerX='forward' in axes?input.vehicleSteering():0;
+        const steerAxes=axes.x===steerX?axes:{...axes,x:steerX};
         let jumpPressed=input.consume('Space')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown&&!gettingHit&&sim.knockdown===0;
         // CTaskSimplePlayerOnFoot::PlayerControlDucked (reversed): sprint, a jump press or an exit-vehicle press stands a
         // crouched CJ up (ClearTaskDuckSecondary). Only the ducked control runs that frame, so the press does not also jump.
