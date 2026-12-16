@@ -2110,6 +2110,7 @@ async function boot() {
   /** `hurtBy` keeps the kind of the last contact that hurt CJ; a harmless one (a look back) can follow within a frame. */
   const playerCarHits={contacts:0,hurt:0,last:'none',hurtBy:'none'};
   /** The player's pad as his car reads it, and the horn button's last state. */
+  const NO_AIRCRAFT_PAD={throttle:0,pitch:0,roll:0,rudder:0,brake:false} as const;
   const NO_CAR_PAD:WorldCarPad={carGun:false,looking:false,hornJustDown:false};let carPad=NO_CAR_PAD,hornHeldLast=false,remoteGunWasDown=false;
   /** The model of the vehicle the player is in, and of the one whose radio is on. */
   let radioDriven:object|undefined,radioModel:number|undefined;
@@ -6316,33 +6317,34 @@ async function boot() {
         for(explodedClock+=step;explodedClock>=1/30;explodedClock-=1/30){hideExplodedProps();importedScene?.settleMoving();}
         // CTrain::ProcessControl: every carriage to its place on the rails, the bodies following in this step.
         fleet?.stepTrains(step*50,gameTimeMs,cityUnlocked());
+        // Sample once per physics step after vehicle events, including a remote detonation.
+        const vehicleControlsOff=playerControlsDisabled(),brakeHeld=!vehicleControlsOff&&input.down('Space');
         for(const car of fleet?.cars??[]){car.wetRoads=weatherStarted?weather.wetRoads:0;car.propFor??=scenePropFor;car.firstPersonCamera=!!render.firstPerson;car.widescreenOn=mission?.runtime.game.widescreenOn??false;
           car.onIgnition??=queueVehicleIgnition;
           if(car.modelId===530){car.forkObjectFor??=forkObjectFor;car.isForkObjectCollider??=isForkObjectCollider;}
           const scriptDriver=car.scriptArrestedDriver;
           if(scriptDriver&&(!scriptDriver.arrested||scriptDriver.health<=0||scriptDriver.gone))car.scriptArrestedDriver=undefined;
           car.arrestedDriver=car.occupied&&law.arrested||!!car.scriptArrestedDriver;
-          car.controlsDisabled=car.arrestedDriver||playerControlsDisabled()||!!fleet?.remoteVehicle&&fleet.remoteVehicle!==car;car.pad=car.controlled&&!car.controlsDisabled?carPad:NO_CAR_PAD;
+          car.controlsDisabled=car.arrestedDriver||vehicleControlsOff||!!fleet?.remoteVehicle&&fleet.remoteVehicle!==car;car.pad=car.controlled&&!car.controlsDisabled?carPad:NO_CAR_PAD;
           // ProcessControlInputs' automaticallyHandBrake: the exit button held, except during a jump-out.
           car.exitHeld=car.occupied&&carEntry.phase!=='jumpOut'&&input.down('KeyF')&&!padSwitchedOff('enterCar')&&!car.controlsDisabled;
-          car.beforeStep(step,steerAxes,input.down('Space'),importedScene?.sources);}
+          car.beforeStep(step,steerAxes,brakeHeld&&!car.controlsDisabled,importedScene?.sources);}
         // CTrailer, once every car has its controls: a towed trailer's link (CAutomobile::ProcessControl, the tractor
         // having gone first) and a free one's look for a tow bar at its hitch (ProcessAI's ScanForTowLink).
         for(const car of fleet?.cars??[])if(car.isTrailer){if(car.towingVehicle)car.stepTowLink(step);else car.scanForTowLink(fleet!.cars);}
-        // The touch stick is the yoke: pushed forward the nose goes down, as a pad's left stick flies (on the port's steering
-        // curve, its GetSteeringLeftRight and UpDown); the keys otherwise.
-        const yoke=input.stick&&Math.hypot(input.stick.x,input.stick.y)>.12?input.stick:undefined,yokeCurve=input.stickFromPad?(v:number)=>v:stickSteering;
-        const planeControls={throttle:Number(input.down('KeyW'))-Number(input.down('KeyS')),pitch:yoke?-yokeCurve(yoke.y):Number(input.down('ArrowDown'))-Number(input.down('ArrowUp')),roll:yoke?yokeCurve(yoke.x):Number(input.down('KeyD'))-Number(input.down('KeyA')),rudder:Number(input.down('KeyE'))-Number(input.down('KeyQ')),brake:input.down('Space')};
+        // Even on the ground a plane reads the brake. Only the player's aircraft
+        // gets the pad, so jumping on foot cannot slow a scripted taxi or landing.
+        const controlledPlane=vehicleControlsOff?undefined:fleet?.controlledPlane;
+        const planeControls=controlledPlane?input.aircraftControls(brakeHeld):NO_AIRCRAFT_PAD;
         for(const plane of fleet?.planes??[]){
-         const permitted=!playerControlsDisabled()&&(!fleet?.remoteVehicle||fleet.remoteVehicle===plane);
-         plane.movingPartPad=permitted&&plane.controlled?carPad.stick?.upDown??0:0;
-         plane.beforeStep(step,permitted?planeControls:{throttle:0,pitch:0,roll:0,rudder:0,brake:false},aircraftWheelLight);
+         plane.movingPartPad=plane===controlledPlane?carPad.stick?.upDown??0:0;
+         plane.beforeStep(step,plane===controlledPlane?planeControls:NO_AIRCRAFT_PAD,aircraftWheelLight);
         }
         for(const plane of fleet?.planes??[])if(plane.entry&&advancePlaneEntry(plane.entry,step)){const {phase,foot}=plane.entry;plane.entry=undefined;if(phase==='getin')plane.finishEnter();else plane.finishExit(foot);}
-        const canDriveBoatOrBike=!playerControlsDisabled()&&!remoteMode();
+        const canDriveBoatOrBike=!vehicleControlsOff&&!remoteMode();
         const cycling=fleet?.occupiedBike&&!fleet.occupiedBike.motorbike?input.bicycleControls():undefined;
         const pedals=canDriveBoatOrBike&&(fleet?.occupiedBoat||fleet?.occupiedBike)?cycling?.pedals??input.vehiclePedals():undefined;
-        const boatOrBikeInput=pedals?{throttle:pedals.accelerate-pedals.reverse,steer:steerAxes.x,brake:input.down('Space'),pedals}:undefined;
+        const boatOrBikeInput=pedals?{throttle:pedals.accelerate-pedals.reverse,steer:steerAxes.x,brake:brakeHeld,pedals}:undefined;
         const acceleratePressed=input.consume('KeyW');
         for(const boat of fleet?.boats??[])boat.beforeStep(step,boat.occupied?boatOrBikeInput:undefined,render.camera.position);
         // ProcessDrivingAnims in a boat: the DRIVE_BOAT set, or a car's in a boat its driver sits in, steering and looking back.

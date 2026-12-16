@@ -105,3 +105,29 @@ for(const command of ['planeAttackPlayer','planeAttackPlayerUsingDogFight'])test
  await expect.poll(gap,{timeout:25000,intervals:[1000]}).toBeLessThan(start-250);
  expect(errors).toEqual([]);
 });
+
+test('running and jumping on foot never apply throttle or brakes to script aircraft',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ const plane=await page.evaluate(()=>{
+  const g=(window as any).__game,p=g.sim.player.position;
+  return g.missionForProfiling().vehicles.create(476,{x:p.x+24,y:-p.z,z:p.y+2},0);
+ });
+ await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),plane);
+ await page.keyboard.down('KeyW');
+ await page.keyboard.down('Space');
+ try{
+  const received=await page.evaluate(h=>new Promise(resolve=>{
+   const aircraft=(window as any).__game.missionForProfiling().vehicles.entity(h);
+   const step=aircraft.beforeStep;
+   aircraft.beforeStep=function(dt:number,pad:unknown,light:unknown){
+    this.beforeStep=step;
+    resolve(pad);
+    return step.call(this,dt,pad,light);
+   };
+  }),plane);
+  expect(received).toEqual({throttle:0,pitch:0,roll:0,rudder:0,brake:false});
+ }finally{await page.keyboard.up('Space');await page.keyboard.up('KeyW');}
+});

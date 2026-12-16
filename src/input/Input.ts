@@ -1,4 +1,5 @@
 import {splitThrottle} from './vehiclePedals';
+import {stickSteering} from './stickSteering';
 
 const isModifierButton = (code: string) => code.startsWith('Alt') || code.startsWith('Control');
 /** SA's PC controls hold Alt to walk and Ctrl to fire, as plain buttons. The browser reads them as modifiers: Alt alone
@@ -224,6 +225,13 @@ export class Input {
     return {lean,pedals:{accelerate:Number(forward),reverse:Number(back)}};
   }
   bicycleLean=0;
+  /** Forward pushes the nose down. Only touch uses the nonlinear steering curve. */
+  aircraftControls(brake:boolean){
+    const stick=this.activeStick;
+    const pitch=stick?-(this.stickFromPad?stick.y:stickSteering(stick.y)):Number(this.down('ArrowDown'))-Number(this.down('ArrowUp'));
+    const roll=stick?(this.stickFromPad?stick.x:stickSteering(stick.x)):Number(this.down('KeyD'))-Number(this.down('KeyA'));
+    return {pitch,roll,brake,throttle:Number(this.down('KeyW'))-Number(this.down('KeyS')),rudder:Number(this.down('KeyE'))-Number(this.down('KeyQ'))};
+  }
   vehiclePedals(){
     const stick=this.activeStick,{forward,back}=this.heldPedals(!stick&&this.tilt===undefined);
     return forward||back?{accelerate:Number(forward),reverse:Number(back)}:splitThrottle(stick?.y??0);

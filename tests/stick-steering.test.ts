@@ -27,3 +27,15 @@ test('Steering sensitivity is the port\'s Analog Sensitivity, 20 to 45 and 27 by
  expect(parseTouchSettings({analogSensitivity:40}).analogSensitivity).toBe(40);
  expect(parseTouchSettings({analogSensitivity:5}).analogSensitivity).toBe(20);expect(parseTouchSettings({analogSensitivity:99}).analogSensitivity).toBe(45);
 });
+
+test('aircraft use the touch curve, raw gamepad axes and keyboard fallback inside the dead zone',()=>{
+ const target={addEventListener(){}};(globalThis as any).window??=target;
+ const input=new Input(target as unknown as HTMLCanvasElement,()=>{});
+ input.hold('KeyW');input.hold('ArrowDown');input.hold('KeyD');input.hold('KeyQ');
+ input.stick={x:.04,y:.06};
+ expect(input.aircraftControls(true)).toEqual({throttle:1,pitch:1,roll:1,rudder:-1,brake:true});
+ input.stick={x:-.5,y:.25};
+ expect(input.aircraftControls(false)).toEqual({throttle:1,pitch:-stickSteering(.25),roll:stickSteering(-.5),rudder:-1,brake:false});
+ input.stickFromPad=true;
+ expect(input.aircraftControls(false)).toEqual({throttle:1,pitch:-.25,roll:-.5,rudder:-1,brake:false});
+});
