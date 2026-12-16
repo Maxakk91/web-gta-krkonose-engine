@@ -51,9 +51,10 @@ src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11485	AST	2402	11	1001-1012,1243,2928,4738-4740,5318,6009,6671,7872,9338,9368,11017
+src/main.ts	11491	AST	2402	11	1001-1012,1243,2928,4738-4740,5318,6014,6676,7878,9344,9374,11023
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
+src/render/CutscenePlayer.ts	285	AST	45	0	-
 src/render/NativeCharacter.ts	1189	AST	191	0	-
 src/render/NativeGrassPass.ts	117	AST	7	0	-
 src/render/Renderer.ts	506	AST	34	3	320,420,432
@@ -100,7 +101,7 @@ src/simulation/nativeBicycleHop.ts	62	AST	2	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
 src/simulation/nativeBikeSuspension.ts	82	AST	13	0	-
 src/simulation/nativeBmxPedalControl.ts	84	AST	8	0	-
-src/simulation/nativeCarChoice.ts	55	AST	2	0	-
+src/simulation/nativeCarChoice.ts	68	AST	4	0	-
 src/simulation/nativeMotorcycleTires.ts	134	AST	11	0	-
 src/simulation/nativeObjectSearch.ts	133	AST	18	0	-
 src/simulation/nativeSaveEffects.ts	11	AST	2	0	-
@@ -122,7 +123,7 @@ src/simulation/vehiclePropContacts.ts	240	AST	18	0	-
 src/simulation/vehicleVisibility.ts	24	AST	2	0	-
 src/style.css	639	inventory	-	-	-
 src/ui/Hud.ts	570	AST	90	2	290-291,314-316
-src/ui/NativeMap.ts	438	AST	75	1	150
+src/ui/NativeMap.ts	452	AST	78	1	151
 src/ui/VitalStats.ts	52	AST	3	0	-
 src/ui/frontendMapView.ts	50	AST	10	0	-
 src/ui/nativeHudBars.ts	17	AST	6	0	-
