@@ -98,6 +98,7 @@ export class NativeMap {
  private sprites:{disc?:HTMLCanvasElement;north?:HTMLImageElement;centre?:HTMLImageElement;waypoint?:HTMLImageElement;ring?:HTMLImageElement;mapHere?:HTMLImageElement}={};
  /** DrawYouAreHereSprite's blink, and the mouse over the frontend map (0-1 across the drawn square) for its ruler. */
  private hereTimer=0;private hereShown=true;private pointer?:{x:number;y:number;held:boolean};
+ private readonly resetGesture:()=>void;
  /** The script's sprite blips (the INITIAL mission's) and their sprites by eRadarSprite. */
  private blips:readonly ScmRadarBlip[]=[];private blipSprites=new Map<number,HTMLImageElement>();
  /** Live blips the game adds (a gang war's attack point and attackers): browser x/z, a sprite by eRadarSprite or a
@@ -152,6 +153,12 @@ export class NativeMap {
   // One finger pans and two pinch. A single finger released in place sets a waypoint, even when the browser
   // generates no click after a touch gesture.
   const fingers=new Map<number,{x:number;y:number}>();let travel=0,dragged=false,mousePress=false;
+  this.resetGesture=()=>{
+   // Closing via a second touch or key can hide the canvas before pointerup.
+   fingers.clear();
+   mousePress=false;
+   this.pointer=undefined;
+  };
   const setWaypoint=(x:number,y:number)=>{
    this.panel.focus({preventScroll:true});
    const r=this.full.getBoundingClientRect(),side=Math.min(r.width,r.height);
@@ -221,7 +228,7 @@ export class NativeMap {
   if(open&&!this.open&&this.canOpen?.()===false)return;
   if(open!==this.open){
    this.mapKeys.clear();
-   this.pointer=undefined;
+   this.resetGesture();
    if(open){
     const player=this.mapCentre();
     this.view.focus(player);

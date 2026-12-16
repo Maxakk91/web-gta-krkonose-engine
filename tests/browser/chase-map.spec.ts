@@ -76,3 +76,32 @@ test('a waypoint in the direction of a companion does not erase the blue marker'
   expect(row.alpha).toBeGreaterThanOrEqual(195);
  }
 });
+
+test('closing the map cancels a held finger before the next waypoint tap',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const path='/src/ui/NativeMap.ts',{NativeMap}=await import(path);
+  const host=document.createElement('div');
+  document.body.append(host);
+  const map=new NativeMap(host,new Promise(()=>{}));
+  const canvas=host.querySelector<HTMLCanvasElement>('.world-map-panel canvas')!;
+  canvas.style.cssText='width:300px;height:300px';
+  map.update({x:0,z:0},0);
+  map.toggle(true);
+  const {left,top}=canvas.getBoundingClientRect();
+  const finger=(type:string,id:number,x:number)=>canvas.dispatchEvent(new PointerEvent(type,{
+   pointerId:id,pointerType:'touch',clientX:left+x,clientY:top+150,bubbles:true
+  }));
+  // Closing with a second finger or a key can precede capture loss or pointerup.
+  finger('pointerdown',1,30);
+  map.toggle(false);
+  map.toggle(true);
+  finger('pointerdown',2,150);
+  finger('pointerup',2,150);
+  const first=map.waypoint;
+  finger('pointerup',1,30);
+  return {first,last:map.waypoint};
+ });
+ expect(result.first).toEqual({x:0,z:0});
+ expect(result.last).toEqual(result.first);
+});
