@@ -2299,7 +2299,7 @@ async function boot() {
     if(!alive)return;
     if(graphicsLost||document.hidden){pause();return;}
     paused=false;last=performance.now();clock.reset();input.clear();
-    sound.setPlaying(!terrainPause);canvas.focus();
+    sound.setPlaying(!streamingPaused());canvas.focus();
   };
    const PICKUP_TEXT:Record<string,string>={HO:'Horseshoes',OY:'Oysters',SN:'Snapshots'};
    // Dead armed peds drop their gun for its leftover rounds (one-shot pickups).
@@ -2800,7 +2800,7 @@ async function boot() {
   // CPad::DisablePlayerControls includes SET_PLAYER_CONTROL, the cutscene flag, and bCamera during a trip skip.
   /** CPad's PLAYERCONTROL_GARAGE: a Pay 'n' Spray holds the player while his car is in it. */
   let garageHold=false;
-  const playerControlsDisabled=()=>loadingCheckpoint()||mission?.playerControl===false||
+  const playerControlsDisabled=()=>loadingCheckpoint()||resumeModelLoad||mission?.playerControl===false||
     mission?.runtime.game.pads.safeForCutscene[0]===true||sim.playerHeld||skipPadCamera||garageHold;
   const remoteMode=()=>mission?.remote.inRemoteMode===true;
   sim.streamingFocus=()=>{const v=fleet?.remoteVehicle;return v&&!v.disposed?(isScriptCar(v)?v.car.body:v.body).translation():undefined;};
@@ -4397,6 +4397,24 @@ async function boot() {
   };
   /** Streaming and the pause menu can hold the simulation independently. */
   let terrainPause=false;
+  let modelLoad:{ready:Promise<void>;startedAt:number}|undefined;
+  let resumeModelLoad=false;
+  const streamingPaused=()=>terrainPause||!!modelLoad;
+  function suspendForStreaming(ready:Promise<void>){
+    modelLoad={ready,startedAt:performance.now()};
+    // Keep input disabled through the physics steps before the next script
+    // frame. CLEAR_CUTSCENE may have just given the player control back.
+    resumeModelLoad=true;
+    clock.reset();sound.setPlaying(false);
+    const finish=(failed:boolean)=>{
+      if(!alive||modelLoad?.ready!==ready)return;
+      modelLoad=undefined;clock.reset();last=performance.now();
+      if(failed){
+        pause();menuBusy(false);hud.menuMessage('Mission data could not be loaded. Resume to retry.');
+      }else sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
+    };
+    void ready.then(()=>finish(false),()=>finish(true));
+  }
   /** The safety boundary hold: the simulation stands still until the window arrives, as the original hitches while
    * CStreaming catches up, but the view, the pointer lock and held keys stay; no menu opens. */
   /** Holds so far and their total length, for the dev state. */
@@ -4405,7 +4423,7 @@ async function boot() {
     if(on===terrainPause)return;
     terrainPause=on;clock.reset();last=performance.now();
     if(on){terrainHolds.count++;terrainHoldStart=performance.now();}else if(terrainHoldStart){terrainHolds.last=performance.now()-terrainHoldStart;terrainHolds.ms+=terrainHolds.last;terrainHoldStart=0;}
-    sound.setPlaying(!on&&!paused&&!navigation?.open&&!arsenal.open);
+    sound.setPlaying(!streamingPaused()&&!paused&&!navigation?.open&&!arsenal.open);
     // Offline (an installed game started without a connection), only the places downloaded before are on the device.
     hud.setTerrainNotice(on?(navigator.onLine===false?'No connection: the ground here loads once the connection is back.':'Loading nearby terrain…'):'');
   }
@@ -4574,7 +4592,7 @@ async function boot() {
   const onOverlayToggle=(open:boolean)=>{
     last=performance.now();clock.reset();input.clear();padsAfterPause=true;
     autoQuality?.frame(last,false);dynamicResolution?.frame(last,false);
-    sound.setPlaying(!paused&&!terrainPause&&!navigation?.open&&!arsenal.open);
+    sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
     if(open)releaseLockForOverlay();
   };
   arsenal.onToggle=onOverlayToggle;
@@ -4846,7 +4864,7 @@ async function boot() {
     // Resume releases only the menu. The streaming pass runs after physics
     // and must register the destination collision before releasing its hold.
     if(pendingScriptScene&&!scriptSceneLoaded(pendingScriptScene))terrainHold(true);
-    paused = false; sound.setPlaying(!terrainPause); last = performance.now(); clock.reset(); input.clear(); hud.setMenu(false); hud.menuMessage(''); canvas.focus();
+    paused = false; sound.setPlaying(!streamingPaused()); last = performance.now(); clock.reset(); input.clear(); hud.setMenu(false); hud.menuMessage(''); canvas.focus();
     // A tap on the menu's button is the gesture a phone needs to go fullscreen.
     if (touch) { void goFullscreen().then(onUpright); void screenAwake?.hold(true); screenIdled=false; armBackButton(); if(!storageAsked){storageAsked=true;void keepStorage(navigator.storage,installedAtLaunch);} }
     // Terrain loading that gave up after failures in a row tries again from where the player stands.
@@ -5148,7 +5166,7 @@ async function boot() {
     scriptObjectViews:()=>scriptObjectViews,
     /** The mission itself, so a measurement can step it on its own and see what a frame of script costs. */
     missionForProfiling:()=>mission,
-    sceneForProfiling:()=>{const p=sim.player.position,area=mission?.runtime.game.currentArea??0;return{paused,terrainPause,scriptAreaHold,savedTransferInstalling,pendingFollowing:!!pendingFollowingData,pendingPrebuild:!!pendingPrebuild,area:importedScene?.area,wanted:area,interiorBounds:scriptInteriorBounds.length,nearbyInterior:scriptPointHasInterior(scriptInteriorBounds,area,{x:p.x,y:-p.z,z:p.y}),centre:interiorCentre,dirty:scriptSceneDirty,cutscene:cutscenes?.state,cutsceneReturn,cutsceneFocus,savedTransfer,interiorTransfer:!!interiorTransfer,installingScene,player:{...p}};},
+    sceneForProfiling:()=>{const p=sim.player.position,area=mission?.runtime.game.currentArea??0;return{paused,terrainPause,scriptAreaHold,loadingModels:!!modelLoad,controlsDisabled:playerControlsDisabled(),savedTransferInstalling,pendingFollowing:!!pendingFollowingData,pendingPrebuild:!!pendingPrebuild,area:importedScene?.area,wanted:area,interiorBounds:scriptInteriorBounds.length,nearbyInterior:scriptPointHasInterior(scriptInteriorBounds,area,{x:p.x,y:-p.z,z:p.y}),centre:interiorCentre,dirty:scriptSceneDirty,cutscene:cutscenes?.state,cutsceneReturn,cutsceneFocus,savedTransfer,interiorTransfer:!!interiorTransfer,installingScene,player:{...p}};},
     /** The installed placement graph and model-swap ledger, for terrain measurements. */
     terrainForProfiling:()=>importedScene,
     buildingSwaps:()=>buildingSwaps.snapshot(),
@@ -5335,7 +5353,7 @@ async function boot() {
     touch.setOffered([...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
   }
   function missionCanStep(){
-    return !paused&&!terrainPause&&!interiorTransfer&&!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling&&!checkpointBuildings&&!navigation?.open&&!arsenal.open;
+    return !paused&&!streamingPaused()&&!interiorTransfer&&!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling&&!checkpointBuildings&&!navigation?.open&&!arsenal.open;
   }
   // Run after the physics tick that completes each 30 Hz gameplay frame.
   /** After the script tick, run each world system against this frame's
@@ -5450,6 +5468,7 @@ async function boot() {
         const burglaryHouse=!!(door&&door.flags&ENEX.BURGLARY_ACCESS&&(door.link??door).area===mission.runtime.game.currentArea);
         mission.updateInteriorFurnishings(importedScene?.activeInteriorRooms(),burglaryHouse);
       }
+      resumeModelLoad=false;
       mission.step(gameTimeExact,scriptStepMs);
       streamMissionCollision(mission);
       playerTasks.releaseFinishedAnimation(render.nativeCharacter);
@@ -5586,7 +5605,7 @@ async function boot() {
     // Frame pacing: the limiter's 30 a second in play, 10 a second under the menu, or every display frame when off.
     // A skipped frame leaves `last` alone so the simulation clock still receives the whole interval.
     // The pause menu, the full map and the arsenal all hold the game: the world behind them draws at the menu's rate.
-    if(!frameDue(pacer,now,paused||navigation?.open||arsenal.open?MENU_FPS:display.frameLimiter?FRAME_LIMITER_FPS:undefined))return;
+    if(!frameDue(pacer,now,paused||navigation?.open||arsenal.open||modelLoad?MENU_FPS:display.frameLimiter?FRAME_LIMITER_FPS:undefined))return;
     requestedCollision.update(importedScene,localObjectDefs??resolvedObjectDefs);
     const frameStartGameTimeMs=gameTimeMs,frameStartTick=clock.tick;
     const frameBaseline=last;
@@ -5615,7 +5634,7 @@ async function boot() {
     const menuHeld=paused||!!navigation?.open||arsenal.open;
     // Measure play on foot, at the wheel and in the air separately. Held frames do not steer mobile quality.
     if(autoQuality||dynamicResolution&&touchSettings.dynamicResolution){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
-     const playing=started&&!menuHeld&&!terrainPause&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
+     const playing=started&&!menuHeld&&!streamingPaused()&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
      const context:QualityContext=fleet?.occupiedPlane?'aircraft':worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||playerPassenger?'vehicle':'foot';
      if(autoQuality?.measuring(context)){const verdict=autoQuality.frame(now,playing,context);
       if(autoQuality.settled){keepMeasured(autoQuality.settled);autoQuality.settled=undefined;}
@@ -5693,7 +5712,7 @@ async function boot() {
     // follow camera stays.
     const aimCamera=weapons.aiming&&(!!firstPerson||(f=>f==='instant'||f==='area')(weapons.inventory.info()?.fire));
     render.aiming=aimCamera;render.targetHeld=weapons.aiming;render.firstPerson=firstPerson;weapons.firstPerson=firstPerson;
-    if(!firstPerson||menuHeld||terrainPause||interiorTransfer||pendingScopeFire!==weapons.inventory.selected)pendingScopeFire=undefined;
+    if(!firstPerson||menuHeld||streamingPaused()||interiorTransfer||pendingScopeFire!==weapons.inventory.selected)pendingScopeFire=undefined;
     // PED_SNIPER_ZOOM_IN and ZOOM_OUT held: PgUp and PgDn, with the optional X and Z.
     render.zoomInput.held=input.down('PageUp')||input.down('KeyX')?1:input.down('PageDown')||input.down('KeyZ')?-1:0;
     // Scripts read the raw mouse delta even when the camera and weapon tasks use it first.
@@ -5702,7 +5721,7 @@ async function boot() {
     else input.finishScriptFrame();
     let aimCameraPrepared=false;
     exitJustDown=false;
-    if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
+    if (!paused&&!streamingPaused()&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
       worldCar=carEntry.car??fleet?.nearest()??(worldCar?.disposed?undefined:worldCar);
       // CTaskComplexLeaveCar keeps asking CanPedJumpOutCar each frame, slowing the aircraft, until the pilot can go.
       const planeExitReady=!!fleet?.occupiedPlane?.exitPending&&fleet.occupiedPlane.leaveMode()!=='wait';
@@ -6540,7 +6559,7 @@ async function boot() {
           mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrameCounter);
           stepMissionFrame();
           // A script can request a transfer partway through a catch-up frame.
-          if(savedTransfer||scriptAreaHold||terrainPause||interiorTransfer)clock.reset();
+          if(savedTransfer||scriptAreaHold||streamingPaused()||interiorTransfer)clock.reset();
           else stepWorldFrame();
         }
       });
@@ -6554,7 +6573,7 @@ async function boot() {
      hintPlayMs+=simulatedMs;
      if(hintPlayMs>=20000)hud.element.classList.add('playing-long');
     }
-    if(paused||terrainPause||interiorTransfer||navigation?.open||arsenal.open)input.dropPresses();
+    if(paused||streamingPaused()||interiorTransfer||navigation?.open||arsenal.open)input.dropPresses();
     render.lighting.lightningFlash=weatherStarted&&weather.lightningFlash;
     const tBetween=performance.now();
     if(!paused&&!navigation?.open&&!arsenal.open){stepPrebuild();if(!loadingCheckpoint()){scriptSceneTransfer();requestFollowingTerrain();}}
@@ -6786,18 +6805,18 @@ async function boot() {
     }else render.vehiclePose=undefined;
     if(render.vehiclePose?.frame.vehicle)render.vehiclePose.pose.scriptAnimation=playerTasks.animation;
     if(carEntry.error){hud.message(carEntry.error);carEntry.error=undefined;}
-    if(!paused&&!navigation?.open&&!arsenal.open){const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&(!carEntry.active||carEntry.phase==='approach');if(mission&&(mission.scriptFireCount()>0||scriptFiresBurning>0)){scriptFiresBurning=mission.scriptFireCount();mission.scriptFiresWentOut(weapons.fires.syncScriptFires(mission.scriptFires()));}worldFx.syncFires(weapons.fires.active);worldFx.step(dt,fleet?.cars??[],weapons.hazards,fleet?.planes??[],[...(onFoot?[{position:sim.player.position,speed:sim.player.speed,grounded:sim.player.grounded}]:[]),...(onFoot?(pedestrians?.walkers()??[]):[])],fleet?.boats??[]);}
+    if(simulatedSeconds>0){const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&(!carEntry.active||carEntry.phase==='approach');if(mission&&(mission.scriptFireCount()>0||scriptFiresBurning>0)){scriptFiresBurning=mission.scriptFireCount();mission.scriptFiresWentOut(weapons.fires.syncScriptFires(mission.scriptFires()));}worldFx.syncFires(weapons.fires.active);worldFx.step(simulatedSeconds,fleet?.cars??[],weapons.hazards,fleet?.planes??[],[...(onFoot?[{position:sim.player.position,speed:sim.player.speed,grounded:sim.player.grounded}]:[]),...(onFoot?(pedestrians?.walkers()??[]):[])],fleet?.boats??[]);}
     frameProfile.between+=performance.now()-tBetween;const tRender=performance.now();
-    // Held by an overlay or the start screen, the world does not move: it is drawn a few times, then again
+    // Held by an overlay, the start screen or a blocking load, the world does not move: it is drawn a few times, then again
     // only when something may change it (a touch, a key, a setting, a resize, a restored display, a streamed window
     // swapped in) or every two seconds, not ten times a second: a phone left on the title or paused keeps its GPU, and
     // its battery, idle. The map's own canvas draws independently.
     let draw=true;
-    if(!started||menuHeld){if(heldRedraws>0)heldRedraws--;else if(now-heldDrawnAt<HELD_REDRAW_MS)draw=false;if(draw)heldDrawnAt=now;}
+    if(!started||menuHeld||modelLoad){if(heldRedraws>0)heldRedraws--;else if(now-heldDrawnAt<HELD_REDRAW_MS)draw=false;if(draw)heldDrawnAt=now;}
     else heldRedraws=HELD_REDRAWS;
     if(draw){
     render.lighting.water.textureTimeMs=gameTimeMs;
-    render.update(dt, alpha, input, elapsed, paused||terrainPause||!!navigation?.open||arsenal.open, aimCameraPrepared);
+    render.update(dt, alpha, input, elapsed, paused||streamingPaused()||!!navigation?.open||arsenal.open, aimCameraPrepared);
     frameProfile.render+=performance.now()-tRender;frameProfile.frames++;}
     wantedHud.update(law,gameTimeMs,gameFrameCounter);
     arsenal.update(weaponView.error,weaponView.crosshair);
@@ -6954,7 +6973,8 @@ async function boot() {
     const checkpointPending=loadingCheckpoint();
     const openingPending=openingHoldAt!==undefined;
     // Loading feedback is not a CMessages brief and must not consume a neighborhood title.
-    hud.setLoadingNotice(checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS?'Loading your save point…':
+    hud.setLoadingNotice(modelLoad&&now-modelLoad.startedAt>OPENING_LOADING_MS?'Loading mission data…':
+     checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS?'Loading your save point…':
      openingHoldAt!==undefined&&now-openingHoldAt>OPENING_LOADING_MS?(navigator.onLine===false?'No connection: San Andreas loads once the connection is back.':'Loading San Andreas…'):'');
     if(checkpointTitlePending&&started&&!checkpointPending&&cameraFade.alpha<255)checkpointTitlePending=false;
     // CPlaceName samples the live player or vehicle (iOS 0x10026bcec). The initial world position is still
@@ -10165,7 +10185,7 @@ async function boot() {
                  // native coordinates and degrees clockwise from north; the browser holds renderer coordinates
                  // and the same yaw the player controller uses, which is those degrees in radians plus π.
                  // CVehicleRecording: carrec.img's files streamed on request, and a script car as a playback moves it.
-                 carRecordingAssets:carRecordings,
+                 carRecordingAssets:carRecordings,suspendForStreaming,
                  carRecordingVehicle:car=>car instanceof WorldTrain?car.recordingVehicle:
                   car&&typeof car==='object'&&'recordingSlot' in car?recordingVehicle(car as RecordedVehicle):undefined,
                  followRecordedCarPath:(car,drive)=>{if(isScriptDrivable(car))scriptCars.followRecordedPath(car,drive);},

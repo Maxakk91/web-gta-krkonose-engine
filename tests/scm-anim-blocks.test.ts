@@ -139,6 +139,20 @@ describe('the animation blocks a script holds',()=>{
   expect(blocks.hasLoaded('colt45')).toBe(false);
  });
 
+ test('a blocking load can retry model animations before the suspended game clock advances',async()=>{
+  const blocks=new ScmGameState().animBlocks;
+  const load=vi.fn<(name:string)=>Promise<boolean>>().mockRejectedValueOnce(new WorldDownloadError('offline')).mockResolvedValue(true);
+  blocks.requestModelAnimation(481,'bmx',load);
+  blocks.requestModelAnimation(510,'BMX',load);
+  await expect(blocks.flushRequested()).rejects.toThrow('Animation download failed');
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(blocks.modelAnimationReady(481)).toBe(false);
+  await blocks.flushRequested();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(blocks.modelAnimationReady(481)).toBe(true);
+  expect(blocks.modelAnimationReady(510)).toBe(true);
+  expect(blocks.flushRequested()).toBeUndefined();
+ });
  test('a held dependency retries after a transient download failure at the streaming cadence',async()=>{
   const blocks=new ScmGameState().animBlocks;
   const load=vi.fn<(name:string)=>Promise<boolean>>().mockRejectedValueOnce(new WorldDownloadError('offline')).mockResolvedValue(true);

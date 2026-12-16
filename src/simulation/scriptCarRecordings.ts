@@ -10,6 +10,10 @@ export class ScriptCarRecordingStore {
  private readonly slots=new Map<number,number>();
  private readonly frames=new Map<number,readonly CarRecordingFrame[]>();
  private readonly reading=new Map<number,Promise<readonly CarRecordingFrame[]>>();
+ // Track requests immediately, even before the archive directory has
+ // resolved the file numbers to streaming slots. Aliases share the read.
+ private readonly pending=new Map<number,Promise<void>>();
+ private readonly failed=new Set<number>();
  /** The last failure, for the dev API. */
  error?:string;
  constructor(private readonly fetchArchive:()=>Promise<Blob>){}
@@ -23,20 +27,38 @@ export class ScriptCarRecordingStore {
  }
  /** Stream the file in; `loaded` runs once its frames are here. */
  request(fileNumber:number,loaded?:(fileNumber:number)=>void){
-  if(!loaded&&this.reading.has(this.slots.get(fileNumber)??0))return;
-  void this.open().then(({blob,files})=>{
-   if(!files.length)return;
-   const slot=this.slots.get(fileNumber)??0;
-   const cached=this.frames.get(slot);
-   if(cached){loaded?.(fileNumber);return;}
-   let read=this.reading.get(slot);
-   if(!read){
-    read=readCarRecording(blob,files[slot]).then(frames=>{this.frames.set(slot,frames);return frames;})
-     .finally(()=>this.reading.delete(slot));
-    this.reading.set(slot,read);
-   }
-   return read.then(()=>loaded?.(fileNumber));
-  }).catch(error=>{this.error=String(error);});
+  if(this.framesOf(fileNumber)){this.failed.delete(fileNumber);if(loaded)queueMicrotask(()=>loaded(fileNumber));return;}
+  let task=this.pending.get(fileNumber);
+  if(!task){
+   this.failed.delete(fileNumber);
+   const current=()=>this.pending.get(fileNumber)===task;
+   task=this.open().then(async({blob,files})=>{
+    if(!current())return;
+    const slot=this.slots.get(fileNumber)??0;
+    if(!files.length)throw new Error('Empty car recording archive');
+    if(this.frames.has(slot))return;
+    let read=this.reading.get(slot);
+    if(!read){
+     read=readCarRecording(blob,files[slot]).finally(()=>this.reading.delete(slot));
+     this.reading.set(slot,read);
+    }
+    const frames=await read;
+    if(current())this.frames.set(slot,frames);
+   }).catch(error=>{
+    if(current()){this.failed.add(fileNumber);this.error=String(error);}
+   }).finally(()=>{if(current())this.pending.delete(fileNumber);});
+   this.pending.set(fileNumber,task);
+  }
+  if(loaded)void task.then(()=>{if(this.framesOf(fileNumber))loaded(fileNumber);});
+ }
+ /** LOAD_ALL_MODELS_NOW drains outstanding requests. Repeating the
+  * command after a connection failure starts only the failed files. */
+ flushRequested(){
+  for(const file of this.failed)this.request(file);
+  if(!this.pending.size)return;
+  return Promise.all(this.pending.values()).then(()=>{
+   if(this.failed.size)throw new Error(this.error);
+  });
  }
  /** CPath::m_pData of the file's slot, undefined until it has been streamed. */
  framesOf(fileNumber:number){
@@ -46,6 +68,7 @@ export class ScriptCarRecordingStore {
   return this.slots.has(fileNumber)?fileNumber:this.firstFileNumber??fileNumber;
  }
  release(fileNumber:number){
+  this.pending.delete(fileNumber);this.failed.delete(fileNumber);
   const slot=this.slots.get(fileNumber);
   if(slot!==undefined)this.frames.delete(slot);
  }

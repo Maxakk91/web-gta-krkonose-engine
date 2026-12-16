@@ -106,17 +106,18 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
    }
    // Mission objects must receive only the time that physics ran, even
    // if the phone discards part of a slow frame or redraws between ticks.
-   const stepRopes=m.stepRopes,objects=[];
-   let seconds=0;
+   const stepRopes=m.stepRopes,fx=g.worldFx(),stepFx=fx.step,objects=[];
+   let seconds=0,effectSeconds=0;
+   fx.step=function(dt:number,...args:unknown[]){effectSeconds+=dt;return stepFx.call(this,dt,...args);};
    m.stepRopes=function(dt:number){seconds+=dt;return stepRopes.call(this,dt);};
    try{
     for(const ms of [100,1,1,15,100]){
      const start=g.state().tick;
-     seconds=0;
+     effectSeconds=seconds=0;
      draw(ms);
-     objects.push({ms,ticks:g.state().tick-start,seconds});
+     objects.push({ms,ticks:g.state().tick-start,seconds,effectSeconds});
     }
-   }finally{m.stepRopes=stepRopes;}
+   }finally{m.stepRopes=stepRopes;fx.step=stepFx;}
    return {rows,pad,pedal,objects};
   }finally{
    window.requestAnimationFrame=request;
@@ -124,7 +125,10 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
   }
  });
  console.log('Mission cadence',JSON.stringify(result));
- for(const row of result.objects)expect(row.seconds).toBeCloseTo(row.ticks/60,8);
+ for(const row of result.objects){
+  expect(row.seconds).toBeCloseTo(row.ticks/60,8);
+  expect(row.effectSeconds).toBeCloseTo(row.ticks/60,8);
+ }
  expect(result.pedal).toEqual([1,0,0,1,0,0]);
  expect(result.pad).toEqual([128,0,0]);
  for(const row of result.rows){

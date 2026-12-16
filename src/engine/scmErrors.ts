@@ -14,7 +14,7 @@ export class ScmEntityPending extends UnsupportedScmCommand {
   }
 }
 
-/** CStreaming::LoadScene suspends the whole script pass while its window comes in. */
+/** A synchronous streaming command suspends the entire script pass. */
 export class ScmScenePending extends ScmEntityPending {
-  constructor() { super('scene terrain'); }
+  constructor(what='scene terrain') { super(what); }
 }

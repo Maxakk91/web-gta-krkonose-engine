@@ -34,7 +34,7 @@ import {deadPedPickupCoors} from '../ped/nativeDeadPedPickup';
 import {resetGangWeapons,setGangWeapons} from './nativeGangWeapons';
 import {VEHICLE_CLASSES} from '../assets/pedGroups';
 import type {ScmScriptedTask,ScmThread,ScmWorldCommands} from '../engine/ScmThread';
-import {ScmEntityPending,UnsupportedScmCommand} from '../engine/scmErrors';
+import {ScmEntityPending,ScmScenePending,UnsupportedScmCommand} from '../engine/scmErrors';
 import {BRAIN_OBJECT,BRAIN_RANDOM_PED,BRAIN_ATTRACTOR,brainChancePasses} from '../engine/ScmScriptBrains';
 import {GARAGE_DOOR_REACH,garageCentre,garageDoorHeight,garageDoorPose,type ScmGarage} from '../engine/ScmGarages';
 import {globalSoundLevel,type SoundQuietEvent} from '../ped/nativeSoundEvents';
@@ -231,6 +231,8 @@ export interface ScmMissionWorld {
  setScriptVehicleUsesCollision?(car:unknown,state:boolean):void;
  /** CVehicleRecording's file streamer and the vehicles played from it. */
  carRecordingAssets?:ScmRecordingAssets;
+ /** Suspend the browser clock until a blocking script load can be retried. */
+ suspendForStreaming?(ready:Promise<void>):void;
  carRecordingVehicle?(car:unknown):CarRecordingVehicle|undefined;
  followRecordedCarPath?(car:unknown,drive:RecordedPathSteering):void;
  /** The player's side of commands that name any ped:
@@ -2627,7 +2629,17 @@ export class ScmMission {
     const dependency=this.world.scriptModelAnimation?.(model);
     if(dependency)this.runtime.game.animBlocks.releaseModelAnimation(dependency.id,this.runtime.currentThread);
    },
-   loadAllModelsNow:()=>{this.runtime.game.animBlocks.service();},
+   loadAllModelsNow:()=>{
+    const {animBlocks,vehicleRecordings}=this.runtime.game;
+    animBlocks.service();
+    if(!this.world.suspendForStreaming)return;
+    const animations=animBlocks.flushRequested(),paths=vehicleRecordings.assets?.flushRequested?.();
+    if(!animations&&!paths)return;
+    // LoadAllModelsNow suspends CTimer across LoadAllRequestedModels.
+    // Retry this opcode before the script can poll or use the assets.
+    this.world.suspendForStreaming(Promise.all([animations,paths]).then(()=>{}));
+    throw new ScmScenePending('requested models');
+   },
    loadCutscene:name=>{this.cutscenes.push(name);this.cutscenePlays=this.world.loadCutscene(name)===true;this.cutsceneOwner=this.cutscenePlays?this.runtime.currentThread:undefined;if(!this.cutscenePlays)this.runtime.game.cutscene.loaded();},
    startCutscene:()=>{this.cutsceneThread=this.runtime.currentThread;if(!(this.cutscenePlays&&this.world.startCutscene?.()))this.runtime.game.cutscene.finish();},
    clearCutscene:()=>{this.cutsceneThread=undefined;this.cutsceneOwner=undefined;if(this.cutscenePlays)this.world.clearCutscene?.();this.cutscenePlays=false;},

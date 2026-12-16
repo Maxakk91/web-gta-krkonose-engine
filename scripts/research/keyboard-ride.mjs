@@ -218,6 +218,12 @@ function observe(keepDamage = false) {
     abandoned: m.gaveUp,
     skipped: [...m.skipped.values()],
   };
+  // The cutscene releases its own pad lock before the chase setup
+  // requests recording 201. Capture the browser hold independently.
+  if (row.ip >= 2359 && row.ip < 2540) {
+    const { loadingModels, controlsDisabled } = g.sceneForProfiling();
+    row.chaseLoad = { loadingModels, controlsDisabled, ready: r.game.vehicleRecordings.hasRecordingFileBeenLoaded(201) };
+  }
   // INTRO1 local 52 is the passenger in the pursuing car. A new pose
   // should keep the character visible and preserve the same skeleton.
   const passenger = local(52) > 0 && m.peds.entity(local(52));

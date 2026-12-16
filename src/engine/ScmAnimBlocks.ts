@@ -4,7 +4,7 @@ import {assetConnectionRetryMs} from '../assets/assetConnectionRetry';
  * block and script. Explicit requests use the streaming tick. Model dependencies wait for the host to read
  * the IFP and stay available while any requested model holds them. */
 export interface ScmAnimBlock {name:string;loaded:boolean;readonly references:number}
-interface ModelDependency {count:number;ready:boolean;failures:number;retryAt?:number;load:(name:string)=>Promise<boolean>}
+interface ModelDependency {count:number;ready:boolean;failures:number;retryAt?:number;reading?:Promise<void>;load:(name:string)=>Promise<boolean>}
 interface StoredAnimBlock extends ScmAnimBlock {owners:Set<object>;dependency?:ModelDependency}
 export class ScmAnimBlocks {
  private readonly blocks=new Map<string,StoredAnimBlock>();
@@ -50,13 +50,27 @@ export class ScmAnimBlocks {
  }
  private loadDependency(block:StoredAnimBlock,dependency:ModelDependency){
   dependency.retryAt=undefined;
-  void Promise.resolve().then(()=>block.dependency===dependency&&dependency.load(block.name)).then(loaded=>{
+  dependency.reading=Promise.resolve().then(()=>block.dependency===dependency&&dependency.load(block.name)).then(loaded=>{
    if(loaded&&block.dependency===dependency){dependency.ready=true;block.loaded=true;}
   },error=>{
    if(block.dependency!==dependency||dependency.ready)return;
    const delay=assetConnectionRetryMs(error,++dependency.failures);
    if(delay!==undefined)dependency.retryAt=this.clockMs+delay;
-  });
+  }).finally(()=>{dependency.reading=undefined;});
+ }
+ /** A blocking load includes the model animation reads that are already
+  * in flight. Game time cannot advance a retry deadline while suspended. */
+ flushRequested(){
+  const reads:Promise<void>[]=[];
+  for(const block of this.blocks.values()){
+   const dep=block.dependency;
+   if(!dep||dep.ready)continue;
+   if(dep.retryAt!==undefined&&!dep.reading)this.loadDependency(block,dep);
+   if(dep.reading)reads.push(dep.reading.then(()=>{
+    if(block.dependency===dep&&!dep.ready&&dep.retryAt!==undefined)throw new Error('Animation download failed: '+block.name);
+   }));
+  }
+  if(reads.length)return Promise.all(reads).then(()=>{});
  }
  modelAnimationReady(id:number){return this.models.get(id)?.block.dependency?.ready??true;}
  releaseModelAnimation(id:number,thread?:object){

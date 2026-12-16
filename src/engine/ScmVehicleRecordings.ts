@@ -9,6 +9,7 @@ import type {CarRecordingFrame} from '../assets/carRecordings';
 export const TOTAL_VEHICLE_RECORDS=16;
 export interface ScmRecordingAssets {
  request(fileNumber:number):void;
+ flushRequested?():Promise<void>|undefined;
  framesOf(fileNumber:number):readonly CarRecordingFrame[]|undefined;
  /** The directory number of the file selected for playback, including the slot-zero fallback. */
  fileNumberFor(fileNumber:number):number;

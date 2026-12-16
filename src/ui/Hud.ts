@@ -242,7 +242,9 @@ export class Hud {
     this.drawPrompt();
   }
   setLoadingNotice(text: string) {
+    if(this.loadingNotice===text)return;
     this.loadingNotice = text;
+    this.prompt.classList.toggle('load-notice',!!text);
     this.drawPrompt();
   }
   private drawPrompt() {

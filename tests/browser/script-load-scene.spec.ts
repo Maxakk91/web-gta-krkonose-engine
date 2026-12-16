@@ -211,3 +211,43 @@ test('scripts prepare an interior and a return to the street while standing in t
  }
  expect(errors).toEqual([]);
 });
+
+test('a blocking load waits for the recording and animation together and respects a manual pause',async({page})=>{
+ test.setTimeout(90000);
+ await boot(page);
+ const op=scmOpcode('LOAD_ALL_MODELS_NOW');
+ const ids=await page.evaluate(({op,wait})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const store=g.carRecordings(),open=store.fetchArchive.bind(store);
+  store.fetchArchive=async()=>{
+   await new Promise<void>(resolve=>g.finishArchive=resolve);
+   return open();
+  };
+  r.game.vehicleRecordings.requestRecordingFile(201);
+  r.game.animBlocks.requestModelAnimation(481,'bmx',()=>new Promise(resolve=>{
+   g.finishAnimation=()=>resolve(true);
+  }));
+  const observer=r.start(0,[],{space:new Uint8Array(wait)}).id;
+  const loader=r.start(0,[],{space:Uint8Array.of(op&255,op>>8,...wait)}).id;
+  return {loader:loader as number,observer:observer as number};
+ },{op,wait});
+ const read=()=>page.evaluate(({loader,observer})=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime;
+  const ip=(id:number)=>r.active.find((s:any)=>s.id===id)?.thread.ip;
+  return {tick:g.state().tick,held:g.sceneForProfiling().loadingModels,paused:g.state().paused,
+   animation:r.game.animBlocks.modelAnimationReady(481),path:r.game.vehicleRecordings.hasRecordingFileBeenLoaded(201),
+   loader:ip(loader),observer:ip(observer)};
+ },ids);
+ await expect.poll(read).toMatchObject({held:true,loader:0,observer:0,path:false,animation:false});
+ const {tick}=await read();
+ await page.evaluate(()=>(window as any).__game.finishArchive());
+ await expect.poll(read,{timeout:15000}).toMatchObject({tick,held:true,loader:0,observer:0,path:true,animation:false});
+ await page.keyboard.press('Escape');
+ const resume=page.getByRole('button',{name:'Resume game',exact:true});
+ await expect(resume).toBeVisible();
+ await page.evaluate(()=>(window as any).__game.finishAnimation());
+ await expect.poll(read).toMatchObject({tick,held:false,paused:true,loader:0,observer:0,path:true,animation:true});
+ await resume.click();
+ await expect.poll(read).toMatchObject({held:false,paused:false,loader:wait.length+2,observer:wait.length});
+ expect((await read()).tick).toBeGreaterThan(tick);
+});

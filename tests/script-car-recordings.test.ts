@@ -21,6 +21,38 @@ describe('the car recordings’ streaming',()=>{
   await new Promise<void>(resolve=>store.request(6,()=>resolve()));
   expect(store.framesOf(6)).toBe(store.framesOf(1));
  });
+ test('a blocking load waits for every requested recording, including cold index lookup',async()=>{
+  const file=await openAsBlob('public/play/world/files/data/paths/carrec.img');
+  let unlock!:(blob:Blob)=>void,fetches=0;
+  const store=new ScriptCarRecordingStore(()=>new Promise<Blob>(resolve=>{unlock=resolve;fetches++;}));
+  expect(store.flushRequested()).toBeUndefined();
+  for(const n of [201,201,205,206])store.request(n);
+  const waiting=store.flushRequested();
+  expect(waiting).toBeDefined();
+  expect(fetches).toBe(1);
+  store.release(205);
+  unlock(file);
+  await waiting;
+  expect(store.framesOf(201)?.length).toBeGreaterThan(0);
+  expect(store.framesOf(205)).toBeUndefined();
+  expect(store.framesOf(206)?.length).toBeGreaterThan(0);
+  store.request(201);
+  expect(store.flushRequested()).toBeUndefined();
+ });
+ test('a second blocking load retries a failed file without a second request opcode',async()=>{
+  let fetches=0;
+  const store=new ScriptCarRecordingStore(async()=>{
+   if(++fetches===1)throw new TypeError('network unavailable');
+   return openAsBlob('public/play/world/files/data/paths/carrec.img');
+  });
+  store.request(201);
+  await expect(store.flushRequested()).rejects.toThrow('network unavailable');
+  expect(store.framesOf(201)).toBeUndefined();
+  await store.flushRequested();
+  expect(store.framesOf(201)?.length).toBeGreaterThan(0);
+  expect(fetches).toBe(2);
+  expect(store.flushRequested()).toBeUndefined();
+ });
  test('a later request retries failed archive and entry reads, sharing the successful entry read',async()=>{
   const file=await openAsBlob('public/play/world/files/data/paths/carrec.img');
   let fetches=0,reads=0;
