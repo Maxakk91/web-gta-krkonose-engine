@@ -3352,7 +3352,6 @@ export class ScmMission {
    // busted, until the restart; TASK_CHAR_ARREST_CHAR can also put an NPC in that state. SYN7's failure picks the
    // police station over the hospital for the restart by it.
    hasCharBeenArrested:handle=>handle===PLAYER_PED_HANDLE?this.world.playerState?.()==='arrested':this.world.scriptPedArrested?.(this.livePed(handle))??false,
-   clearSmallMessages:()=>{},
    isDrawingMap:()=>false,
   };
   // Script handles start clear of the player's own, which is 1 for him and for the car he drives.

@@ -74,8 +74,8 @@ test('FAIL_CURRENT_MISSION counts down and resets a subroutine-nested mission to
 });
 
 test('death/arrest check clears the on-mission flag and unwinds only when enabled, on a mission and restarting',()=>{
- let restarting=false,cleared=0;
- const world:ScmWorldCommands={fade(){},isPlayerRestarting:()=>restarting,clearSmallMessages(){cleared++;}};
+ let restarting=false;
+ const world:ScmWorldCommands={fade(){},isPlayerRestarting:()=>restarting};
  const build=(deathArrest:number)=>missionFixture([
   op('DECLARE_MISSION_FLAG',global(8)),op('SET_DEATHARREST_STATE',int(deathArrest)),op(4,global(8),int(1)),op(0x50,int(-41)),'after',op(4,local(2),int(5)),op(0x4e),
   'sub',op(1,int(0)),op(1,int(0)),op(1,int(0)),op(0x51)],
@@ -85,15 +85,25 @@ test('death/arrest check clears the on-mission flag and unwinds only when enable
  fixture.runtime.process(0,20);fixture.runtime.process(20,20);
  const mission=fixture.runtime.active[0].thread;
  expect(fixture.runtime.game.onAMissionFlag).toBe(8);expect(fixture.space[8]).toBe(1);
+ const messages=fixture.runtime.game.messages;
+ messages.addMessageJump('OBJECTIVE',10000,1,true,20);
+ messages.addMessageQ('NEXT',10000,1,true,20);
+ messages.addBigMessage2('WASTED',4000,2,true,20);
  fixture.runtime.process(40,20);expect(fixture.runtime.missionLocals.getInt32(8,true)).toBe(0); // not restarting: still inside the subroutine
+ expect(messages.briefs[0]?.key).toBe('OBJECTIVE');
  restarting=true;
  fixture.runtime.process(60,20);
- expect(cleared).toBe(1);expect(fixture.space[8]).toBe(0);expect(mission.doneDeathArrest).toBe(true);
+ expect(messages.briefs.filter(Boolean)).toEqual([]);
+ expect(messages.previousBriefs[0]?.key).toBe('OBJECTIVE');
+ expect(messages.big[2][0]?.key).toBe('WASTED');
+ expect(fixture.space[8]).toBe(0);expect(mission.doneDeathArrest).toBe(true);
  expect(fixture.runtime.missionLocals.getInt32(8,true)).toBe(5);expect(mission.terminated).toBe(true);
  // SET_DEATHARREST_STATE 0 disables the check for that thread.
- restarting=true;cleared=0;fixture=build(0);
+ fixture=build(0);
+ fixture.runtime.game.messages.addMessageJump('OBJECTIVE',10000,1,true,0);
  fixture.runtime.process(0,20);fixture.runtime.process(20,20);fixture.runtime.process(40,20);fixture.runtime.process(60,20);
- expect(cleared).toBe(0);expect(fixture.space[8]).toBe(1);expect(fixture.runtime.active[0].thread.doneDeathArrest).toBe(false);
+ expect(fixture.runtime.game.messages.briefs[0]?.key).toBe('OBJECTIVE');
+ expect(fixture.space[8]).toBe(1);expect(fixture.runtime.active[0].thread.doneDeathArrest).toBe(false);
 });
 
 test('exclusive mission files remap identifiers from 0xFFFF and ignore ordinary ones',()=>{

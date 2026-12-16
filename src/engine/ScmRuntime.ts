@@ -195,7 +195,7 @@ export class ScmRuntime {
   if(!(flag&&flag+4<=this.globals.byteLength&&this.globals.getUint32(flag,true)===1))return;
   // Without player info there is no restart in progress.
   if(!this.world?.isPlayerRestarting?.())return;
-  this.world.clearSmallMessages?.();
+  this.game.messages.clearSmallMessagesOnly();
   this.globals.setUint32(flag,0,true);
   thread.resetIp();thread.doneDeathArrest=true;thread.wakeTime=0;
  }

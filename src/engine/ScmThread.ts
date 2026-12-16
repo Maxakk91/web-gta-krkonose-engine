@@ -133,8 +133,6 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  /** CPlayerInfo::m_nPlayerState == PLAYERSTATE_PLAYING / HAS_DIED. */
  isPlayerPlaying?(playerId:number):boolean;
  isPlayerDead?(playerId:number):boolean;
- /** CTheScripts::DoDeathArrestCheck clears small HUD messages before resetting. */
- clearSmallMessages?():void;
  requestCollision?(x:number,y:number):void;
  /** CTimer::Stop; CStreaming::LoadScene; CTimer::Update. */
  loadScene?(x:number,y:number,z:number):void;
