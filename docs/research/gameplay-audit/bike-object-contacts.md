@@ -1,5 +1,7 @@
 # Bicycle impacts and the view after a fall · December 16
 
+The [follow-up ride and traffic tests](crossing-traffic.md) revisit the crossing car and record a separate stall on the return.
+
 ## A light object threw the rider even when the bicycle kept moving
 
 In the [controlled collision test](../../../tests/browser/bike-object-impact.spec.ts), a BMX travelling at 18 m/s struck a 10 kg box and continued at 15.24 m/s. Before the change the rider fell. The object received damage inputs of 87.44 and 29.15. The same test after `9c548775` kept the rider mounted and recorded one damage input of 29.15. The bicycle's exit speed stayed the same.

@@ -36,9 +36,9 @@ src/engine/ScmZones.ts	78	AST	19	1	23-24
 src/engine/ScriptCameraShake.ts	48	AST	4	0	-
 src/engine/areaCode.ts	3	AST	1	0	-
 src/input/GamepadInput.ts	118	AST	14	0	-
-src/input/Input.ts	264	AST	44	0	-
-src/input/TouchControls.ts	903	AST	155	1	174
-src/input/nativePadState.ts	142	AST	7	0	-
+src/input/Input.ts	276	AST	45	0	-
+src/input/TouchControls.ts	907	AST	155	1	174
+src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
 src/main.ts	11371	AST	2396	11	976-987,1218,2892,4685-4687,5265,5942,6598,7783,9241,9271,10917
@@ -73,11 +73,11 @@ src/simulation/WorldBike.ts	1656	AST	149	6	80,203,293-295,342-344,346-348,467-47
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
 src/simulation/WorldFleet.ts	1586	AST	278	1	1007
-src/simulation/WorldPedestrians.ts	8162	AST	833	25	458-459,571-573,591,596-597,612,643,663,888-889,896-897,1006-1007,1030,1542,1554,1783-1785,1806-1811,1839,3224-3227,3313-3318,4112-4118,5286,5436-5443,5763-5764,6571,7367,7972-7975
+src/simulation/WorldPedestrians.ts	8174	AST	832	25	459-460,572-574,592,597-598,613,644,664,889-890,897-898,1007-1008,1031,1543,1555,1784-1786,1807-1812,1840,3225-3228,3314-3319,4113-4119,5287,5437-5444,5765-5766,6572,7379,7984-7987
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
 src/simulation/WorldPlane.ts	906	AST	137	2	605-607,702-705
 src/simulation/WorldPolice.ts	1432	AST	244	3	100,822,1375-1380
-src/simulation/WorldTraffic.ts	1040	AST	118	7	40-41,83-85,125,471,561,934-937,951
+src/simulation/WorldTraffic.ts	1038	AST	117	7	40-41,83-85,125,471,561,932-935,949
 src/simulation/characterMovement.ts	192	AST	14	0	-
 src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
@@ -97,7 +97,7 @@ src/simulation/nativeStatReactions.ts	85	AST	10	0	-
 src/simulation/nativeVehicleBody.ts	85	AST	17	0	-
 src/simulation/playerCarHit.ts	92	AST	6	0	-
 src/simulation/playerScriptTasks.ts	544	AST	24	0	-
-src/simulation/roadTraffic.ts	35	AST	2	0	-
+src/simulation/roadTraffic.ts	48	AST	4	0	-
 src/simulation/scriptCarRecordings.ts	75	AST	17	0	-
 src/simulation/scriptDriveBy.ts	261	AST	15	0	-
 src/simulation/shoppingCheckpoint.ts	60	AST	8	0	-
