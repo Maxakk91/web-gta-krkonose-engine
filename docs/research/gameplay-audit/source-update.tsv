@@ -43,6 +43,7 @@ src/render/Renderer.ts	477	AST	33	3	313,392,404
 src/render/VehicleOccupants.ts	165	AST	39	0	-
 src/render/cameraLook.ts	46	AST	5	0	-
 src/render/cameraProjection.ts	29	AST	3	0	-
+src/simulation/BicycleEscort.ts	197	AST	9	0	-
 src/simulation/BikeApproach.ts	63	AST	4	0	-
 src/simulation/BikeMount.ts	256	AST	45	0	-
 src/simulation/CarEntry.ts	1001	AST	157	5	32,79-84,289,470,908
@@ -52,12 +53,12 @@ src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
 src/simulation/ScmMission.ts	5996	AST	1179	35	108-110,1074-1078,1239,1399,1408,1698,1834,1835,1836,1902,1907,1996,1998,2000,2031,2038,2228,2261,2386,2430,2516,2519,2521,2525,2577,2735,2745,2790,2957,3437,3628-3633,5036-5042,5069-5080,5293-5302,5431-5434
 src/simulation/ScmPedPool.ts	392	AST	102	0	-
-src/simulation/ScriptCarMissions.ts	1302	AST	100	1	937-942
+src/simulation/ScriptCarMissions.ts	1198	AST	97	1	833-838
 src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
 src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/WorldBike.ts	1636	AST	149	6	79,202,292-294,341-343,345-347,465-469
 src/simulation/WorldBoat.ts	548	AST	67	0	-
-src/simulation/WorldCar.ts	2062	AST	215	5	84,200-202,338-339,763-767,1025
+src/simulation/WorldCar.ts	2076	AST	216	5	84,200-202,338-339,763-767,1025
 src/simulation/WorldFleet.ts	1574	AST	276	1	1002
 src/simulation/WorldPedestrians.ts	8142	AST	835	25	457-458,570-572,590,595-596,611,642,662,887-888,895-896,1005-1006,1029,1541,1553,1782-1784,1805-1810,1838,3210-3213,3299-3304,4098-4104,5272,5422-5429,5749-5750,6555,7348,7952-7955
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
