@@ -7098,7 +7098,8 @@ async function boot() {
      if(game&&!paused){
       const text=scriptMessageText;
       const brief=game.messages.briefs[0];
-      const regroup=brief&&regroupInstruction(brief.key,missionBlips,sim.player.position,display.radarMode!=='off'&&game.displayRadar!==false);
+      const regroup=brief&&regroupInstruction(brief.key,missionBlips,sim.player.position,display.radarMode!=='off'&&game.displayRadar!==false,
+       touch&&fleet?.occupiedBike?sim.player.heading:undefined);
       const briefKey=brief?`${brief.key}|${brief.createdAt}|${regroup??''}`:'';
       if(briefKey!==shownScript.brief){
        if(brief)hud.message(regroup??text(brief),brief.visibleTime);
@@ -10257,7 +10258,7 @@ async function boot() {
                  setScriptVehicleConsideredByPlayer:(car,state)=>{if(car&&typeof car==='object'&&'consideredByPlayer' in car)(car as {consideredByPlayer:boolean}).consideredByPlayer=state;},
                  setScriptBoatAnchored:(car,anchored)=>{if(!(car instanceof WorldBoat))return false;car.setAnchored(anchored);return true;},
                  // Script freeze: hold motion with a Rapier constraint; full native physical flags remain partial.
-                 isHeldBicycle:vehicle=>isScriptBike(vehicle)&&!vehicle.motorbike&&vehicle.frozen,
+                 isHeldBicycle:vehicle=>isScriptBike(vehicle)&&BMX_MODELS.has(vehicle.modelId)?vehicle.frozen:undefined,
                  setScriptVehicleFrozen:(car,frozen,preserveVelocity)=>{
                   const body=(car as ScriptCar).car.body;
                   // Every vehicle body keeps Rapier's gravity off (installNativeVehicleBody): the native forces, or the bike's

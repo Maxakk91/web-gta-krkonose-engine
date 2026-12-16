@@ -13,6 +13,7 @@
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
+// --stage-overtake places the player ahead of and behind Sweet before checking the hold.
 // --stage-distant-hold uses the midpoint while the marked rider is still on the first street.
 // --stage-return-hold repeats the separation check on the way home.
 // --check-map adds a phone map pause during that hold and measures the rendered companion.
@@ -37,7 +38,9 @@ const passTraffic = crossings || process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
 const returnHold = process.argv.includes('--stage-return-hold');
 const distantHold = process.argv.includes('--stage-distant-hold');
-const stageHold = returnHold || distantHold || process.argv.includes('--stage-hold');
+const overtake = process.argv.includes('--stage-overtake');
+if (overtake && (!mobile || returnHold || distantHold)) throw Error('Use --stage-overtake with --touch on the first straight');
+const stageHold = overtake || returnHold || distantHold || process.argv.includes('--stage-hold');
 const checkMap = process.argv.includes('--check-map');
 if (checkMap && !(mobile && stageHold)) throw Error('Use --check-map with --touch --stage-hold');
 if (stageHold && stageGap) throw Error('Choose one distance check');
@@ -621,14 +624,33 @@ try {
     const companion = returnHold ? s.convoy?.[1] : s.rider;
     if (stageHold && s.ip === (returnHold ? 11567 : 7319) && s.ride && companion?.inRange &&
         !awayAt && companion.position.x > (returnHold ? 1690 : 1050)) {
-      awayAt = s.ms;
       await drive([]);
+      if (overtake) {
+        // Use the real warning, marker and bike heading. Only move the
+        // player, leaving the riding orders and message queue untouched.
+        for (const [offset, text] of [[82, 'Sweet is behind you. Stay close.'], [-82, 'Sweet is ahead. Catch up.']]) {
+          const { rider } = await page.evaluate(observe, true);
+          await page.evaluate(x => {
+            const w = window.__game.missionForProfiling().runtime.world;
+            w.setVehicleCoordinates(w.pedVehicle(1), x, -1148, 23.5);
+          }, rider.position.x + offset);
+          await page.waitForFunction(text => document.querySelector('.prompt')?.textContent === text, text, { timeout: 3000 });
+          const check = await page.evaluate(observe);
+          if (check.brief !== 'INTRO2G' || check.rider.frozen || check.prompt !== text)
+            throw Error('Overtake cue did not match the live brief');
+          appendFileSync(dir + '/trace.jsonl', JSON.stringify(check) + '\n');
+          console.log('Overtake', check.ms, check.prompt);
+          await page.screenshot({ path: dir + '/overtake-' + offset + '.jpg' });
+        }
+      }
+      awayAt = s.ms;
       await page.evaluate(({homeward,far}) => {
         const w = window.__game.missionForProfiling().runtime.world;
         if (homeward) w.setVehicleCoordinates(w.pedVehicle(1), 1844, -1340, 13.3);
         else if (far) w.setVehicleCoordinates(w.pedVehicle(1), 1644.773, -1051.334, 22.898);
         else w.setVehicleCoordinates(w.pedVehicle(1), 1310, -1148, 23.5);
       }, {homeward:returnHold,far:distantHold});
+      if (overtake) continue; // Both staged samples are newer than s.
     }
     if (awayAt) {
       appendFileSync(dir + '/trace.jsonl', JSON.stringify(s) + '\n');

@@ -14,7 +14,7 @@ export function mapToWorld(x:number,y:number){return {x:x*6000-3000,z:y*6000-300
  * the player's (for the trace's up and down triangles), `shortRange` hides it off the radar, `fade` keeps its own
  * alpha instead of the distance fade. */
 export interface LiveBlip {
- /** A friendly rider whose bike the script is explicitly holding. */
+ /** True for a held bicycle, false for a free bicycle, absent on other markers. */
  waitingRider?:boolean;
  /** The full map can show a different position and relative height while inside. */
  street?:{x:number;z:number;dz:number};
@@ -244,16 +244,18 @@ export class NativeMap {
   this.draw();}
  update(position:{x:number;z:number},heading:number,radar?:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}){this.stepMapKeys();if(radar)this.radar=radar;this.position={x:position.x,z:position.z};this.heading=heading;this.draw();}
  snapshot(){return {position:{...this.position},heading:this.heading,...this.radar};}
- /** Sprites and waypoints normally cover traces. A waiting rider is the
-  * target of the regroup instruction, so paint it above both layers. */
+ /** The companion marker must survive a waypoint at the same location
+  * while riding and while held. Defer one marker, preferring a held bike. */
  private drawTraces(trace:(blip:LiveBlip)=>void){
-  let waiting:LiveBlip|undefined;
+  let rider:LiveBlip|undefined;
   for(const blip of this.liveBlips){
    if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
-   if(!waiting&&blip.friendly&&blip.waitingRider)waiting=blip;
-   else trace(blip);
+   if(blip.friendly&&blip.waitingRider!==undefined&&(!rider||!rider.waitingRider&&blip.waitingRider)){
+    if(rider)trace(rider);
+    rider=blip;
+   }else trace(blip);
   }
-  if(waiting)return ()=>trace(waiting);
+  return rider;
  }
  /** CRadar::DrawBlips with the frontend's map drawing (m_bDrawingMap): ordinary traces at blip size 1 with a height
   * triangle, and every sprite, short-range ones included, sized in the screen lines the menu draws in. */
@@ -272,7 +274,7 @@ export class NativeMap {
    const size=blip.friendly?Math.max(1,3*w/shown/u):1;
    drawTrace(c,q,u,size,dz,colour);
   };
-  const drawWaiting=this.drawTraces(trace);
+  const rider=this.drawTraces(trace);
   // DrawRadarSprite: 8 lines either side of the blip.
   const sprite=(img:HTMLImageElement,x:number,z:number)=>{const q=at(x,z);c.drawImage(img,q.x-8*u,q.y-8*u,16*u,16*u);};
   for(const blip of this.blips){const img=this.blipSprites.get(blip.sprite);if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(blip.x,-blip.y,blip.shortRange))sprite(img,blip.x,-blip.y);}
@@ -281,8 +283,7 @@ export class NativeMap {
    const img=this.blipSprites.get(blip.sprite),point=blip.street??blip;
    if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(point.x,point.z,blip.shortRange))sprite(img,point.x,point.z);
   }
-  // Leave the waiting rider visible when the player taps its exact location.
-  return drawWaiting;
+  if(rider)return ()=>trace(rider);
  }
  /** The full map's zoom and pan, and the zoom and pan keys held on it. */
  private readonly view=new FrontendMapView();private readonly mapKeys=new Set<string>();private mapKeyTick=0;
@@ -312,7 +313,7 @@ export class NativeMap {
    c.clearRect(0,0,w,w);c.fillStyle='#79aabd';c.fillRect(0,0,w,w);
    if(this.loaded)c.drawImage(this.image,-ox*scale,-oy*scale,scale,scale);
    for(const o of this.zoneOverlays){const a=worldToMap(o.x1,o.z1),b=worldToMap(o.x2,o.z2);c.fillStyle=o.colour;c.fillRect((a.x-ox)*scale,(a.y-oy)*scale,(b.x-a.x)*scale,(b.y-a.y)*scale);}
-   const drawWaiting=this.drawMapBlips(c,w,ox,oy,scale);
+   const drawRider=this.drawMapBlips(c,w,ox,oy,scale);
    const px=(p.x-ox)*scale,py=(p.y-oy)*scale;
    // The frontend map has no north blip and no line to the waypoint: the waypoint's own sprite at its spot, drawn
    // after the other blips, and the player as DrawYouAreHereSprite (below).
@@ -320,7 +321,7 @@ export class NativeMap {
    if(this.waypoint){const target=worldToMap(this.waypoint.x,this.waypoint.z),tx=(target.x-ox)*scale,ty=(target.y-oy)*scale;
     if(this.sprites.waypoint)c.drawImage(this.sprites.waypoint,tx-8*u,ty-8*u,16*u,16*u);
     else{c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=3;c.beginPath();c.arc(tx,ty,8*u,0,Math.PI*2);c.fill();c.stroke();}}
-   drawWaiting?.();
+   drawRider?.();
    // CRadar::DrawYouAreHereSprite: RADAR_SPRITE_MAP_HERE (hud.txd's arrow), shown and hidden in turn every 700 ms,
    // turned to the player's heading plus 180 degrees (the browser heading itself), corners 25 lines out, and set 17
    // screen pixels from him a quarter turn round from that angle.
@@ -402,7 +403,7 @@ export class NativeMap {
     drawTrace(c,p,u,s,dz,blip.colour??'#fff');
     c.restore();
    };
-   const drawWaiting=this.drawTraces(trace);
+   const rider=this.drawTraces(trace);
    // CRadar::DrawBlips' sprite pass: a short-range blip only within the radar, the others limited to its rim.
    for(const blip of this.blips){
     const img=this.blipSprites.get(blip.sprite);if(!img||!displayThisBlip(blip.sprite,this.indoors))continue;
@@ -421,7 +422,7 @@ export class NativeMap {
    if(this.waypoint&&waypoint)sprite(waypoint,screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range))));
    else if(this.waypoint){const q=screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range)));c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=2;c.beginPath();c.arc(q.x,q.y,Math.max(4,w*.035),0,Math.PI*2);c.fill();c.stroke();}
    // Distant targets can project to exactly the same point on the rim.
-   drawWaiting?.();
+   if(rider)trace(rider);
    // RADAR_SPRITE_CENTRE: DrawRotatingRadarSprite at heading - m_fRadarOrientation - 180 degrees, corners 8 lines out.
    // Its vertices put the texture's first row at the bottom, turned counterclockwise by the angle; the native headings
    // are the browser ones plus 180 degrees, which cancels in the difference.

@@ -24,7 +24,7 @@ test('a waiting companion stays in view when opening the map from the far checkp
    map.toggle(false);
    return {pixels:n,marker:n?sum/n/w:null,player:position.x,zoom:map.view.half};
   };
-  return {near:sample(210),coincident:sample(580,true,false,true),edge:sample(440),far:sample(580),remote:sample(1390),hidden:sample(580,true,true),released:sample(580,false)};
+  return {moving:sample(82,false,false,true),near:sample(210),coincident:sample(580,true,false,true),edge:sample(440),far:sample(580),remote:sample(1390),hidden:sample(580,true,true),released:sample(580,false)};
  });
  console.log('Chase map',JSON.stringify(rows));
  for(const row of [rows.coincident,rows.edge,rows.far,rows.remote]){
@@ -33,6 +33,7 @@ test('a waiting companion stays in view when opening the map from the far checkp
   expect(row.player).toBeLessThan(.925);
   expect(row.player).toBeGreaterThan(row.marker!);
  }
+ expect(rows.moving.pixels).toBeGreaterThan(300);
  expect(rows.near.player).toBeCloseTo(.5);
  expect(rows.near.zoom).toBe(1100);
  expect(rows.released.player).toBeCloseTo(.5);
@@ -40,7 +41,7 @@ test('a waiting companion stays in view when opening the map from the far checkp
  expect(rows.hidden.pixels).toBe(0);
 });
 
-test('a waypoint in the direction of the waiting rider does not erase the blue marker',async({page})=>{
+test('a waypoint in the direction of a companion does not erase the blue marker',async({page})=>{
  await page.goto('/models.html');
  const rows=await page.evaluate(async()=>{
   const path='/src/ui/NativeMap.ts',sprites='/src/ui/nativeHudSprites.ts';
@@ -53,10 +54,10 @@ test('a waypoint in the direction of the waiting rider does not erase the blue m
   map.showRadar(true,true);
   map.setRadarMode('blips');
   const canvas=host.querySelector<HTMLCanvasElement>('.minimap-button canvas')!,ctx=canvas.getContext('2d')!;
-  const sample=(distance:number,touch:boolean,waypoint:boolean,dz=0)=>{
+  const sample=(distance:number,touch:boolean,waypoint:boolean,dz=0,waitingRider=true)=>{
    document.documentElement.classList.toggle('touch',touch);
-   map.setLiveBlips([{x:distance,z:0,dz,colour:'rgb(20,25,200)',size:1,friendly:true,waitingRider:true}]);
-   map.waypoint=waypoint?{x:1400,z:0}:undefined;
+   map.setLiveBlips([{x:distance,z:0,dz,colour:'rgb(20,25,200)',size:waitingRider?1:3,friendly:true,waitingRider}]);
+   map.waypoint=waypoint?{x:waitingRider?1400:distance,z:0}:undefined;
    map.update({x:0,z:0},0,{range:180,viewHeading:Math.PI});
    const {data}=ctx.getImageData(0,0,canvas.width,canvas.height);
    let count=0,alpha=0;
@@ -66,7 +67,7 @@ test('a waypoint in the direction of the waiting rider does not erase the blue m
    }
    return {count,alpha};
   };
-  return {normal:sample(500,true,false),waypoint:sample(500,true,true),above:sample(500,true,true,10),
+  return {moving:sample(-82,true,true,0,false),normal:sample(500,true,false),waypoint:sample(500,true,true),above:sample(500,true,true,10),
    below:sample(500,true,true,-10),desktop:sample(2165,false,false)};
  });
  console.log('Chase radar',JSON.stringify(rows));

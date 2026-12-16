@@ -55,3 +55,21 @@ test('regroup directions follow the marked, held rider and the script release bo
  expect(regroupInstruction('INTRO2J',[],home,true)).toBeUndefined();
  expect(regroupInstruction('INTRO2K',[rider],home,true)).toBeUndefined();
 });
+
+test('the touch chase distinguishes an overtaken rider from one the player must catch',()=>{
+ // First straight in the compact replay. The player has passed Sweet.
+ const player={x:1345,z:1148},sweet={friendly:true,waitingRider:false,x:1263,z:1148};
+ const east=Math.PI/2;
+ expect(regroupInstruction('INTRO2G',[sweet],player,true,east)).toBe('Sweet is behind you. Stay close.');
+ expect(regroupInstruction('INTRO2J',[sweet],player,false,-east)).toBe('Ryder is ahead. Catch up.');
+ // Turning across the road and the six-second brief lingering inside the
+ // script's 60 × 60 half extents both use the normal script text.
+ expect(regroupInstruction('INTRO2G',[sweet],player,true,0)).toBeUndefined();
+ expect(regroupInstruction('INTRO2G',[sweet],{x:1323,z:1208},true,east)).toBeUndefined();
+ expect(regroupInstruction('INTRO2G',[{...sweet,friendly:false}],player,true,east)).toBeUndefined();
+ expect(regroupInstruction('INTRO2G',[{x:1263,z:1148,friendly:true}],player,true,east)).toBeUndefined();
+ expect(regroupInstruction('INTRO2K',[sweet],player,true,east)).toBeUndefined();
+ expect(regroupInstruction('INTRO2G',[sweet],player,true)).toBeUndefined();
+ expect(regroupInstruction('INTRO2G',[{...sweet,waitingRider:true,x:1130}],player,true,east))
+  .toBe('Meet Sweet at the blue marker (215\u00a0m).');
+});

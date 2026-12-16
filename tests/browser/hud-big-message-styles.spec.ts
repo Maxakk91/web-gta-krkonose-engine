@@ -127,23 +127,32 @@ test('regroup distances stay together between the steering arrows and pedals',as
  });
  for(const [width,height] of [[568,320],[667,375],[844,390]]){
   await page.setViewportSize({width,height});
-  const layout=await page.evaluate(async()=>{
+  const layouts=await page.evaluate(async()=>{
    const path='/src/ui/nativeRadar.ts',{regroupInstruction}=await import(path);
    const h=(window as any).__resultHUD;
-   h.message(regroupInstruction('INTRO2J',[{friendly:true,waitingRider:true,x:445,z:0}],{x:0,z:0},true));
-   const prompt=h.element.querySelector('.prompt'),node=prompt.firstChild;
-   const range=document.createRange();
-   range.setStart(node,node.textContent.indexOf('445'));range.setEnd(node,node.length);
-   const units=range.getClientRects().length;
-   range.selectNodeContents(prompt);
-   const rects=Array.from(range.getClientRects());
-   return {units,left:Math.min(...rects.map(r=>r.left)),right:Math.max(...rects.map(r=>r.right)),
-    bottom:Math.max(...rects.map(r=>r.bottom)),lines:rects.length};
+   const measure=(x:number,waitingRider:boolean)=>{
+    const key=waitingRider?'INTRO2J':'INTRO2G';
+    h.message(regroupInstruction(key,[{friendly:true,waitingRider,x,z:0}],{x:0,z:0},true,Math.PI/2));
+    const prompt=h.element.querySelector('.prompt'),node=prompt.firstChild;
+    const range=document.createRange();
+    if(waitingRider){
+     range.setStart(node,node.textContent.indexOf('445'));range.setEnd(node,node.length);
+    }
+    const units=range.getClientRects().length;
+    range.selectNodeContents(prompt);
+    const rects=Array.from(range.getClientRects());
+    return {units,left:Math.min(...rects.map(r=>r.left)),right:Math.max(...rects.map(r=>r.right)),
+     bottom:Math.max(...rects.map(r=>r.bottom)),lines:rects.length};
+   };
+   return [measure(445,true),measure(82,false),measure(-82,false)];
   });
-  expect(layout.units).toBe(1);
-  expect(layout.lines).toBeLessThanOrEqual(2);
-  expect(layout.left).toBeGreaterThan(width*.25);
-  expect(layout.right).toBeLessThan(width*.7);
-  expect(layout.bottom).toBeLessThan(height);
+  expect(layouts[0].units).toBe(1);
+  for(const layout of layouts){
+   expect(layout.lines).toBeGreaterThan(0);
+   expect(layout.lines).toBeLessThanOrEqual(2);
+   expect(layout.left).toBeGreaterThan(width*.25);
+   expect(layout.right).toBeLessThan(width*.7);
+   expect(layout.bottom).toBeLessThan(height);
+  }
  }
 });

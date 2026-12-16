@@ -49,13 +49,22 @@ export const RADAR_SPRITE_NAMES:readonly (string|undefined)[]=[undefined,undefin
  * starts before the rider is held. Waiting at the finish works until that
  * hold, then the player has to go to the marked rider to resume the route.
  * Leave the script brief, history and timers alone. */
-export function regroupInstruction(key:string,blips:readonly import('./NativeMap').LiveBlip[],player:{x:number;z:number},radar:boolean){
+export function regroupInstruction(key:string,blips:readonly import('./NativeMap').LiveBlip[],player:{x:number;z:number},radar:boolean,bikeHeading?:number){
  if(key!=='INTRO2G'&&key!=='INTRO2J')return;
- const rider=blips.find(b=>b.friendly&&b.waitingRider);
+ const rider=blips.find(b=>b.friendly&&b.waitingRider)??(bikeHeading===undefined?undefined:blips.find(b=>b.friendly&&b.waitingRider===false));
  if(!rider)return;
- const distance=Math.hypot(rider.x-player.x,rider.z-player.z);
+ const dx=rider.x-player.x,dz=rider.z-player.z,extent=Math.max(Math.abs(dx),Math.abs(dz));
+ const name=key==='INTRO2G'?'Sweet':'Ryder';
+ if(!rider.waitingRider){
+  // On touch, disambiguate the warning relative to the bike, even while
+  // looking back. The brief can outlast the 60-unit check by six seconds.
+  if(bikeHeading===undefined||extent<=60)return;
+  const {u:across,v:along}=radarPoint({x:dx,z:dz},bikeHeading,1);
+  if(Math.abs(along)<=Math.abs(across))return;
+  return along<0?`${name} is behind you. Stay close.`:`${name} is ahead. Catch up.`;
+ }
  // The script can take another scan to release the bike after re-entry.
- if(Math.max(Math.abs(rider.x-player.x),Math.abs(rider.z-player.z))<=130)return;
- const metres=Math.round(distance/5)*5,name=key==='INTRO2G'?'Sweet':'Ryder';
+ if(extent<=130)return;
+ const metres=Math.round(Math.hypot(dx,dz)/5)*5;
  return radar?`Meet ${name} at the blue marker (${metres}\u00a0m).`:`${name} is waiting ${metres}\u00a0m away. Check the map.`;
 }
