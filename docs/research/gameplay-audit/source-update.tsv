@@ -36,7 +36,7 @@ src/engine/ScmZones.ts	78	AST	19	1	23-24
 src/engine/ScriptCameraShake.ts	48	AST	4	0	-
 src/engine/areaCode.ts	3	AST	1	0	-
 src/input/GamepadInput.ts	118	AST	14	0	-
-src/input/Input.ts	293	AST	48	0	-
+src/input/Input.ts	299	AST	51	0	-
 src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
@@ -52,7 +52,7 @@ src/render/cameraLook.ts	46	AST	5	0	-
 src/render/cameraProjection.ts	29	AST	3	0	-
 src/render/characterBounds.ts	65	AST	5	0	-
 src/render/nativeCarFrames.ts	26	AST	3	0	-
-src/render/nativeWheelAnimation.ts	36	AST	5	0	-
+src/render/nativeWheelAnimation.ts	42	AST	5	0	-
 src/render/nativeWheelRestPose.ts	15	AST	1	1	4-5
 src/render/terrainGroups.ts	81	AST	4	0	-
 src/simulation/BicycleEscort.ts	204	AST	9	0	-
@@ -83,7 +83,7 @@ src/simulation/characterMovement.ts	192	AST	14	0	-
 src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
 src/simulation/fx/WorldFx.ts	346	AST	62	2	34,319-320
-src/simulation/installNativeCar.ts	342	AST	57	0	-
+src/simulation/installNativeCar.ts	356	AST	58	0	-
 src/simulation/introCheckpoint.ts	404	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	64	AST	8	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-

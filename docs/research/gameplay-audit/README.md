@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[Short taps and car rendering](steering-taps.md) follows a missed steering correction and two Gas taps counted as one. It covers the touch ride to Ryder, the uninterrupted prologue, car transform comparisons and WebKit menu checks.
+
 [Regrouping on the first ride](companion-recovery.md) traces a 443.6 m gap at the finish, guidance for both companions and mismatched motion readings for riders, passengers and players landing on foot.
 
 [From the first save to Ryder](ryder-directions.md) covers contradictory directions after a load, one tap that both ended a call and sent the player towards a car, overlapping dialogue and the shop checkpoint.
@@ -54,11 +56,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,098 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,110 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `13dbf85b` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,880 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 106 earlier files with changed measurements. A dash means no value. The scan counts 17,215 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `6dce7981` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,906 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 106 earlier files with changed measurements. A dash means no value. The scan counts 17,219 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
