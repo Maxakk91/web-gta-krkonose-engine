@@ -1,13 +1,22 @@
 import {expect,test} from '@playwright/test';
-import turn from '../fixtures/escort-turn.json' with {type:'json'};
+import returning from '../fixtures/escort-return.json' with {type:'json'};
+import closing from '../fixtures/escort-closing.json' with {type:'json'};
+import braking from '../fixtures/escort-turn.json' with {type:'json'};
 
 // Touch replay 180.850–183.316 s. The car stopped broadside just before
 // the first sharp turn. Replay the bicycle track and let the real escort
 // controller and chassis choose the car's path. Mirror to test both sides.
 // Samples are ms, east, north, forward X/Y, speed and brake state.
-for(const side of [1,-1])test('a side escort stays out of the braking rider’s turn, side '+side,async({page})=>{
+// At 545.316 s of another run the escort was behind and accelerating
+// while the rider turned under power. Both runs use the same junction.
+for(const [name,turn,heading,velocity] of [
+ ['braking',braking,[.9182,.396],[14.4674,6.5121]],
+ ['accelerating',closing,[0.99954,0.02975],[8.10638,0.36408]],
+ // At 657.983 s the car approached the turn on the return leg at 20 m/s.
+ ['returning',returning,[0.12121,-0.99173],[2.94708,-19.86626]],
+] as const)for(const side of [1,-1])test('a side escort stays out of the '+name+' rider’s turn, side '+side,async({page})=>{
  await page.goto('/models.html');
- const result=await page.evaluate(async({side,turn})=>{
+ const result=await page.evaluate(async({side,turn,heading,velocity})=>{
   const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{loadFixedWorldCar},{loadWorldRoadMaterials},
    {WorldBike},{WorldCar},{Simulation},{ScriptCarMissions},{THREE,RAPIER}]=await Promise.all([
    '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts','/src/assets/fixedWorldCar.ts',
@@ -21,7 +30,7 @@ for(const side of [1,-1])test('a side escort stays out of the braking rider’s 
   sim.player.position={x:14,y:1,z:18};
   const bike=new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId:481,primaryColor:-1,secondaryColor:-1}),{x:0,y:1,z:10},0);
   const car=new WorldCar(sim,scene,await loadFixedWorldCar(catalog,{modelId:412,primaryColor:53,secondaryColor:0}),
-   {x:0,y:1,z:0},await loadWorldRoadMaterials(url),-Math.atan2(side*.9182,.396));
+   {x:0,y:1,z:0},await loadWorldRoadMaterials(url),-Math.atan2(side*heading[0],heading[1]));
   const ai=new ScriptCarMissions(()=>undefined);
   ai.player=()=>({position:bike.body.translation(),vehicle:bike,velocity:bike.body.linvel()});
   try{
@@ -30,9 +39,9 @@ for(const side of [1,-1])test('a side escort stays out of the braking rider’s 
    }
    bike.finishEnter();
    const y=bike.body.translation().y;
-   car.car.body.setLinvel({x:side*14.4674,y:0,z:-6.5121},true);
+   car.car.body.setLinvel({x:side*velocity[0],y:0,z:-velocity[1]},true);
    ai.carMission(car,{mission:side===1?29:30,target:bike,cruise:30,style:3});
-   let index=0,minDistance=Infinity,contactFrames=0,restarted=false;
+   let index=0,minDistance=Infinity,contactFrames=0,restarted=false,resumed=false;
    const history=[];
    for(let frame=0;frame*dt*1000<turn.at(-1)![0];frame++){
     const ms=frame*dt*1000;
@@ -49,13 +58,16 @@ for(const side of [1,-1])test('a side escort stays out of the braking rider’s 
     const p=car.car.body.translation(),u=car.autopilot?.native;
     if(frame%15===0)history.push([frame,p.x,p.z,u?.gas,u?.brake].map(n=>+n.toFixed(2)));
     if(u?.gas>0&&bike.brake)restarted=true;
+    if(u?.gas>0&&ms>1000)resumed=true;
     if(car.hasBodyContact(bike))contactFrames++;
     minDistance=Math.min(minDistance,Math.hypot(p.x-side*x,p.z+z));
    }
-   return {side,minDistance,contactFrames,restarted,history};
+   return {side,minDistance,contactFrames,restarted,resumed,history};
   }finally{bike.dispose();car.dispose();sim.dispose();}
- },{turn,side});
- console.log('Recorded corner',JSON.stringify(result));
+ },{turn,side,heading,velocity});
+ console.log('Recorded corner',JSON.stringify({name,...result}));
  expect(result.contactFrames).toBe(0);
  expect(result.restarted).toBe(false);
+ expect(result.resumed).toBe(true);
+ expect(result.minDistance).toBeGreaterThan(name==='braking'?4.5:4);
 });

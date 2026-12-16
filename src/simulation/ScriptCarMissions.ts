@@ -140,6 +140,25 @@ function crossingRider(car:FollowPathCar,at:{x:number;y:number;z:number},v:{x:nu
  const leave=(Math.abs(across)+side)/Math.abs(lateral);
  return along-closing*enter>=-longitudinal&&along-closing*leave<=longitudinal;
 }
+/** A rider entering the escort's lane can still be pedalling. Check
+ * relative motion along the car's heading before it closes the gap. */
+function catchingRider(car:FollowPathCar,dx:number,dy:number,velocity:{x:number;z:number},
+ bicycle:{x:number;y:number},own:{x:number;y:number}){
+ const {x:fx,y:fy}=car.forward;
+ const ahead=-dx*fx-dy*fy;
+ if(ahead<=own.y)return false;
+ const vx=car.moveSpeed.x*50-velocity.x,vy=car.moveSpeed.y*50+velocity.z;
+ const closing=vx*fx+vy*fy;
+ if(closing<=0)return false;
+ const side=dx*fy-dy*fx,inward=vy*fx-vx*fy;
+ if(side*inward<=0||Math.abs(inward)<1)return false;
+ // Allow for the length of the bike as it turns broadside to the car.
+ const radius=own.x+bicycle.y;
+ const enter=Math.max(0,(Math.abs(side)-radius)/Math.abs(inward));
+ const leave=(Math.abs(side)+radius)/Math.abs(inward);
+ const nose=(ahead-own.y-bicycle.y)/closing;
+ return enter<=1.25&&nose<=Math.min(leave,1.25)&&ahead-closing*enter>0;
+}
 interface PursuitVehicle extends ScriptVehicleBody {
  readonly modelId?:number;readonly gasPedal?:number;
  readonly pedalPressures?:{accelerate:number;reverse:number};readonly brake?:boolean;
@@ -674,16 +693,18 @@ export class ScriptCarMissions{
      const braking=target.brake||(target.pedalPressures?.reverse??0)>.5;
      const closing=(state.moveSpeed.x-moveSpeed.x)*forward.x+(state.moveSpeed.y-moveSpeed.y)*forward.y;
      const moving=Math.hypot(v.x,v.z)>3;
-     if(alongside&&matching&&moving&&braking&&closing>-.04)m.riderBrakedAt=this.seconds;
+     const catching=moving&&catchingRider(state,dx,dy,v,b,o);
+     if(catching||(alongside&&matching&&moving&&braking&&closing>-.04))m.riderBrakedAt=this.seconds;
      // A slow rider can still turn across the bonnet after releasing the
      // brake. Measure clearance in the car's lane as the bicycle rotates.
      if(m.riderBrakedAt!==undefined){
       const along=Math.abs(dx*state.forward.x+dy*state.forward.y);
-      const across=Math.abs(dx*state.forward.y-dy*state.forward.x);
-      if(along>=o.y+b.y+1||across>=o.x+b.x+4||this.seconds-m.riderBrakedAt>=1)m.riderBrakedAt=undefined;
+      // Lateral separation grows as soon as the car turns away. The rider
+      // must also face along the lane before the car resumes early.
+      if((matching&&along>=o.y+b.y+1)||this.seconds-m.riderBrakedAt>=1)m.riderBrakedAt=undefined;
      }
      const turning=m.riderBrakedAt!==undefined;
-     if(crossingRider(state,p,v,b,o)||turning){
+     if(turning||catching||crossingRider(state,p,v,b,o)){
       m.blockedRider=undefined;
       return {...COAST,brake:1};
      }
