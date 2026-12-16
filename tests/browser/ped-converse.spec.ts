@@ -13,17 +13,19 @@ test('a ped answers the player\'s Y and N, and an insulted rival comes for him',
   const tick=()=>{crowd.beforeStep(1/60,[]);sim.world.step();crowd.afterStep();for(const p of crowd.people)p.view.update(p.actor,1/60);};
   const standBeside=(p:any)=>{const q=p.actor.player.position;sim.player.position={x:q.x+2,y:q.y,z:q.z};sim.player.heading=-Math.PI/2;
    sim.playerBody.setTranslation({x:q.x+2,y:q.y+.9,z:q.z},true);sim.playerBody.setNextKinematicTranslation({x:q.x+2,y:q.y+.9,z:q.z});sim.world.step();};
-  // Ballas turf: their members and ordinary passers-by walk the street.
-  crowd.gangTurf=()=>({gang:0,strength:255});crowd.gangsNeeded=()=>1;
-  const member=async(gang:number|undefined)=>{const fits=(p:any)=>p.gang===gang&&!p.officer&&p.health>0&&p.down===0&&!p.chat&&!p.rage;
-   for(let i=0;i<400&&!crowd.people.some(fits);i++){crowd.update(i*1600);await new Promise(r=>setTimeout(r,20));}
-   const p=crowd.people.find(fits);if(!p)throw new Error(`no member of gang ${gang}: `+JSON.stringify(crowd.people.map((q:any)=>[q.gang,q.officer,q.health,q.down]))+JSON.stringify(crowd.snapshot().targets));p.loiter=true;return p;};
+  // This flat test world has no population targets. Place two independent
+  // pedestrians outside each other's conversation range, using normal views.
+  const passerBy=async(x:number,gang?:number)=>{
+   const catalog=await crowd.catalogLoad,modelRef=gang===undefined?'MALE01':catalog.gangs[gang][0];
+   const [source,speeds,stats]=await Promise.all([catalog.character(modelRef),catalog.characterSpeeds(modelRef),catalog.characterStats(modelRef)]);
+   const p=crowd.createPed({position:{x,y:12.55,z:1680},heading:0,officer:false,gang,modelRef,source,speeds,stats});
+   p.loiter=true;return p;
+  };
   const out:Record<string,unknown>={};
   try{
    // Nobody within reach ahead: nothing is said.
    out.nobody=crowd.converse('yes',{range:.01});
-   // A passer-by: one of the street's peds taken out of the gang and its party, with the normal decision maker.
-   const homie=await member(0);speaker=homie;crowd.leaveParty(homie);homie.gang=undefined;homie.decisionMaker=2;for(let i=0;i<30;i++)tick();standBeside(homie);
+   const homie=await passerBy(2488);speaker=homie;homie.decisionMaker=2;for(let i=0;i<30;i++)tick();standBeside(homie);
    out.yes=crowd.converse('yes',{range:4});
    const from={...homie.actor.player.position};let moved=0;
    for(let i=0;i<120;i++){tick();moved=Math.max(moved,Math.hypot(homie.actor.player.position.x-from.x,homie.actor.player.position.z-from.z));}
@@ -32,7 +34,7 @@ test('a ped answers the player\'s Y and N, and an insulted rival comes for him',
    standBeside(homie);out.no=crowd.converse('no',{range:4});
    let fist=false;for(let i=0;i<120;i++){tick();if(homie.view.reactionName==='fucku')fist=true;}
    out.noSaid=[...said];out.fist=fist;said.length=0;
-   const rival=await member(0);speaker=rival;crowd.leaveParty(rival);for(let i=0;i<30;i++)tick();standBeside(rival);
+   const rival=await passerBy(2500,0);speaker=rival;for(let i=0;i<30;i++)tick();standBeside(rival);
    out.insult=crowd.converse('no',{range:4});
    let came=false;for(let i=0;i<600&&!came;i++){tick();came=rival.retaliate>0;}
    out.came=came;out.rivalSaid=[...said];
