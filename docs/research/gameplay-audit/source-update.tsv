@@ -38,7 +38,8 @@ src/engine/ScmModelRequests.ts	83	AST	16	0	-
 src/engine/ScmObjects.ts	483	AST	65	2	322-328,401-404
 src/engine/ScmPickups.ts	108	AST	23	0	-
 src/engine/ScmPlayerInfo.ts	64	AST	9	0	-
-src/engine/ScmRuntime.ts	263	AST	33	2	61,248
+src/engine/ScmRuntime.ts	286	AST	36	2	62,271
+src/engine/ScmScriptBrains.ts	67	AST	11	1	52-54
 src/engine/ScmShopping.ts	254	AST	41	0	-
 src/engine/ScmThread.ts	1515	AST	23	3	1185,1324-1326,1497
 src/engine/ScmVehicleRecordings.ts	95	AST	16	1	72
@@ -51,7 +52,7 @@ src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11498	AST	2402	11	1001-1012,1243,2928,4738-4740,5318,6014,6676,7885,9351,9381,11030
+src/main.ts	11499	AST	2400	11	1001-1012,1243,2928,4738-4740,5318,6014,6676,7885,9351,9381,11031
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/CutscenePlayer.ts	285	AST	45	0	-
@@ -75,7 +76,7 @@ src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
 src/simulation/PlayerPhone.ts	94	AST	19	0	-
 src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
-src/simulation/ScmMission.ts	6058	AST	1184	34	109-111,1078-1082,1242,1402,1411,1701,1837,1838,1839,1905,1910,1999,2001,2003,2034,2229,2262,2387,2431,2517,2520,2522,2526,2578,2757,2767,2812,2979,3468,3659-3664,5078-5084,5111-5122,5335-5344,5473-5476
+src/simulation/ScmMission.ts	6049	AST	1178	34	109-111,1075-1079,1239,1399,1408,1698,1834,1835,1836,1902,1907,1996,1998,2000,2031,2226,2259,2384,2428,2514,2517,2519,2523,2575,2754,2764,2809,2976,3465,3656-3661,5069-5075,5102-5113,5326-5335,5464-5467
 src/simulation/ScmPedPool.ts	398	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1211	AST	98	1	845-850
 src/simulation/ScriptObjectViews.ts	794	AST	94	1	125-126
@@ -85,7 +86,7 @@ src/simulation/WorldBike.ts	1790	AST	156	6	80,207,299-301,350-352,354-356,477-48
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
 src/simulation/WorldFleet.ts	1622	AST	284	1	1034
-src/simulation/WorldPedestrians.ts	8204	AST	836	25	460-461,573-575,593,598-599,614,645,665,890-891,898-899,1008-1009,1032,1544,1556,1785-1787,1808-1813,1841,3226-3229,3315-3320,4143-4149,5317,5467-5474,5795-5796,6602,7409,8014-8017
+src/simulation/WorldPedestrians.ts	8220	AST	837	25	460-461,573-575,593,598-599,614,645,665,893-894,901-902,1011-1012,1035,1547,1559,1788-1790,1811-1816,1844,3231-3234,3320-3325,4148-4154,5333,5483-5490,5811-5812,6618,7425,8030-8033
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
 src/simulation/WorldPlane.ts	906	AST	137	2	605-607,702-705
 src/simulation/WorldPolice.ts	1432	AST	244	3	100,822,1375-1380

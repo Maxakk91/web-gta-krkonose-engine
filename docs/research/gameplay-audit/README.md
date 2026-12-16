@@ -2,9 +2,11 @@
 
 ## First session checks · December 16
 
+[Opening scripts](opening-scripts.md) covers a character running two scripts, repeated population scans and 3,120 temporary records removed from four seconds of the prologue. The full touch ride cleared the skatepark and ran out of health 173 m from home. The staged retry reached the next mission after a save and reload.
+
 [First session reliability](first-session-reliability.md) covers a single HTTP 503 that skipped the first scene, a tap on the bicycle icon that selected a car, and the paused map's work on Chrome and WebKit.
 
-At `c26ece48` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 608 ms on first load and 350 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. An offline visit also matched the saved slot list. The 95th percentile interval between animation callbacks during the opening was 17 ms. These measurements do not establish frame rate on a physical phone or latency on a live host.
+At `6c8dd70a` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 945 ms on first load and 341 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. An offline visit also matched the saved slot list. The 95th percentile interval between animation callbacks during the opening was 17 ms. These measurements do not establish frame rate on a physical phone or latency on a live host.
 
 The [title tests](../../../tests/browser/title-start.spec.ts) cover a dropped renderer import, drawing the street after a delayed download, the first music request and the campaign layout at three landscape sizes. Chrome and WebKit passed all four tests including recovery from a stalled movie. The [idle check](entry-page.md#idle-menu-and-opening-movies) covers the work between redraws. The [media guide](../../ASSETS.md#startup-movies-and-music) describes how the browser uses the four loading cues and where the optional movies fit. The tests exercise skipping and a broken movie. The original videos were unavailable for playback checks.
 
@@ -90,7 +92,7 @@ The production build passed. The latest Vitest run reported 20,141 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `c26ece48` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,792 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 117 earlier files with changed measurements. A dash means no value. The scan counts 17,309 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `6c8dd70a` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,827 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 118 earlier files with changed measurements. A dash means no value. The scan counts 17,306 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
