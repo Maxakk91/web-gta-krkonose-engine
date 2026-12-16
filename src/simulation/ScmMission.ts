@@ -4112,12 +4112,18 @@ export class ScmMission {
   return settled;
  }
  /** A driving task on the car the ped is at the wheel of: CCarAI's mission, a temporary action, or the wander. */
- private startCarTask(handle:number,task:ScmScriptedTask,opcode:number){
+ private startCarTask(handle:number,task:ScmScriptedTask,opcode:number,moreRoutePoints=false){
   switch(task.kind){
    case 'carDriveToCoord':{
     const car=this.driverCar(handle,task.vehicle,opcode);
+    // The runner has already advanced its cursor. Keep momentum if the next
+    // order continues this drive, including a sequence that loops.
+    const r=this.runners.get(handle);
+    const next=r&&(r.tasks[r.at]??(r.repeat?r.tasks[0]:undefined));
+    const throughPoint=moreRoutePoints||!!next&&(next.kind==='carDriveToCoord'||next.kind==='drivePointRouteAdvanced')&&
+     (next.vehicle===-1||next.vehicle===task.vehicle);
     const drive=this.host('startScriptVehicleCoordinateTask','TASK_CAR_DRIVE_TO_COORD')(car,{x:task.x,y:task.y,z:task.z},{
-     cruise:task.speed,style:task.drivingStyle,mode:task.driveStyle,
+     cruise:task.speed,style:task.drivingStyle,mode:task.driveStyle,throughPoint,
      driverSeated:()=>{const ride=this.peds.rideOf(handle);return ride?.vehicle===task.vehicle&&ride.seat==='driver'&&!ride.offset;},
     },()=>this.peds.entity(handle));
     if(!drive)throw new UnsupportedScmCommand(-1,opcode,'TASK_CAR_DRIVE_TO_COORD','not a vehicle the browser drives');
@@ -4207,7 +4213,7 @@ export class ScmMission {
   if(seat==='driver'?this.playerCarHandle()===vehicle&&!this.playerPassengerOfVehicle(vehicle):this.playerPassengerOfVehicle(vehicle,seat))return;
   this.peds.reseat(handle,seat);
  }
- private dispatch(handle:number,task:ScmScriptedTask,opcode:number):RunnerStep|undefined{
+ private dispatch(handle:number,task:ScmScriptedTask,opcode:number,moreRoutePoints=false):RunnerStep|undefined{
   const entity=this.peds.entity(handle);
   if(entity===undefined)return {kind:'settle',then:task};
   const ride=this.peds.rideOf(handle),riding=!!ride&&!ride.offset;
@@ -4273,7 +4279,7 @@ export class ScmMission {
    // once the last is reached (gta-reversed's post-increment, which would drive on to the slot after it, is not iOS's).
    case 'drivePointRouteAdvanced':{
     const index=task.from??0,point=task.route[index];if(!point)return undefined;
-    const step=this.dispatch(handle,{kind:'carDriveToCoord',vehicle:task.vehicle,...point,speed:task.speed,driveStyle:task.driveMode,model:task.model,drivingStyle:task.drivingStyle},opcode);
+    const step=this.dispatch(handle,{kind:'carDriveToCoord',vehicle:task.vehicle,...point,speed:task.speed,driveStyle:task.driveMode,model:task.model,drivingStyle:task.drivingStyle},opcode,index+1<task.route.length);
     if(step?.kind==='held')return {...step,route:{task,next:index+1}};
     if(step?.kind==='board')return {...step,then:{...task,from:index}};
     return step;
@@ -4297,7 +4303,7 @@ export class ScmMission {
       task={...task,vehicle:this.vehicles.handleFor(found.entity,found.model)};
      }
     }
-    if(riding&&ride.seat==='driver'&&ride.vehicle===task.vehicle)return {kind:'held',drive:this.startCarTask(handle,task,opcode)};
+    if(riding&&ride.seat==='driver'&&ride.vehicle===task.vehicle)return {kind:'held',drive:this.startCarTask(handle,task,opcode,moreRoutePoints)};
     if(riding||!this.vehicles.entity(task.vehicle))return undefined;
     this.world.giveScriptPedOrder(entity,{kind:'enterCar',vehicle:task.vehicle,seat:'driver',seconds:Number.POSITIVE_INFINITY});
     return {kind:'board',vehicle:task.vehicle,then:task,fallback};

@@ -202,7 +202,7 @@ function deferRoadApproach(m:Mission){
  m.waitingForApproach=true;resetRoadRecovery(m);
  return COAST;
 }
-export interface CoordinateDriveTaskOptions{mode:number;cruise:number;style:number;driverSeated?:()=>boolean;targetBlocked?:(goal:Mission['goal'])=>boolean}
+export interface CoordinateDriveTaskOptions{throughPoint?:boolean;mode:number;cruise:number;style:number;driverSeated?:()=>boolean;targetBlocked?:(goal:Mission['goal'])=>boolean}
 export interface ScriptCarTaskHandle{running():boolean;cancel():void}
 type CoordinateDriveTask=Omit<CoordinateDriveTaskOptions,'cruise'>&{
  goal:Mission['goal'];cruiseByte:number;original:Pick<Mission,'kind'|'cruise'|'style'>;
@@ -241,6 +241,18 @@ const toNative=(v:{x:number;y:number;z:number})=>({x:v.x,y:-v.z,z:v.y});
 const moveSpeedMagnitude=(car:ScriptVehicleBody)=>{const v=car.car.body.linvel();return Math.hypot(v.x,v.y,v.z)/50;};
 
 export class ScriptCarMissions{
+ /** A seated rider coasts past a finished task before HOLD can stop the bike.
+  * Budget 10 m/s² on the final straight, below the measured dry braking
+  * rate. Only brake for speed toward the destination, leaving turns alone. */
+ private brakeForDestination(car:ScriptDrivable,m:Mission,p:Mission['goal'],v:{x:number;z:number}){
+  if(m.kind!=='gotoCoordsStraight'&&m.kind!=='gotoCoordsStraightAccurate')return false;
+  const task=this.coordinateTasks.get(car);
+  if(!task||task.throughPoint)return false;
+  const dx=task.goal.x-p.x,dz=task.goal.z-p.z,distance=Math.hypot(dx,dz);
+  const closing=(v.x*dx+v.z*dz)/(distance||1);
+  return closing>Math.sqrt(2*10*distance);
+ }
+
  private missions=new Map<ScriptDrivable,Mission>();
  private coordinateTasks=new WeakMap<ScriptDrivable,CoordinateDriveTask>();
  private playerHandoffs=new WeakSet<ScriptDrivable>();
@@ -405,7 +417,7 @@ export class ScriptCarMissions{
   const m=this.missions.get(car)??this.idle(car),cruiseByte=o.cruise&255;
   // Parking switched the engine off. A new driving task can move the parked car again.
   if(m.parked&&car.engineRunning===false&&!car.engineBroken&&!car.wrecked)car.engineRunning=true;
-  const task:CoordinateDriveTask={mode:o.mode,style:o.style,driverSeated:o.driverSeated,targetBlocked:o.targetBlocked,goal:{...goal},cruiseByte,
+  const task:CoordinateDriveTask={throughPoint:o.throughPoint,mode:o.mode,style:o.style,driverSeated:o.driverSeated,targetBlocked:o.targetBlocked,goal:{...goal},cruiseByte,
    original:{kind:m.kind,cruise:m.cruise,style:m.style}};
   if(o.cruise>0)m.cruise=cruiseByte;
   m.style=o.style;
@@ -1187,7 +1199,8 @@ export class ScriptCarMissions{
   pedals??=steerHeadingForTarget(state,goal,m.cruise,weave);
   if(reversing)return native(pedals);
   if(!recoveryEnabled)return native(pedals);
-  if(bicycle&&!m.temp&&m.kind.startsWith('gotoCoords')&&this.closingOnRider(car,state,signalMs)){
+  if(bicycle&&!m.temp&&m.kind.startsWith('gotoCoords')&&
+   (this.brakeForDestination(car,m,p,v)||this.closingOnRider(car,state,signalMs))){
    m.jammed=0;
    return native({...COAST,swerve:pedals.swerve,brake:1});
   }
