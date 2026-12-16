@@ -425,6 +425,20 @@ export class WorldFleet {
   async trafficCarBounds(modelId:number){
    return (await this.catalogReady).collisionBounds(modelId);
   }
+  // Vehicles come from vehicles.ide, separate from the map's placement
+  // records. Numeric SCM requests may arrive before the catalog opens.
+  scriptVehicleModel(model:number|string){
+   const id=typeof model==='number'?model:this.vehicleDefinition(model)?.id;
+   if(id===undefined||id<400||id>611)return undefined;
+   return {
+    id,
+    retain:(owner:object)=>this.catalogReady.then(catalog=>catalog.retainModel(id,owner)),
+    release:(owner:object)=>{
+     if(this.catalog)this.catalog.releaseModel(id,owner);
+     else void this.catalogReady.then(catalog=>catalog.releaseModel(id,owner),()=>{});
+    },
+   };
+  }
   async retainPoliceVehicle(modelId:number){await (await this.catalogReady).retainModel(modelId);}
   releasePoliceVehicle(modelId:number){this.catalog?.releaseModel(modelId);}
   /** CColModel::m_boundBox of a vehicle model (GET_MODEL_DIMENSIONS), native: read once from the loaded model and
@@ -439,18 +453,20 @@ export class WorldFleet {
     .catch(error=>{this.modelBoxes.delete(modelId);this.failures.set(`bounds:${modelId}`,String(error));});
    return undefined;
   }
+  private vehicleDefinition(model:number|string){
+   const name=typeof model==='string'?model.toLowerCase():undefined;
+   return this.catalog?.definitions.find(v=>name===undefined?v.id===model:v.model.toLowerCase()===name);
+  }
   /** CVehicleModelInfo::m_nVehicleType as vehicles.ide spells it (car, mtruck, quad, heli, plane, boat, train, bike,
    * bmx, trailer), by id or by dff name; undefined for a model that is no vehicle, null until the catalog loads. */
   vehicleIdeType(model:number|string){
    if(!this.catalog)return null;
-   const name=typeof model==='string'?model.toLowerCase():undefined;
-   return this.catalog.definitions.find(v=>name===undefined?v.id===model:v.model.toLowerCase()===name)?.type;
+   return this.vehicleDefinition(model)?.type;
   }
   /** cHandlingDataMgr's nMonetaryValue for a vehicle model (its IDE row's handling name), 0 for none. */
   modelMonetaryValue(model:number|string){
    if(!this.catalog)return 0;
-   const name=typeof model==='string'?model.toLowerCase():undefined;
-   const definition=this.catalog.definitions.find(v=>name===undefined?v.id===model:v.model.toLowerCase()===name);
+   const definition=this.vehicleDefinition(model);
    return definition?this.catalog.handling.records.find(r=>r.name===definition.handling)?.values.monetaryValue??0:0;
   }
   /** The player's zone level: 0 countryside, 1 Los Santos, 2 San Fierro, 3 Las Venturas. */
@@ -723,7 +739,8 @@ export class WorldFleet {
   * removal, engine off and abandoned. Unlike the traffic spawn it does not refuse a spot that is taken: the original
   * clears the space with CTheScripts::ClearSpaceForMissionEntity rather than declining to make the car. */
  async spawnScriptCar(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null){
-  const catalog=await this.catalogReady;
+  // Capture the retained read before a same-tick MARK_MODEL_AS_NO_LONGER_NEEDED.
+  const catalog=this.catalog??await this.catalogReady;
   const assets=await loadFixedWorldCar(catalog,{modelId,primaryColor:-1,secondaryColor:-1,plateRegion:nativeWeatherRegion(this.sim.player.position.x,-this.sim.player.position.z),raining:this.raining?.()??false,playerColours:this.playerColours()});
   if(this.disposed)return undefined;
   const ground=this.scriptSpawnGround(position),offset=-assets.collision.bounds.min[2];
@@ -749,7 +766,7 @@ export class WorldFleet {
   * then lifted off the base of its model) and kept as the mission's. Other kinds (trains are made by
   * CREATE_MISSION_TRAIN) are not built. */
  async spawnScriptVehicle(modelId:number,position:{x:number;y:number;z:number},heading:number,takeComponents?:TakeVehicleExtraSlots,takePlate?:(()=>string|undefined)|null){
-  const catalog=await this.catalogReady,definition=catalog.definitions.find(v=>v.id===modelId);
+  const catalog=this.catalog??await this.catalogReady,definition=catalog.definitions.find(v=>v.id===modelId);
   if(!definition||!(PLAYABLE_BIKES[modelId]||PLAYABLE_BOATS[modelId]||PLAYABLE_PLANES[modelId]))return this.spawnScriptCar(modelId,position,heading,takeComponents,takePlate);
   const assets=PLAYABLE_BIKES[modelId]?await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1}):await catalog.load(modelId);
   if(this.disposed)return undefined;

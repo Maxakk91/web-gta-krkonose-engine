@@ -179,6 +179,7 @@ export class ScmRuntime {
   }finally{
    // Cleanup calls the browser host. Even if it throws, this slot must leave the scheduler.
    this.game.animBlocks.releaseThread(slot.thread);
+   this.game.vehicleModels.releaseThread(slot.thread);
    if(slot.previous)slot.previous.next=slot.next;else this.head=slot.next;
    if(slot.next)slot.next.previous=slot.previous;
    this.idle.unshift(slot.id);
@@ -234,6 +235,7 @@ export class ScmRuntime {
    this.game.missionAudio.service(delta);
    // The streamer's pass: the animation blocks requested last frame are in.
    this.game.animBlocks.service(nowMs);
+   this.game.vehicleModels.service(nowMs);
    tick(this.missionLocals);
    for(let slot=this.head,next:Slot|undefined;slot;slot=next){
     next=slot.next;

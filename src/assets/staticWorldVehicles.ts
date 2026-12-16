@@ -132,26 +132,30 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
   const positions=asset.model.geometries.flatMap(g=>[...g.positions]);
   return boxCollisionFallback(name,new Float32Array(positions));
  }
- const retainedModels=new Map<number,ReturnType<typeof readVehicleModel>>();
+ const retainedModels=new Map<number,{read:ReturnType<typeof readVehicleModel>;owners:Set<object|undefined>}>();
  return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,plateBackground,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},
  pendingVehicleModels:()=>pendingVehicleModels.size,
  collisionBounds(modelId:number){
   const known=boxes.get(modelId);if(known)return known;
   const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Unknown vehicle model.');
-  const task=(retainedModels.get(modelId)??readVehicleModel(vehicle,true))
+  const task=(retainedModels.get(modelId)?.read??readVehicleModel(vehicle,true))
    .then(asset=>vehicleCollision(vehicle.model,asset).bounds);
   boxes.set(modelId,task);
   void task.catch(()=>{if(boxes.get(modelId)===task)boxes.delete(modelId);});
   return task;
  },
- retainModel(modelId:number){
-  const cached=retainedModels.get(modelId);if(cached)return cached;
+ retainModel(modelId:number,owner?:object){
+  const cached=retainedModels.get(modelId);
+  if(cached){cached.owners.add(owner);return cached.read;}
   const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Vehicle ID is missing.');
-  const pending=readVehicleModel(vehicle!);retainedModels.set(modelId,pending);
-  void pending.catch(()=>{if(retainedModels.get(modelId)===pending)retainedModels.delete(modelId);});
+  const pending=readVehicleModel(vehicle!);retainedModels.set(modelId,{read:pending,owners:new Set([owner])});
+  void pending.catch(()=>{if(retainedModels.get(modelId)?.read===pending)retainedModels.delete(modelId);});
   return pending;
  },
- releaseModel:(modelId:number)=>retainedModels.delete(modelId),
+ releaseModel(modelId:number,owner?:object){
+  const cached=retainedModels.get(modelId);
+  if(cached?.owners.delete(owner)&&!cached.owners.size)retainedModels.delete(modelId);
+ },
  setPlateText(asset:{plate?:{text:string;design:number};textures?:ModelTexture[]},text:string){
   if(!plateCharset||!asset.plate||!asset.textures||asset.plate.text===text)return;
   const texture=plateTextTexture(text,plateCharset);
@@ -161,7 +165,7 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
  async load(modelId:number,options:{plateRegion?:number}={}){
   const matches=definitions.filter(v=>v.id===modelId);requireAsset(matches.length===1,'Vehicle ID is missing or ambiguous.');const vehicle=matches[0];
   const flight=flyingHandling.get(vehicle.handling);if(vehicle.type==='plane'||vehicle.type==='heli')requireAsset(flight,`Unresolved flying handling: ${vehicle.handling}`);
-  const retained=retainedModels.get(modelId),original=await (retained??readVehicleModel(vehicle));
+  const retained=retainedModels.get(modelId)?.read,original=await (retained??readVehicleModel(vehicle));
   // Car setup mutates model geometry and plate textures; keep the streamed copy pristine.
   const asset=retained?{...original,model:structuredClone(original.model)}:original;
   let plate:{text:string;design:number}|undefined;

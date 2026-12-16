@@ -10802,6 +10802,7 @@ async function boot() {
                   if(was?.on)localLighting.startExtraColour(was.colour,false);else localLighting.stopExtraColour(false);
                   render.scriptPlayerHidden=false;cutsceneFocus=undefined;cutsceneHoldUntil=performance.now()+10000;scriptSceneDirty=true;},
                  requestModel:()=>{},
+                 scriptVehicleModel:model=>fleet?.scriptVehicleModel(model),
                  scriptModelAnimation:model=>{
                   const record=typeof model==='number'?scriptPickupModels?.byId.get(model):scriptPickupModels?.byName.get(model.toLowerCase());
                   return record?.animationBlock?{id:record.id,block:record.animationBlock}:undefined;

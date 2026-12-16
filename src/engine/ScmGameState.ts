@@ -24,6 +24,7 @@ import {ScmSequences} from './ScmSequences';
 import {ScmVehicleRecordings} from './ScmVehicleRecordings';
 import {ScmCutsceneTrack} from './ScmCutsceneTrack';
 import type {CarRecordingPlaybackHost} from './carRecordingPlayback';
+import {ScmVehicleModels} from './ScmVehicleModels';
 import {ScmAnimBlocks} from './ScmAnimBlocks';
 import {ScmPickups} from './ScmPickups';
 import {ScmGarageMessage,ScmGarages} from './ScmGarages';
@@ -534,6 +535,7 @@ export class ScmGameState {
  readonly pickups=new ScmPickups();
  /** CAnimManager's animation blocks, which a script requests by name. */
  readonly animBlocks=new ScmAnimBlocks();
+ readonly vehicleModels=new ScmVehicleModels();
  /** CVehicleRecording's files and its sixteen playback slots. */
  readonly vehicleRecordings=new ScmVehicleRecordings();
  /** CAECutsceneTrackManager, which the beat tracks play through. */
