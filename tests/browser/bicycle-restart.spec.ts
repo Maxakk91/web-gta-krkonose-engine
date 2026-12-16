@@ -141,3 +141,31 @@ test('a companion steers across the raised pavement without air steering',async(
  expect(result.dz).toBeGreaterThan(4);
  expect(result.dx).toBeLessThan(0);
 });
+
+test('a braking companion clears the outside kerb on the way home without spinning back',async({page})=>{
+ test.setTimeout(120000);
+ const id=await placeBmx(page,2044.65,-1608.15,13,197);
+ const result=await page.evaluate(async id=>{
+  const g=(window as any).__game,b=g.missionForProfiling().vehicles.entity(id);
+  // The recorded approach to the junction, just before the turn onto the eastbound link.
+  b.place({x:2044.64929,y:12.89156,z:1608.15332},{x:-.00093849,y:.98856032,z:.00011515,w:-.15082289});
+  b.body.setLinvel({x:5.42629,y:.00078,z:16.51268},true);
+  g.scriptCars().gotoCoords(b,{x:2493.82,y:12.8,z:1669.91},{cruise:25,style:2});
+  const start=g.gameTimeMs(),from=b.body.translation();
+  let braked=false,minEast=Infinity,peak=0;
+  while(g.gameTimeMs()-start<3900){
+   await new Promise(requestAnimationFrame);
+   braked ||= b.brakePedal>0;
+   minEast=Math.min(minEast,b.body.linvel().x);
+   peak=Math.max(peak,Math.abs(b.body.angvel().y));
+  }
+  const p=b.body.translation();
+  return {braked,minEast,peak,dx:p.x-from.x,dz:p.z-from.z};
+ },id);
+ console.log('Return junction',JSON.stringify(result));
+ expect(result.braked).toBe(true);
+ expect(result.minEast).toBeGreaterThan(0);
+ expect(result.dx).toBeGreaterThan(30);
+ expect(result.dz).toBeGreaterThan(5);
+ expect(result.dz).toBeLessThan(12);
+});

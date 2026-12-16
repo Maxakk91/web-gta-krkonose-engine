@@ -823,7 +823,10 @@ export class WorldBike {
   }else if(!preserveMomentum){
    linear.x=forward.x*want;linear.z=forward.z*want;
   }
-  if(!springContacts&&(!tyres||rearTyre)&&!this.onGhostRoad&&(gas>.05||sideLift>0)&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot)){
+  // Braking into a turn still carries the front wheel over low edges.
+  // A rigid tyre catching there can spin the frame across the road.
+  const canClimb=gas>.05||sideLift>0||bicycle&&rolling;
+  if(!springContacts&&(!tyres||rearTyre)&&!this.onGhostRoad&&canClimb&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot)){
    // A successful kerb lift replaces the tyre's contact with the step.
    // The solver can no longer stop that fall. Carrying the downward speed
    // through successive lifts pins a slow bicycle against the kerb.
@@ -1128,7 +1131,7 @@ export class WorldBike {
   // A face near vertical is a step; a hill's road is not.
   const low=ray(bottom+.05);
   if(!low){
-   if(!this.motorbike)return this.stepOverOpenEdge(fx,fz);
+   if(!this.motorbike)return this.stepOverOpenEdge(fx,fz,ahead);
    return;
   }
   if(Math.abs(low.normal.y)>.5)return;
@@ -1155,24 +1158,27 @@ export class WorldBike {
  /** Some road meshes have separate road and pavement triangles with no
   * vertical face between them. A tyre sphere can still jam on the edge.
   * Compare the surfaces at each axle and just beyond its leading edge. */
- private stepOverOpenEdge(fx:number,fz:number){
+ private stepOverOpenEdge(fx:number,fz:number,ahead:number){
   const p=this.body.translation(),q=this.body.rotation();
   let lift=0;
   for(let i=0;i<this.wheelSupports.length;i++){
-   const edge=this.pavementEdge(p,q,i,fx,fz,false);
+   const edge=this.pavementEdge(p,q,i,fx,fz,false,ahead);
    if(edge)lift=Math.max(lift,edge.clearance+.02);
   }
   if(!lift)return;
   this.body.setTranslation({x:p.x,y:p.y+lift,z:p.z},true);
   return true;
  }
- private pavementEdge(p:WorldPoint,q:RAPIER.Rotation,index:number,fx:number,fz:number,sideways:boolean){
+ private pavementEdge(p:WorldPoint,q:RAPIER.Rotation,index:number,fx:number,fz:number,sideways:boolean,ahead=0){
   const sample=(x:number,z:number)=>this.sim.world.castRayAndGetNormal(
    new RAPIER.Ray({x,y:p.y+MAX_KERB_HEIGHT,z},{x:0,y:-1,z:0}),1.5,true,
    RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   const {center,radius}=this.wheelSupports[index];
   const offset=rotate(q,{x:center.x,y:center.z,z:-center.y});
-  const x=p.x+offset.x,z=p.z+offset.z,reach=sideways?radius:radius+.06;
+  // Include the next physics step when approaching a gap at speed, as
+  // the horizontal face ray does. Limit the extra reach to one radius.
+  const x=p.x+offset.x,z=p.z+offset.z;
+  const reach=sideways?radius:radius+Math.max(.06,Math.min(ahead,radius));
   const top=sample(x+fx*reach,z+fz*reach);
   if(!top||top.normal.y<=.5)return;
   const clearance=MAX_KERB_HEIGHT-top.timeOfImpact-offset.y+radius;
