@@ -396,9 +396,7 @@ export interface ScmMissionWorld {
  startCutscene?():boolean;
  /** CCutsceneMgr::DeleteCutsceneData. */
  clearCutscene?():void;
- /** CStreaming's script requests. The browser streams its own world by where the player is rather than by
-  * name, so it records what the script asked for. */
- requestModel(model:number|string):void;
+ /** Resolve an archive model to its shared numeric ID and streaming lifetime. */
  scriptModel?(model:number|string,specialName?:string):import('../engine/ScmModelRequests').ScriptModel|undefined;
  /** The archive animation dependency named by a model's IDE record. IDs also identify requests made by name. */
  scriptModelAnimation?(model:number|string):{id:number;block:string}|undefined;
@@ -2619,7 +2617,7 @@ export class ScmMission {
     if(state)this.noCollisionRequests.delete(vehicle);else this.noCollisionRequests.add(vehicle);
    },
    requestModel:model=>{
-    this.requestedModels.add(String(model));this.world.requestModel(model);
+    this.requestedModels.add(String(model));
     const resource=this.world.scriptModel?.(model);
     if(resource)this.runtime.game.modelRequests.request(resource,this.runtime.currentThread);
     const dependency=this.world.scriptModelAnimation?.(model),load=this.world.loadScriptAnimationBlock;

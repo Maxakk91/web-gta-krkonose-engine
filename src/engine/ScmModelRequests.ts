@@ -40,6 +40,10 @@ export class ScmModelRequests {
    if(delay!==undefined)request.retryAt=this.clockMs+delay;
   }).finally(()=>{request.reading=undefined;});
  }
+ get pending(){
+  for(const request of this.requests.values())if(request.reading||request.retryAt!==undefined)return true;
+  return false;
+ }
  requested(id:number){return this.requests.has(id);}
  /** An unrequested asset can still be resident in the world. */
  ready(id:number){return this.requests.get(id)?.ready;}

@@ -4427,6 +4427,7 @@ async function boot() {
   let terrainPause=false;
   let modelLoad:{ready:Promise<void>;startedAt:number}|undefined;
   let resumeModelLoad=false;
+  let coveredModelWaitAt:number|undefined;
   const streamingPaused=()=>terrainPause||!!modelLoad;
   function suspendForStreaming(ready:Promise<void>){
     modelLoad={ready,startedAt:performance.now()};
@@ -7014,8 +7015,14 @@ async function boot() {
     hud.names.setVehicleName(vehicleName);
     const checkpointPending=loadingCheckpoint();
     const openingPending=openingHoldAt!==undefined;
+    // INTRO also polls models with WAIT 0 under a fully covered camera.
+    // The clock keeps advancing there, so no blocking load owns the notice.
+    if(!paused&&!checkpointPending&&!openingPending&&!modelLoad&&cameraFade.alpha===255&&hudGame?.modelRequests.pending)
+     coveredModelWaitAt??=now;
+    else coveredModelWaitAt=undefined;
+    const loadingSince=modelLoad?.startedAt??coveredModelWaitAt;
     // Loading feedback is not a CMessages brief and must not consume a neighborhood title.
-    hud.setLoadingNotice(modelLoad&&now-modelLoad.startedAt>OPENING_LOADING_MS?'Loading mission data…':
+    hud.setLoadingNotice(loadingSince!==undefined&&now-loadingSince>OPENING_LOADING_MS?'Loading mission data…':
      checkpoint?.startedAt!==undefined&&now-checkpoint.startedAt>OPENING_LOADING_MS?'Loading your save point…':
      openingHoldAt!==undefined&&now-openingHoldAt>OPENING_LOADING_MS?(navigator.onLine===false?'No connection: San Andreas loads once the connection is back.':'Loading San Andreas…'):'');
     if(checkpointTitlePending&&started&&!checkpointPending&&cameraFade.alpha<255)checkpointTitlePending=false;
@@ -9233,6 +9240,7 @@ async function boot() {
               if(Array.isArray(data.ideRecords)&&!scriptObjectViews){
                scriptObjectViews=new ScriptObjectViews(render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,data.ideRecords,sim.world);
                scriptObjectViews.onDoorMovement=position=>sound.nativeEngine?.reportDoorMovement(position);
+               scriptObjectViews.worldModel=name=>residentModels.get(name);
                scriptObjectViews.poolTable=()=>mission?.runtime.game.objects.poolTable;
                scriptObjectViews.onPoolCushion=position=>sound.missionAudioEvent(1016,{position});
                scriptObjectViews.visibleArea=()=>render.lighting.area;
@@ -10801,8 +10809,7 @@ async function boot() {
                   const was=cutscenePreviousExtraColour;cutscenePreviousExtraColour=undefined;
                   if(was?.on)localLighting.startExtraColour(was.colour,false);else localLighting.stopExtraColour(false);
                   render.scriptPlayerHidden=false;cutsceneFocus=undefined;cutsceneHoldUntil=performance.now()+10000;scriptSceneDirty=true;},
-                 requestModel:()=>{},
-                 scriptModel:(model,specialName)=>fleet?.scriptVehicleModel(model)??pedestrians?.scriptPedestrianModel(model,specialName),
+                 scriptModel:(model,specialName)=>fleet?.scriptVehicleModel(model)??pedestrians?.scriptPedestrianModel(model,specialName)??scriptObjectViews?.scriptObjectModel(model),
                  scriptModelAnimation:model=>{
                   const record=typeof model==='number'?scriptPickupModels?.byId.get(model):scriptPickupModels?.byName.get(model.toLowerCase());
                   return record?.animationBlock?{id:record.id,block:record.animationBlock}:undefined;

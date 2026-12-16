@@ -5,14 +5,17 @@ import {ScriptObjectViews} from '../src/simulation/ScriptObjectViews';
 import {readCol} from '../src/assets/col';
 import {PED_ATTRACTOR} from '../src/assets/twoDEffect';
 import type {WorldAttractor} from '../src/simulation/nativeScene';
+import {ScmModelRequests} from '../src/engine/ScmModelRequests';
 import {ScmObjects} from '../src/engine/ScmObjects';
 const open=vi.hoisted(()=>vi.fn());vi.mock('../src/assets/staticWorldArchive',()=>({openStaticWorld:(...args:unknown[])=>open(...args)}));
 afterEach(()=>{vi.useRealTimers();open.mockReset();});
-function fixture(){
+function fixture(variants=0){
  const col=new Uint8Array(readFileSync('tests/fixtures/dragonff-collision-v2.col')),dff=new Uint8Array(readFileSync('tests/fixtures/dragonff-model.dff')),data=new Uint8Array(col.length+dff.length);data.set(col);data.set(dff,col.length);
  const entries=[{name:'fixture.col',offset:0,length:col.length,archivedSectors:0},{name:'diagnostic_col2.dff',offset:col.length,length:dff.length,archivedSectors:0}],read=vi.fn(async(from:number,to:number)=>data.slice(from,to)),file={size:data.length,readRange:read};
  open.mockResolvedValue({file,entries,entry:(name:string)=>entries.find(e=>e.name===name)});
- const views=new ScriptObjectViews(new Scene(),'fixture',[{id:102,model:'diagnostic_col2',dictionary:'none',section:'objs'},{id:103,model:'without_col',dictionary:'none',section:'objs'}]),bounds=readCol(col)[0].bounds;
+ const aliases=Array.from({length:variants},(_,i)=>({id:5000+i,model:'object'+i,dictionary:'none',section:'objs'}));
+ for(const alias of aliases)entries.push({...entries[1],name:alias.model+'.dff'});
+ const views=new ScriptObjectViews(new Scene(),'fixture',[...aliases,{id:102,model:'diagnostic_col2',dictionary:'none',section:'objs'},{id:103,model:'without_col',dictionary:'none',section:'objs'}]),bounds=readCol(col)[0].bounds;
  return {views,read,bounds:{min:{x:bounds.min[0],y:bounds.min[1],z:bounds.min[2]},max:{x:bounds.max[0],y:bounds.max[1],z:bounds.max[2]}}};
 }
 
@@ -86,5 +89,87 @@ test('a loaded script prop contributes its transformed effect and current enable
   expect(scan()).toEqual([]);
   objects.remove(object.handle);
   expect(scan()).toEqual([]);
+ }finally{views.dispose();}
+});
+
+test.each(['geometry','collision'])('an immediate script retry can replace a failed %s read',async kind=>{
+ vi.useFakeTimers();
+ const {views,read,bounds}=fixture(),bytes=read.getMockImplementation()!,requests=new ScmModelRequests(),thread={};
+ let failed=false;
+ read.mockImplementation(async(from,to)=>{
+  if(!failed&&(kind==='geometry')===(from>0)){failed=true;throw new TypeError('lost connection');}
+  return bytes(from,to);
+ });
+ try{
+  requests.request(views.scriptObjectModel('DIAGNOSTIC_COL2')!,thread);
+  expect(requests.pending).toBe(true);
+  await expect(requests.flushRequested()).rejects.toThrow('lost connection');
+  expect(requests.ready(102)).toBe(false);
+  expect(requests.pending).toBe(true);
+  await requests.flushRequested();
+  expect(requests.ready(102)).toBe(true);
+  expect(requests.pending).toBe(false);
+  expect(views.modelBounds(102)).toEqual(bounds);
+  const reads=read.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(2100);
+  await views.sceneModelPart(102);
+  expect(read.mock.calls).toHaveLength(reads);
+ }finally{requests.releaseThread(thread);views.dispose();}
+});
+
+test('released building models can leave the cache while shared requests stay resident',async()=>{
+ const {views,read}=fixture(66),requests=new ScmModelRequests(),a={},b={};
+ const model=views.scriptObjectModel(102)!;
+ try{
+  requests.request(model,a);
+  requests.request(views.scriptObjectModel('DIAGNOSTIC_COL2')!,b);
+  await requests.flushRequested();
+  requests.releaseThread(a);
+  for(let i=0;i<33;i++)await views.sceneModelPart(5000+i);
+  expect(model.resident!()).toBe(true);
+  const reads=read.mock.calls.length;
+  await views.sceneModelPart(102);
+  expect(read.mock.calls).toHaveLength(reads);
+  requests.releaseThread(b);
+  for(let i=33;i<66;i++)await views.sceneModelPart(5000+i);
+  expect(model.resident!()).toBe(false);
+  expect(views.scriptObjectModel(5065)?.resident?.()).toBe(true);
+ }finally{views.dispose();}
+});
+
+test('a full terrain model can supply a requested prop without a second geometry read',async()=>{
+ const {views,read}=fixture();
+ try{
+  const terrain=await views.sceneModelPart(102);
+  views.worldModel=name=>name==='without_col'?terrain:undefined;
+  const missing=views.scriptObjectModel(103)!;
+  expect(missing.resident!()).toBe(true);
+  const reads=read.mock.calls.length;
+  const owner={};
+  await missing.retain(owner);
+  views.worldModel=undefined;
+  expect((await views.sceneModelPart(103))?.model).toBe(terrain?.model);
+  expect(read.mock.calls).toHaveLength(reads);
+  missing.release(owner);
+ }finally{views.dispose();}
+});
+
+test('a live script object remains a source for a later mission after cache eviction',async()=>{
+ const {views,read}=fixture(34),objects=new ScmObjects();
+ const object=objects.create(102,{x:0,y:0,z:0},{external:false,missionCleanup:false});
+ try{
+  views.update(objects.all);
+  await vi.waitFor(()=>expect(views.groupFor(object.handle)).toBeDefined());
+  for(let i=0;i<34;i++)await views.sceneModelPart(5000+i);
+  const model=views.scriptObjectModel('DIAGNOSTIC_COL2')!;
+  expect(model.resident!()).toBe(true);
+  // This fixture has no physics world. Its first retain still has to look
+  // up collision, but the live view should supply the geometry.
+  const geometryReads=()=>read.mock.calls.filter(([from])=>from!==0).length;
+  const reads=geometryReads(),owner={};
+  await model.retain(owner);
+  expect(geometryReads()).toBe(reads);
+  expect(views.modelBounds(102)).toBeTruthy();
+  model.release(owner);
  }finally{views.dispose();}
 });

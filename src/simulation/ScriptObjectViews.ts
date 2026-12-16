@@ -1,3 +1,5 @@
+import type {ResidentModel} from '../assets/residentModels';
+import type {ScriptModel} from '../engine/ScmModelRequests';
 import {inArea} from '../engine/areaCode';
 import {stepDoorHinge} from './doorHinge';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -43,6 +45,7 @@ import type {NativeAnimation} from '../assets/ifp';
 import {animationTime,sampleTrack,type TrackPose} from '../animation/sample';
 /** How long a failed script-object read is remembered before it is tried again. */
 const SCRIPT_OBJECT_RETRY_MS=2000;
+const IDLE_OBJECT_MODELS=32;
 /* The objects a script makes, drawn where the runtime says they are.
  *
  * ScmObjects already holds everything CObject carries for the script — position, heading, the full rotation,
@@ -77,7 +80,7 @@ function bindObjectAnimation(root:import('three').Object3D,clip:NativeAnimation)
 export class ScriptObjectViews{
  private readonly views=new Map<number,{group:Group;dispose:()=>void;model:number|string;object:ScmObject;applied:Float64Array;shown:boolean;
   physical?:ReturnType<typeof installNativeCollisionMatrix>;collision:ObjectCollision;col?:ColModel;poolGravity?:boolean;poolPending?:{move:PoolPoint;turn:PoolPoint};
-  asset:{model:import('../assets/dff').DffModel;textures:import('../assets/modelTextures').ModelTexture[]};root:import('three').Object3D;
+  asset:ResidentModel;root:import('three').Object3D;
   /** The object's own materials, and the fade alpha last put on them. */
   materials:import('three').Material[];alpha?:number;ambient?:ReturnType<typeof nativePhysicalAmbientState>;
   renderPolicy?:ReturnType<typeof placementFade>;policyArea?:number;
@@ -168,7 +171,11 @@ export class ScriptObjectViews{
  private collisionIndex?:Promise<Map<string,{entry:ImgEntry;start:number;end:number}>>;
  private readonly collisions=new Map<string,Promise<ColModel|undefined>>();
  private readonly intersectionModels=new Map<string,ObjectQueryGeometry|null|undefined>();
- private readonly models=new Map<string,Promise<{model:import('../assets/dff').DffModel;textures:import('../assets/modelTextures').ModelTexture[]}|undefined>>();
+ private readonly models=new Map<string,Promise<ResidentModel|undefined>>();
+ private readonly decoded=new Set<string>();
+ private readonly modelOwners=new Map<string,Set<object>>();
+ /** Only full-detail terrain parts can supply a script prop. */
+ worldModel?:(name:string)=>ResidentModel|undefined;
  private readonly loading=new Map<number,{object:ScmObject;model:ScmObject['model']}>();
  private readonly byId=new Map<number,IdeAssociation>();
  private readonly byName=new Map<string,IdeAssociation>();
@@ -379,6 +386,51 @@ export class ScriptObjectViews{
  /** The txd an IDE gives a model of that name (a cutscene's cast member from gta3.img). */
  textureDictionary(model:string){return this.byName.get(model.toLowerCase())?.dictionary;}
  modelId(model:string){return this.association(model)?.id;}
+ /** Negative SCM IDs have already been resolved through the used-object
+  * table. A name and its numeric IDE ID therefore share a single request. */
+ scriptObjectModel(model:number|string):ScriptModel|undefined{
+  const record=this.association(model);
+  if(!record||!['objs','tobj','anim','hier'].includes(record.section))return undefined;
+  const name=record.model.toLowerCase(),key=this.modelKey(record);
+  return {
+   id:record.id,
+   resident:()=>(this.decoded.has(key)&&this.boxes.has(name))||!!this.sharedModel(record),
+   retain:async owner=>{
+    let owners=this.modelOwners.get(key);
+    if(!owners)this.modelOwners.set(key,owners=new Set());
+    owners.add(owner);
+    // A blocking load can retry immediately on Resume. Ordinary scene
+    // consumers use a timer to avoid retrying a failed read every frame.
+    this.retryFailure(this.models,key);
+    this.retryFailure(this.collisions,name);
+    if(!await this.sceneModelPart(record.id))throw new Error('Missing script object '+name);
+   },
+   release:owner=>{
+    const owners=this.modelOwners.get(key);
+    if(!owners?.delete(owner)||owners.size)return;
+    this.modelOwners.delete(key);
+    this.trimModels();
+   },
+  };
+ }
+ /** A script can test a model that another script has already placed.
+  * Its live view survives eviction of the reusable download. */
+ private sharedModel(record:IdeAssociation){
+  const terrain=this.worldModel?.(record.model.toLowerCase());
+  if(terrain)return terrain;
+  for(const view of this.views.values())if(this.association(view.model)===record)return view.asset;
+ }
+ private modelKey(record:IdeAssociation){return (record.model+'|'+record.dictionary).toLowerCase();}
+ /** Live views keep their own asset reference. Keep recent completed reads
+  * for later spawns without pinning every building from past missions. */
+ private trimModels(){
+  if(this.decoded.size<=IDLE_OBJECT_MODELS)return;
+  for(const key of this.decoded){
+   if(this.modelOwners.has(key))continue;
+   this.decoded.delete(key);this.models.delete(key);
+   if(this.decoded.size<=IDLE_OBJECT_MODELS)break;
+  }
+ }
  /** A replacement CBuilding uses the new model's clump and COL together, without becoming a script object. */
  async sceneModelPart(model:number|string):Promise<ScenePart|undefined>{
   const record=this.association(model);if(!record)return undefined;
@@ -421,16 +473,24 @@ export class ScriptObjectViews{
  }
  /** A download or decode that fails (a dropped connection, a timeout) is not kept: after a short wait the cache forgets
   * it, so the object's model or collision is read again rather than missing for the rest of the session. */
+ private readonly failedReads=new WeakSet<Promise<unknown>>();
+ private retryFailure<T>(cache:Map<string,Promise<T>>,key:string){
+  const read=cache.get(key);
+  if(read&&this.failedReads.has(read))cache.delete(key);
+ }
  private forgetOnFailure<T>(cache:Map<string,Promise<T>>,key:string,promise:Promise<T>){
   promise.catch(error=>{
-   this.error=String(error);
+   this.error=String(error);this.failedReads.add(promise);
    setTimeout(()=>{if(cache.get(key)===promise)cache.delete(key);},SCRIPT_OBJECT_RETRY_MS);
   });
  }
  private load(record:IdeAssociation){
-  const key=`${record.model}|${record.dictionary}`.toLowerCase();let promise=this.models.get(key);
+  const key=this.modelKey(record);let promise=this.models.get(key);
+  if(this.decoded.delete(key))this.decoded.add(key);
   if(!promise){
    promise=(async()=>{
+    const resident=this.sharedModel(record);
+    if(resident)return resident;
     const source=await this.openSource();this.cache??=new ModelReadCache(source.file,source.entries);
     const entry=source.entry(`${record.model}.dff`);
     const textureEntry=source.entry(`${record.dictionary}.txd`);
@@ -439,6 +499,9 @@ export class ScriptObjectViews{
     return {model:read.model,textures:read.textures};
    })();
    this.models.set(key,promise);this.forgetOnFailure(this.models,key,promise);
+   void promise.then(asset=>{
+    if(asset&&this.models.get(key)===promise){this.decoded.add(key);this.trimModels();}
+   },()=>{});
   }
   return promise;
  }
