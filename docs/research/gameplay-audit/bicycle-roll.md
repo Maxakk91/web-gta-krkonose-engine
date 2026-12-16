@@ -52,14 +52,26 @@ The callback checks the contact timers on both axles. Previously the browser rep
 | Before | 5 of 8 | 3 of 8 |
 | With the contact timers and stat modifier | 6 of 8 | 4 of 8 |
 
-The runs used the same four charge thresholds twice each. Touch events reached slightly different physics frames. These small samples do not establish an improved success rate. In one run the front tyre had just lost support. Its timer still read 3.17 and the rider received a 5.3 m/s impulse. The bike landed on the bank, reversed spin and left on the other side. With steering at zero, vertical angular velocity went from about −1 rad/s before landing to +7.5 rad/s ten frames later. The next comparison should isolate which contact supplied that impulse. Two other attempts had at least one expired timer and correctly received no impulse.
+The runs used the same four charge thresholds twice each. Touch events reached slightly different physics frames. These small samples do not establish an improved success rate. In one run the front tyre had just lost support. Its timer still read 3.17 and the rider received a 5.3 m/s impulse. The bike landed on the bank, reversed spin and left on the other side. With steering at zero, vertical angular velocity went from about −1 rad/s before landing to +7.5 rad/s ten frames later. Two other attempts had at least one expired timer and correctly received no impulse.
 
-The [replay](../../../scripts/research/bowl-hops.mjs) starts a new game, ends the introduction for this experiment, places a rider at the bank and sends touch input. Run it against the development server in a separate terminal. Each trial writes the frame data, endpoint, launch and screenshot to `artifacts/gameplay-audit/bowl-hops/`. A separate one-trial check of this script crossed the east rim. It is excluded from the table.
+The [replay](../../../scripts/research/bowl-hops.mjs) starts a new game, ends the introduction for this experiment, places a rider at the bank and sends touch input. Run it against the development server in a separate terminal. Each trial writes the frame data, endpoint, launch and screenshot to `artifacts/gameplay-audit/bowl-hops/`. Two separate one-trial checks of this script crossed the east rim. They are excluded from the table.
 
 ```sh
 PLAYWRIGHT_TEST=5391 npm run dev -- --port 5391 --strictPort
 node scripts/research/bowl-hops.mjs 5391 8
 ```
+
+## Spin on landing with no steering
+
+Run `node scripts/research/bowl-hops.mjs 5391 --landing` with that server. This experiment restores the recorded position, orientation and velocities 40 physics steps after takeoff, on a newly mounted BMX. It holds the accelerator with steering at zero. It does not restore every rider or wheel state. Each of the three pages records 45 steps. The first reported contact with `laeskateparkla` was at step 4 in all three. The turn is the absolute net heading change from the last pre-contact pose through step 44.
+
+| Setup | Peak vertical angular speed (rad/s) | Turn |
+| --- | ---: | ---: |
+| All shapes enabled | 6.68 | 96.0° |
+| Omit frame shape 0 | 7.78 | 184.9° |
+| Omit rear wheel shape 15 | 5.71 | 60.5° |
+
+The two surfaces at the rear wheel had different slopes. Both the frame and tyre could turn the rider independently. On the first contact with all shapes enabled, angular speed rose from 3.04 to 4.16 rad/s during the controller update, before the next physics integration. Projecting angular velocity into a heading rate is sensitive to pitch. Four experimental variations on the heading calculation and airborne rotation limits lowered peak yaw but still ended on the bowl floor, below 10.3 m. The gameplay code keeps both shapes and the existing heading calculation. The reference uses suspension lines where this bike uses solid tyre spheres. The comparison leaves open how much turn a matching landing should produce.
 
 ## Work before the first frame of a new car
 

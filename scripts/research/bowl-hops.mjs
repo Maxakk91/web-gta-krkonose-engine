@@ -6,10 +6,11 @@ import { withSources } from '../port/ts.mjs';
 import { startNewGame } from './start-game.mjs';
 import { touchRideInput } from './touch-ride-input.mjs';
 
+const landing = process.argv[3] === '--landing';
 const port = Number(process.argv[2]),
-  trials = Number(process.argv[3] ?? 8);
+  trials = landing ? 3 : Number(process.argv[3] ?? 8);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(trials) || trials < 1)
-  throw Error('Expected port [trials]');
+  throw Error('Expected port [trials | --landing]');
 const { endStoryMission } = await withSources((load) => load('/tests/browser/freeRoam.ts'));
 const browser = await chromium.launch(
   process.env.PW_CHROMIUM_EXECUTABLE
@@ -25,9 +26,12 @@ try {
       viewport: { width: 667, height: 375 },
     });
     try {
-      const dir = 'artifacts/gameplay-audit/bowl-hops/' + i;
+      const omit = landing ? [null, 0, 15][i] : null;
+      const dir = 'artifacts/gameplay-audit/bowl-hops/' + (landing ? 'landing-' + (omit ?? 'both') : i);
       mkdirSync(dir, { recursive: true });
-      await ride(page, dir, 1909 + (i % 4));
+      await stage(page);
+      if (landing) await replayLanding(page, dir, omit);
+      else await ride(page, dir, 1909 + (i % 4));
     } finally {
       await page.close();
     }
@@ -36,7 +40,7 @@ try {
   await browser.close();
 }
 
-async function ride(page, dir, takeoff) {
+async function stage(page) {
   await page.addInitScript(() =>
     localStorage.setItem(
       'grove-touch-v1',
@@ -44,10 +48,6 @@ async function ride(page, dir, takeoff) {
     ),
   );
   await page.goto('/?touch=1');
-  const phone = await touchRideInput(page, dir);
-  const press = async (...keys) => {
-    if ((await phone.drive(keys, true)) === false) throw Error('Missing touch button');
-  };
   await startNewGame(page, true);
   await endStoryMission(page);
   await page.evaluate(() =>
@@ -67,6 +67,12 @@ async function ride(page, dir, takeoff) {
   );
   await page.evaluate((id) => window.__game.missionForProfiling().runtime.world.warpPedIntoCar(1, id), id);
   await page.waitForFunction((id) => window.__game.missionForProfiling().runtime.world.pedVehicle(1) === id, id);
+}
+async function ride(page, dir, takeoff) {
+  const phone = await touchRideInput(page, dir);
+  const press = async (...keys) => {
+    if ((await phone.drive(keys, true)) === false) throw Error('Missing touch button');
+  };
   await page.evaluate(() => {
     const g = window.__game,
       b = g.fleet().occupiedBike,
@@ -160,4 +166,86 @@ async function ride(page, dir, takeoff) {
   const summary = { takeoff, bank, floor, launch, impulse, exit, cleared };
   writeFileSync(dir + '/result.json', JSON.stringify(summary, null, 2));
   console.log(JSON.stringify(summary));
+}
+
+// Replay the measured pose 40 steps after launch, four steps before impact.
+// Omit one contact at a time in separate pages. Physics and controller
+// velocities are sampled on either side of beforeStep, before integration.
+async function replayLanding(page, dir, omit) {
+  const rows = await page.evaluate(async (omit) => {
+    const g = window.__game,
+      b = g.fleet().occupiedBike,
+      before = b.beforeStep,
+      world = g.sim.world,
+      body = b.body,
+      rows = [];
+    const sources = g.terrainForProfiling()?.sources;
+    if (body.numColliders() !== 16 || !b.wheelColliders.has(body.collider(15).handle))
+      throw Error('Unexpected BMX shapes');
+    b.beforeStep = function (dt, input, ...rest) {
+      if (!rows.length) {
+        if (omit !== null) body.collider(omit).setEnabled(false);
+        body.setTranslation({ x: 1915.599609375, y: 12.3773775100708, z: 1379.882568359375 }, true);
+        body.setRotation(
+          { x: -0.1408701092004776, y: 0.8558880686759949, z: -0.39145028591156006, w: -0.3072100877761841 },
+          true,
+        );
+        body.setLinvel({ x: 0.4005390703678131, y: -5.660318374633789, z: 0.5899899005889893 }, true);
+        body.setAngvel({ x: -0.012892991304397583, y: -1.0183131694793701, z: 0.011003434658050537 }, true);
+      }
+      const hits = [];
+      for (let i = 0; i < body.numColliders(); i++) {
+        const c = body.collider(i);
+        world.contactPairsWith(c, (other) =>
+          world.contactPair(c, other, (m) => {
+            for (let j = 0; j < m.numContacts(); j++) {
+              hits.push({
+                i,
+                wheel: b.wheelColliders.has(c.handle),
+                model: sources?.get(other.handle)?.modelName,
+                normal: m.normal(),
+                distance: m.contactDist(j),
+              });
+            }
+          }),
+        );
+      }
+      const pre = body.angvel(),
+        v = body.linvel(),
+        p = body.translation(),
+        q = body.rotation();
+      const result = before.call(
+        this,
+        dt,
+        { ...input, throttle: 1, pedals: { accelerate: 1, reverse: 0 }, brake: false, steer: 0 },
+        ...rest,
+      );
+      rows.push({ hits, p, q, v, pre, post: body.angvel() });
+      return result;
+    };
+    try {
+      for (let i = 0; i < 180 && rows.length < 45; i++) await new Promise(requestAnimationFrame);
+      return rows.slice(0, 45);
+    } finally {
+      b.beforeStep = before;
+    }
+  }, omit);
+  writeFileSync(dir + '/contacts.json', JSON.stringify(rows));
+  const hit = rows.findIndex((r) => r.hits.some((h) => h.model === 'laeskateparkla'));
+  if (rows.length !== 45 || hit < 1) throw Error('Did not capture the bank landing');
+  const heading = ({ x, y, z, w }) => Math.atan2(-2 * (x * z + w * y), 1 - 2 * (x * x + y * y));
+  let turn = 0;
+  for (let i = hit; i < rows.length; i++) {
+    const delta = heading(rows[i].q) - heading(rows[i - 1].q);
+    turn += Math.atan2(Math.sin(delta), Math.cos(delta));
+  }
+  console.log(
+    JSON.stringify({
+      omit,
+      hit,
+      peakYaw: Math.max(...rows.map((r) => Math.abs(r.pre.y))),
+      turnDegrees: (turn * 180) / Math.PI,
+      exit: rows.at(-1).p,
+    }),
+  );
 }
