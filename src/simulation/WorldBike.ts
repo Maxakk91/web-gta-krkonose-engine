@@ -1511,12 +1511,24 @@ export class WorldBike extends DrivableVehicle {
   this.leave(spot);
   this.sim.collisionPush={x:v.x*.2,z:v.z*.2};this.sim.player.verticalSpeed=0;this.sim.player.grounded=false;this.sim.player.speed=0;
  }
+ /** A round tyre can catch a corner outside the path of the axle.
+  * Cast just inside the contact on that same mesh. Only a low, flat
+  * top at the height of the contact can be crossed like a kerb. */
+ private pavementCornerLift(road:RAPIER.Collider,local:WorldPoint,normal:WorldPoint,sign:number,bottom:number){
+  const at=road.translation(),offset=rotate(road.rotation(),local);
+  const height=at.y+offset.y,rise=height-bottom;
+  if(rise<=.05||rise>MAX_KERB_HEIGHT)return;
+  const probe={x:at.x+offset.x-.02*normal.x*sign,y:height+.1,z:at.z+offset.z-.02*normal.z*sign};
+  const top=road.castRayAndGetNormal(new RAPIER.Ray(probe,{x:0,y:-1,z:0}),.12,true);
+  if(top&&top.normal.y>=.999&&Math.abs(top.timeOfImpact-.1)<=.01)return rise+.02;
+ }
  /** A rigid tyre can strike the edge of the next road mesh while the
   * old face still supports it. Confirm both contacts at the same axle
-  * and check the actual surface across the joint before discarding a
-  * spurious launch. A rise, wall, vehicle or frame hit stays physical. */
- private levelTyreSeam(before:WorldPoint){
+  * and check the surface across the joint. Zero means a level seam.
+  * A wall, moving body, ramp or frame hit keeps the solver response. */
+ private supportedTyreLift(before:WorldPoint){
   const supported=new Set<number>();
+  let lift=0;
   let edge:number|undefined;
   for(const [wheel,other] of this.contactPairs()){
    if((other as {removed?:boolean}).removed||other.isSensor()||other.handle===this.sim.playerCollider.handle)continue;
@@ -1525,25 +1537,37 @@ export class WorldBike extends DrivableVehicle {
     if(!m.numContacts())return;
     const n=m.normal(),sign=flipped?1:-1,up=n.y*sign;
     const target=other.parent();
-    if(!this.isTyreCollider(wheel.handle)||target&&!target.isFixed()||other.shapeType()!==RAPIER.ShapeType.TriMesh||up<.8){
+    if(!this.isTyreCollider(wheel.handle)||target&&!target.isFixed()||other.shapeType()!==RAPIER.ShapeType.TriMesh||up<.3){
      obstacle=true;return;
     }
     if(up>.999){
      if(m.contactDist(0)<=.01)supported.add(wheel.handle);
      return;
     }
-    if((before.x*n.x+before.z*n.z)*sign>=0)return;
-    const centre=wheel.translation(),offset=wheel.translationWrtParent();
+    if((before.x*n.x+before.z*n.z)*sign>=0){
+     if(up<.8)obstacle=true;
+     return;
+    }
+    const offset=wheel.translationWrtParent();
     if(!offset){obstacle=true;return;}
     const bottom=this.previous.y+rotate(this.previousRotation,offset).y-wheel.radius();
-    const top=other.castRayAndGetNormal(new RAPIER.Ray(centre,{x:0,y:-1,z:0}),wheel.radius()+.2,true);
-    if(!top||top.normal.y<.999||Math.abs(centre.y-top.timeOfImpact-bottom)>.01){obstacle=true;return;}
+    if(up<.8){
+     if(!this.occupied&&!this.autopilot){obstacle=true;return;}
+     const point=flipped?m.localContactPoint1(0):m.localContactPoint2(0);
+     const corner=point&&this.pavementCornerLift(other,point,n,sign,bottom);
+     if(!corner){obstacle=true;return;}
+     lift=Math.max(lift,corner);
+    }else{
+     const centre=wheel.translation();
+     const top=other.castRayAndGetNormal(new RAPIER.Ray(centre,{x:0,y:-1,z:0}),wheel.radius()+.2,true);
+     if(!top||top.normal.y<.999||Math.abs(centre.y-top.timeOfImpact-bottom)>.01){obstacle=true;return;}
+    }
     if(edge!==undefined&&edge!==wheel.handle){obstacle=true;return;}
     edge=wheel.handle;
    });
-   if(obstacle)return false;
+   if(obstacle)return;
   }
-  return edge!==undefined&&supported.has(edge);
+  if(edge!==undefined&&supported.has(edge))return lift;
  }
  /** Knock-off from the velocity change the contact solver applied during the world step. */
  private collisionKnockOff(impactOverrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
@@ -1553,11 +1577,21 @@ export class WorldBike extends DrivableVehicle {
   if(change<.5)return;
   // Check only unexpected upward impulses from near-level riding.
   // Keep this step's drive, braking and steering, including gravity's
-  // cancellation by the level road. Never reposition the body here.
-  if(!this.motorbike&&!this.riderForward&&this.stepTurn&&v.y>1&&Math.abs(before.y)<.6&&this.levelTyreSeam(before)){
-   this.body.setLinvel({x:before.x,y:0,z:before.z},true);
-   this.body.setAngvel(this.stepTurn,true);
-   return;
+  // cancellation by the level road. Clear a confirmed kerb as in stepUp.
+  if(!this.motorbike&&!this.riderForward&&this.stepTurn&&v.y>1&&Math.abs(before.y)<.6){
+   const lift=this.supportedTyreLift(before);
+   if(lift!==undefined){
+    if(lift>0){
+     // The solver has already pitched and twisted the frame. Lift
+     // both axles from the supported pose or the rear tyre hits next.
+     const p=this.body.translation();
+     this.body.setRotation(this.previousRotation,true);
+     this.body.setTranslation({x:p.x,y:this.previous.y+lift,z:p.z},true);
+    }
+    this.body.setLinvel({x:before.x,y:0,z:before.z},true);
+    this.body.setAngvel(this.stepTurn,true);
+    return;
+   }
   }
   this.lastCollisionSeconds=0;
   const hit=this.strongestCollision(impactOverrides,before);
