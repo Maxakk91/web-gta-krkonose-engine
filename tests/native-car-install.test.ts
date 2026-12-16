@@ -64,3 +64,48 @@ test('assembled native light materials stay white when car paint changes',()=>{
   let count=0;car.root.traverse(o=>{if(o instanceof Mesh)for(const material of Array.isArray(o.material)?o.material:[o.material]){expect((material as any).color.toArray()).toEqual([1,1,1]);count++;}});expect(count).toBeGreaterThan(0);
  }finally{car.dispose();}
 });
+test('upgrades cannot supply or shadow a base car frame with their own frame indices',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const a=assets(),part=assets().model;
+  for(const x of [3,4])a.model.frames.push({name:'engine',parent:0,matrix:new Matrix4().makeTranslation(x,2,1).toArray()});
+  const car=installNativeCar(world,new Scene(),a,pose,response);
+  const engine=car.root.getObjectByName('engine')!;
+  part.frames[0].name='engine';
+  part.frames[1].name='only_on_part';
+  const remove=car.attachPart(part,[],'wheel_lf_dummy');
+  expect(remove).toBeTypeOf('function');
+  expect(car.root.getObjectByName('only_on_part')).toBeDefined();
+  expect(car.hasFrame('only_on_part')).toBe(false);
+  expect(car.nativeFramePosition('only_on_part')).toBeUndefined();
+  expect(car.nativeFramePosition('engine')?.toArray()).toEqual([3,2,1]);
+  car.nativeFramePosition('engine')!.set(0,0,0);
+  const before=car.frameWorldPosition('engine')!;
+  engine.matrix.elements[12]+=2;
+  engine.matrixWorldNeedsUpdate=true;
+  expect(car.frameWorldPosition('engine')!.x).toBeCloseTo(before.x+2);
+  expect(car.nativeFramePosition('engine')?.x).toBe(3);
+  remove!();
+  expect(car.nativeFramePosition('engine')?.x).toBe(3);
+  car.dispose();
+});
+test('detached wheels stay gone across render passes and repairs respect distance culling',()=>{
+  world=new RAPIER.World({x:0,y:0,z:0});
+  const car=installNativeCar(world,new Scene(),assets(),pose,response);
+  const visible=()=>{
+    let count=0;
+    car.root.getObjectByName('wheel_lf_dummy')!.traverseVisible(node=>{if(node instanceof Mesh)count++;});
+    return count;
+  };
+  expect(visible()).toBe(1);
+  car.setWheelHidden('frontLeft',true);
+  for(const distance of [0,9800,45001,0]){
+    car.setViewDistance(distance,1);
+    expect(visible()).toBe(0);
+  }
+  car.setViewDistance(45001,1);
+  car.setWheelHidden('frontLeft',false);
+  expect(visible()).toBe(0);
+  car.setViewDistance(0,1);
+  expect(visible()).toBe(1);
+  car.dispose();
+});

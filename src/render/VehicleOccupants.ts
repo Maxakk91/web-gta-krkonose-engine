@@ -9,7 +9,7 @@ import type {WorldBike} from '../simulation/WorldBike';
 import type {NativePointLights} from '../world/nativePointLights';
 import {nativeContactLightMultiplier,type VehicleContactLighting} from '../simulation/nativeContactLighting';
 /** Native front-seat dummy is mirrored for the driver, as in GetSeatPositionInVehicle. */
-export function driverSeat(car:WorldCar){const dummy=car.car.root.getObjectByName('ped_frontseat');if(!dummy)return;car.car.root.updateWorldMatrix(true,true);const seat=car.car.root.worldToLocal(dummy.getWorldPosition(new Vector3()));seat.x=-Math.abs(seat.x);return seat;}
+export function driverSeat(car:WorldCar){const position=car.car.frameWorldPosition('ped_frontseat');if(!position)return;const seat=car.car.root.worldToLocal(position);seat.x=-Math.abs(seat.x);return seat;}
 /** The vehicle's render root and the physics handle used to identify its occupants. */
 export interface OccupantVehicle extends VehicleContactLighting {car:{root:import('three').Object3D;body:{handle:number}}}
 /** One NPC riding, attached to, or leaving a vehicle, pinned in its native axes. */

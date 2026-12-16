@@ -2,6 +2,7 @@ import {matrixFromNative,vectorFromNative} from '../core/nativeArrays';
 import {assertNativeVehicleTerrainSupport} from './nativeVehicleTerrainSupport';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
 import {stepWheelAnimation} from './nativeWheelAnimation';
+import {bindNativeCarFrames,type NativeCarFrames} from '../render/nativeCarFrames';
 import {bindNativeWheelAnimation,type WheelAnimationPoses} from '../render/nativeWheelAnimation';
 import {NATIVE_CAR_WHEELS} from './nativeDriveContacts';
 import {nativePhysicalAmbientState,setNativePhysicalLighting} from '../assets/nativeMaterial';
@@ -93,6 +94,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
   let paint:ReturnType<typeof bindNativeCarPaint>|undefined;
   let lights:ReturnType<typeof bindNativeCarLightMaterials>|undefined;
   let dirt:ReturnType<typeof bindNativeCarDirt>|undefined;
+  let frames:NativeCarFrames;
   let visual:ReturnType<typeof modelObject>|undefined,controller:NativeRaycastVehicle|undefined,disposed=false;
   // The body and replacement parts can reference the same immutable plate, paint or shared vehicle raster.
   const texturePool=new TexturePool();
@@ -161,8 +163,20 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
         restZ:assets.model.frames[wheelFrames.frontLeft].matrix[14],wheelRadius:frontLeft.radius,
       });
     }
-    reflection.useModel(prepared);dirt=bindNativeCarDirt(visual.materialBindings);applyNativeWheelRestPose(visual.root,wheelFrames,wheelPose.positions);wheelAnimation=bindNativeWheelAnimation(visual.root,wheelFrames,wheel=>wheelScales?.[wheel]);if(assets.lightTexture)lights=bindNativeCarLightMaterials(visual.materialBindings,assets.lightTexture,assets.lightsOnTexture&&visual.textureMap(assets.lightsOnTexture.name));paint=bindNativeCarPaint(visual.materialBindings,assets.lightTexture);if(assets.colors)paint.setColors(assets.colors);lod=bindNativeCarLod(visual.root,prepared,wheelFrames);visual.root.traverse(o=>{if(/_(ok|dam)$/.test(o.name)&&prepared.frames.some(f=>f.name===o.name.replace(/_(ok|dam)$/,'_dam')))damagedFrames.set(o.name,o);});applyDamage();
-    for(const name of DOOR_NODES){const frame=visual.root.getObjectByName(name);doorFrames.push(frame);doorPositions.push(frame?new Vector3().setFromMatrixPosition(frame.matrix):new Vector3());}
+    frames=bindNativeCarFrames(visual.root,wheelFrames);
+    reflection.useModel(prepared);
+    dirt=bindNativeCarDirt(visual.materialBindings);
+    applyNativeWheelRestPose(frames,wheelPose.positions);
+    wheelAnimation=bindNativeWheelAnimation(frames,wheel=>wheelScales?.[wheel]);
+    if(assets.lightTexture)lights=bindNativeCarLightMaterials(visual.materialBindings,assets.lightTexture,assets.lightsOnTexture&&visual.textureMap(assets.lightsOnTexture.name));
+    paint=bindNativeCarPaint(visual.materialBindings,assets.lightTexture);
+    if(assets.colors)paint.setColors(assets.colors);
+    lod=bindNativeCarLod(visual.root,prepared,wheelFrames);
+    for(const [name,node] of frames.named){
+      if(/_(ok|dam)$/.test(name)&&frames.named.has(name.replace(/_(ok|dam)$/,'_dam')))damagedFrames.set(name,node);
+    }
+    applyDamage();
+    for(const name of DOOR_NODES){const frame=frames.named.get(name);doorFrames.push(frame);doorPositions.push(frame?new Vector3().setFromMatrixPosition(frame.matrix):new Vector3());}
     // The model's Z-up to Y-up turn never changes.
     visual.root.updateMatrix();visual.root.matrixAutoUpdate=false;
     root.add(visual.root);update(1);scene.add(root);
@@ -191,7 +205,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
      * upgrade position the model's `frameName` frame gives (that frame's own matrix, under the component it hangs
      * from), lit, reflecting, painted and faded as the car's own atomics are. The returned call takes it off. */
     attachPart(model:DffModel,textures:ModelTexture[],frameName:string,options:{replace?:boolean;offsetX?:number;everyDetail?:boolean;damagedFrame?:string}={}){
-     const frame=visual?.root.getObjectByName(frameName);if(!frame||disposed)return undefined;
+     const frame=frames.named.get(frameName);if(!frame||disposed)return undefined;
      // CVehicle 0x100480d44's callbacks (0x10048171c, recursing through 0x1004817a8): a replacement destroys every
      // atomic on the component's frame and below it, the car's own and an earlier part's alike; here the car's own are
      // hidden while it stands (and the caller takes the earlier part off).
@@ -208,7 +222,7 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
      // CVehicle::AddUpgrade: a part at an upgrade position on a component other than the chassis gets a damaged copy
      // (CreateUpgradeAtomic asked for the damaged version) at the position's _dam twin, the two shown by the
      // component's damage as its own atomics are.
-     const damagedFrame=!options.replace&&component&&options.damagedFrame?visual!.root.getObjectByName(options.damagedFrame)??frame:undefined;
+     const damagedFrame=!options.replace&&component&&options.damagedFrame?frames.named.get(options.damagedFrame)??frame:undefined;
      const role:PartRole=options.replace?'replacement':damagedFrame?'intact':'position';
      const built=[build(model,textures,frame,role,options.offsetX,component,replaced,!!options.everyDetail)];
      if(damagedFrame)built.push(build(model,textures,damagedFrame,'damaged',0,component,[],false));
@@ -225,18 +239,18 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** CDoor::UpdateFrameMatrix: SetRotateKeepPos about the hinge axis in native frame space. */
     setDoorAngle(index:number,axis:number,angle:number){const frame=doorFrames[index];if(!frame)return;frame.matrix.makeRotationAxis(axisVectors[axis],angle).setPosition(doorPositions[index]);frame.matrixWorldNeedsUpdate=true;},
     /** CBouncingPanel::ProcessPanel output: the frame's rest matrix with native basis entries [column,row,value] overwritten. */
-    setFrameBasis(name:string,entries:readonly [number,number,number][]){const frame=visual!.root.getObjectByName(name),index=frame?.userData.nativeFrame;if(!frame||!Number.isInteger(index))return false;matrixFromNative(frame.matrix,assets.model.frames[index].matrix);for(const [column,row,value] of entries)frame.matrix.elements[column*4+row]=value;frame.matrixWorldNeedsUpdate=true;return true;},
-    hasFrame(name:string){return !!visual!.root.getObjectByName(name);},
+    setFrameBasis(name:string,entries:readonly [number,number,number][]){const frame=frames.named.get(name),index=frame?.userData.nativeFrame;if(!frame||!Number.isInteger(index))return false;matrixFromNative(frame.matrix,assets.model.frames[index].matrix);for(const [column,row,value] of entries)frame.matrix.elements[column*4+row]=value;frame.matrixWorldNeedsUpdate=true;return true;},
+    hasFrame(name:string){return frames.named.has(name);},
     /** The four wheel frames' names (a wheel upgrade replaces the wheel on each). */
     wheelFrameNames(){return Object.fromEntries(NATIVE_CAR_WHEELS.map(wheel=>[wheel,assets.model.frames[wheelFrames[wheel]]?.name??''])) as Record<CarWheel,string>;},
     /** CVehicle::m_fWheelScale, which CAutomobile::PreRender's wheel frame scales follow. */
     setWheelScale(wheelScale:number){wheelScales=wheelScalesFor(wheelScale);wheelAnimation?.update(wheelPrevious,wheelCurrent,1);},
     /** RwFrameGetLTM(frame)->pos: the named frame's world position, renderer space. */
-    frameWorldPosition(name:string){const frame=visual!.root.getObjectByName(name);if(!frame)return undefined;visual!.root.updateWorldMatrix(true,false);frame.updateWorldMatrix(true,false);return new Vector3().setFromMatrixPosition(frame.matrixWorld);},
+    frameWorldPosition(name:string){const frame=frames.named.get(name);if(!frame)return undefined;frame.updateWorldMatrix(true,false);return new Vector3().setFromMatrixPosition(frame.matrixWorld);},
     /** RwFrameGetMatrix(frame)->pos: the named frame's position relative to its parent, in native units. */
-    nativeFramePosition(name:string){const index=visual!.root.getObjectByName(name)?.userData.nativeFrame;return Number.isInteger(index)?vectorFromNative(new Vector3(),assets.model.frames[index].matrix,12):undefined;},
+    nativeFramePosition(name:string){const index=frames.named.get(name)?.userData.nativeFrame;return Number.isInteger(index)?vectorFromNative(new Vector3(),assets.model.frames[index].matrix,12):undefined;},
     /** Detached copy of a component's currently visible atomics in native frame space, for flying components. */
-    cloneComponent(name:string){const frame=visual!.root.getObjectByName(name);if(!frame)return;frame.updateWorldMatrix(true,true);const copy=new Group();frame.traverse(o=>{if(o!==frame&&o instanceof Mesh&&o.visible&&(o.parent===frame||o.parent?.visible)){const mesh=o.clone(false);mesh.matrixAutoUpdate=false;mesh.matrix.copy(new Matrix4().copy(frame.matrixWorld).invert().multiply(o.matrixWorld));copy.add(mesh);}});return copy.children.length?{object:copy,matrixWorld:frame.matrixWorld.clone()}:undefined;},
+    cloneComponent(name:string){const frame=frames.named.get(name);if(!frame)return;frame.updateWorldMatrix(true,true);const copy=new Group();frame.traverse(o=>{if(o!==frame&&o instanceof Mesh&&o.visible&&(o.parent===frame||o.parent?.visible)){const mesh=o.clone(false);mesh.matrixAutoUpdate=false;mesh.matrix.copy(new Matrix4().copy(frame.matrixWorld).invert().multiply(o.matrixWorld));copy.add(mesh);}});return copy.children.length?{object:copy,matrixWorld:frame.matrixWorld.clone()}:undefined;},
     setViewDistance(distanceSquared:number,generationMultiplier:number){
      requireAsset(!disposed,'Native car is disposed.');const result=lod!.update(distanceSquared,generationMultiplier);
      // The parts are high-detail atomics: the far _vlo model draws without them.
@@ -254,8 +268,10 @@ export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCar
     /** RpAtomicSetFlags(wheel atomic, 0): the wheel drawn at that corner stops rendering (BlowUpCar hides the left
      * front one as it flies off). */
     setWheelHidden(wheel:CarWheel,hidden:boolean){
-     requireAsset(!disposed,'Native car is disposed.');const index=wheelFrames[wheel];
-     visual!.root.traverse(o=>{if(o.userData.nativeFrame===index)o.traverse(m=>{if(m instanceof Mesh)m.visible=!hidden;});});
+     requireAsset(!disposed,'Native car is disposed.');
+     // LOD and upgrade replacement own the meshes. Detachment hides their
+     // common frame so neither can redraw a missing wheel on the next pass.
+     frames.wheels[wheel].visible=!hidden;
     },
     /** bRenderScorched: CRenderer::SetupLightingForEntity lights a wreck by WorldReplaceNormalLightsWithScorched
      * alone, a 0.18 grey ambient with no directional or point lights, and the pipeline draws no reflection pass. */

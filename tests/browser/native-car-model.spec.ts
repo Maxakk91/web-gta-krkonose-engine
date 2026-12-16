@@ -17,7 +17,7 @@ test('native Greenwood wheel clones render and release shared GPU geometry',asyn
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/models.html');
  const result=await page.evaluate(async()=>{
   const paths=['/tests/fixtures/native-render-dependencies.ts','/src/assets/dff.ts','/src/assets/prepareCarModel.ts','/src/assets/ModelObjects.ts','/src/assets/carWheelFrames.ts','/src/render/nativeCarPaint.ts','/src/assets/modelTextures.ts','/src/assets/carColors.ts','/src/render/nativeCarLightMaterials.ts','/src/assets/vehicleIde.ts','/src/assets/handling.ts','/src/simulation/nativeHandling.ts','/src/simulation/nativeVehicleSuspension.ts','/src/simulation/nativeSuspensionRestPose.ts','/src/render/nativeWheelRestPose.ts','/src/render/nativeCarLod.ts'];
-  const [{THREE},{readDff},{prepareCarModel},{modelObject},{resolveCarWheelFrames},{bindNativeCarPaint},{decodeModelTextures},{readCarColors,resolveCarColors},{bindNativeCarLightMaterials},{readVehicleIde},{readHandling},{prepareHandling},{nativeVehicleSuspension},{nativeSuspensionRestPose},{applyNativeWheelRestPose},{bindNativeCarLod},{bindNativeWheelAnimation}]=await Promise.all([...paths,'/src/render/nativeWheelAnimation.ts'].map(p=>import(p)));
+  const [{THREE},{readDff},{prepareCarModel},{modelObject},{resolveCarWheelFrames},{bindNativeCarPaint},{decodeModelTextures},{readCarColors,resolveCarColors},{bindNativeCarLightMaterials},{readVehicleIde},{readHandling},{prepareHandling},{nativeVehicleSuspension},{nativeSuspensionRestPose},{applyNativeWheelRestPose},{bindNativeCarLod},{bindNativeWheelAnimation},{bindNativeCarFrames}]=await Promise.all([...paths,'/src/render/nativeWheelAnimation.ts','/src/render/nativeCarFrames.ts'].map(p=>import(p)));
   const raw=readDff(new Uint8Array(await(await fetch('/test-greenwood.dff')).arrayBuffer())),prepared=prepareCarModel(raw);
   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(900,600);renderer.setClearColor(0x25303b);
   renderer.domElement.id='car-diagnostic';renderer.domElement.style.cssText='position:fixed;inset:0;z-index:99999';document.body.append(renderer.domElement);
@@ -29,8 +29,9 @@ test('native Greenwood wheel clones render and release shared GPU geometry',asyn
   const handling=prepareHandling(readHandling(await(await fetch('/test-handling.cfg')).text()).records.find((r:any)=>r.name===vehicle.handling),68);
   const wheelPose=nativeSuspensionRestPose(nativeVehicleSuspension(vehicle,handling,raw),handling.values.suspensionForce);
   const wheelFrames=resolveCarWheelFrames(prepared);
-  applyNativeWheelRestPose(visual.root,wheelFrames,wheelPose.positions);
-  const animation=bindNativeWheelAnimation(visual.root,wheelFrames);
+  const binding=bindNativeCarFrames(visual.root,wheelFrames);
+  applyNativeWheelRestPose(binding,wheelPose.positions);
+  const animation=bindNativeWheelAnimation(binding);
   const rest=Object.fromEntries(Object.entries(wheelPose.positions).map(([wheel,height])=>[wheel,{height,speed:0,rotation:0,steering:0}]));
   animation.update(rest,rest,1);
   const paint=bindNativeCarPaint(visual.materialBindings,textures.find((t:any)=>t.name==='vehiclelights128'));

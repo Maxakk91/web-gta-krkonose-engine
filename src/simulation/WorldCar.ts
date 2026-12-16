@@ -1652,9 +1652,8 @@ export class WorldCar {
  wheelSpheres(){
   const out:{wheel:number;center:Vector3;radius:number}[]=[];
   const front=(this.assets.vehicle.frontWheelSize??.7)/2,rear=(this.assets.vehicle.rearWheelSize??.7)/2;
-  this.car.root.updateWorldMatrix(true,true);
   for(const [name,wheel,radius] of [['wheel_lf_dummy',0,front],['wheel_lb_dummy',1,rear],['wheel_rf_dummy',2,front],['wheel_rb_dummy',3,rear]] as const){
-   const dummy=this.car.root.getObjectByName(name);if(dummy)out.push({wheel,center:dummy.getWorldPosition(new Vector3()),radius});
+   const center=this.car.frameWorldPosition(name);if(center)out.push({wheel,center,radius});
   }
   return out;
  }
