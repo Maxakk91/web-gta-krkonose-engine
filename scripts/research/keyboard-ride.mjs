@@ -407,6 +407,7 @@ let route = outbound,
   stalledAt,
   reverseUntil = 0,
   bowlLaunchUntil = 0,
+  straightenUntil = 0,
   reverseTurn,
   pressed = -Infinity,
   tap = -Infinity,
@@ -735,7 +736,7 @@ try {
     const riding = s.control && !s.scene && s.ride && (s.ip === 7319 || s.ip === 11567);
     if (!riding) {
       stalledAt = undefined;
-      reverseUntil = bowlLaunchUntil = 0;
+      reverseUntil = bowlLaunchUntil = straightenUntil = 0;
     }
     if (s.scene || !s.control || s.ip < 7000 || (s.ip >= 13684 && s.ip !== 22211)) {
       await drive([]);
@@ -834,7 +835,9 @@ try {
       // Build up speed rolling back into the bowl, then pedal straight
       // up the opposite slope rather than braking on the approach.
       const inBowl = route === home && leg >= 10 && leg <= 15 && s.player.z < 12.7;
-      const launching = inBowl && s.ms >= reverseUntil && s.ms < bowlLaunchUntil;
+      // Resume steering as soon as the waypoint is alongside the bike.
+      if (s.ms < straightenUntil && Math.abs(angle) >= 1.2) straightenUntil = s.ms;
+      const launching = (inBowl && s.ms >= reverseUntil && s.ms < bowlLaunchUntil) || s.ms < straightenUntil;
       if (next || distance > (route === home ? 2.7 : 5)) {
         if (!launching && steer > 0.1) keys.push('ArrowLeft');
         else if (!launching && steer < -0.1) keys.push('ArrowRight');
@@ -848,14 +851,21 @@ try {
       // Any solid contact can block the rider, including poles and fences.
       // Give a stopped escort time to yield. No special obstacle model names.
       const waitingForCar = s.nearby?.some((car) => car.contact);
-      if (riding && s.ms >= reverseUntil && keys.includes('KeyW') && speed < 0.8 && s.contacts.length) {
+      if (riding && s.ms >= straightenUntil && s.ms >= reverseUntil && keys.includes('KeyW') && speed < 0.8 && s.contacts.length) {
         stalledAt ??= s.ms;
         if (s.ms - stalledAt > (waitingForCar ? 1800 : 900)) {
-          // The curved bank reaches floor height before the bike has
-          // room to accelerate. Back up fully and pedal straight at the lip.
-          reverseUntil = s.ms + (inBowl ? 3700 : Math.min(2100, 1000 + Math.abs(angle) * 680));
-          bowlLaunchUntil = inBowl ? reverseUntil + 3200 : 0;
-          reverseTurn = angle < 0 ? 'ArrowLeft' : 'ArrowRight';
+          // Pinned alongside a wall, reversing and turning back into it
+          // can repeat forever. Try a straight pedal before backing up.
+          if (!inBowl && !waitingForCar && Math.abs(angle) < 0.75 && Math.abs(steer) > 0.1 &&
+              speed > 0.15 && s.ms - straightenUntil > 4000) {
+            straightenUntil = s.ms + 3200;
+          } else {
+            // The curved bank reaches floor height before the bike has
+            // room to accelerate. Back up fully and pedal straight at the lip.
+            reverseUntil = s.ms + (inBowl ? 3700 : Math.min(2100, 1000 + Math.abs(angle) * 680));
+            bowlLaunchUntil = inBowl ? reverseUntil + 3200 : 0;
+            reverseTurn = angle < 0 ? 'ArrowLeft' : 'ArrowRight';
+          }
           stalledAt = undefined;
         }
       } else stalledAt = undefined;
@@ -895,7 +905,7 @@ try {
         waitingAt ??= s.ms;
         keys.splice(0,keys.length,...(speed > 0.5 ? ['Space'] : []));
         stalledAt = undefined;
-        reverseUntil = bowlLaunchUntil = 0;
+        reverseUntil = bowlLaunchUntil = straightenUntil = 0;
       } else if (waitingAt !== undefined) {
         console.log('Resumed after',s.ms-waitingAt,leg,Math.round(gap));
         waitingAt = undefined;
