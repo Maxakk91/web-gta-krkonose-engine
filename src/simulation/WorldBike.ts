@@ -644,12 +644,19 @@ export class WorldBike extends DrivableVehicle {
   if(this.skipPhysics(dt)){this.parkedBeforeStep=true;this.standLean(dt);return;}
   this.playerPedals=this.wrecked||input.disabled?undefined:input.pedals;
   this.throttle=this.wrecked||input.disabled?0:input.throttle;
-  this.steer=input.steer;this.brake=input.brake;
-  // The raw steer follows the pad a fifth of the way a frame: CAutomobile::ProcessControlInputs for the quad, whose
-  // steer angle is the lock times its square, and CBike::ProcessControlInputs (iOS 0x100456178) for every other bike,
-  // whose angle is the lock times the raw steer itself. A key press is not full lock at once: taken raw, each tap threw
-  // the bike into its full turn and its full 48 degree lean, and it would not ride straight.
-  this.rawSteer=rawSteerTowards(this.rawSteer,input.steer,dt);this.steer=this.quad?steerFraction(this.rawSteer):bikeSteerFraction(this.rawSteer);
+  this.brake=input.brake;
+  if(input.native&&!this.quad){
+   // CBike and CBmx call SteerAICarWithPhysics directly (iOS 0x10045449c,
+   // 0x100458ff0). autopilotInput already converted its wheel angle to a
+   // fraction of lock. Keep that command out of the next rider's pad state.
+   this.rawSteer=0;
+   this.steer=input.steer;
+  }else{
+   // Pad input approaches the requested deflection by a fifth per native
+   // step. CBike uses it linearly (0x100456178), the quad squares it.
+   this.rawSteer=rawSteerTowards(this.rawSteer,input.steer,dt);
+   this.steer=this.quad?steerFraction(this.rawSteer):bikeSteerFraction(this.rawSteer);
+  }
   // CBmx runs CBike's steering before applying pedal forces. Keep the front
   // contact separate so the rear wheel alone can't enable road steering.
   // One contact sample per axle for drive, braking, steering, weight

@@ -196,3 +196,55 @@ test('one motorcycle skidding cannot change another motorcycle’s grip',async({
  expect(result.skid.states).toEqual(['skidding','skidding']);
  expect(result.after).toEqual(result.before);
 });
+
+test('a mission rider changes wheel direction immediately without leaving a held input for the player',async({page})=>{
+ await page.goto('/models.html');
+ const turns=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const results=[];
+  for(const modelId of [481,521]){
+   const sim=new Simulation(),scene=new THREE.Scene(),dt=1/60;
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(30,.25,30).setTranslation(0,-.25,0));
+   sim.player.position={x:10,y:1,z:0};
+   const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
+   const bike=new WorldBike(sim,scene,assets,{x:0,y:1,z:0},0);
+   try{
+    const lock=assets.handling.values.steeringLock*Math.PI/180;
+    const step=()=>{
+     bike.beforeStep(dt,bike.autopilotInput());
+     sim.world.step();bike.afterStep();
+     return -bike.steer*lock;
+    };
+    for(let i=0;i<60;i++)step();
+    bike.ambientRider=true;
+    bike.body.setLinvel({x:0,y:0,z:-9},true);
+    const native={steerAngle:.08,gas:0,brake:0,handbrake:false};
+    bike.autopilot={throttle:0,brake:0,steering:0,handbrake:false,native};
+    for(let i=0;i<6;i++)step();
+    native.steerAngle=-.08;
+    const reversed=step();
+    native.steerAngle=0;
+    const straight=step();
+    native.steerAngle=.08;
+    step();
+    bike.autopilot=undefined;
+    bike.ambientRider=false;
+    bike.finishEnter();
+    const player=step();
+    results.push({modelId,reversed,straight,player});
+   }finally{bike.dispose();sim.dispose();}
+  }
+  return results;
+ });
+ console.log('Mission steering',JSON.stringify(turns));
+ for(const turn of turns){
+  expect(turn.reversed).toBeCloseTo(-.08,6);
+  expect(turn.straight).toBeCloseTo(0,6);
+  expect(turn.player).toBeCloseTo(0,6);
+ }
+});
