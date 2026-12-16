@@ -344,6 +344,8 @@ export interface ScmMissionWorld {
  /** The streamed-in placements of the named models (lower case) within `radius` of a native point, for the script
   * brains allocated to object models. */
  worldObjectsNear?(models:ReadonlySet<string>,x:number,y:number,radius:number):{key:string;model:string;position:[number,number,number];heading:number}[];
+ /** Newly created actors, once each, for ALLOCATE_STREAMED_SCRIPT_TO_RANDOM_PED. */
+ visitNewStreetPeds?(visit:(ped:unknown,pedType:number,model:number)=>void):void;
  /** The street peds a script may take (GET_RANDOM_CHAR_IN_ZONE): each with its ePedType, peds.ide model id, native
   * centre position, heading (degrees), health and whether a roof is over it; and the call that makes one PED_MISSION. */
  randomStreetPeds?():{ped:unknown;pedType:number;model:number;position:{x:number;y:number;z:number};heading:number;health:number;roofed:()=>boolean}[];
@@ -1049,11 +1051,6 @@ export function validRandomPedType(pedType:number,civilian:boolean,gang:boolean,
  if(pedType===20||pedType===22)return criminal;
  return false;
 }
-/** CRunningScript::m_nExternalType of a script started on an object by its brain (ShutdownThisScript's cases 0, 2, 3
- * and 5 are the ped brains). */
-const EXTERNAL_OBJECT_BRAIN=1;
-/** CRunningScript::m_nExternalType of a random ped's brain (ShutdownThisScript's case 0). */
-const EXTERNAL_PED_BRAIN=0;
 /** How near the player a garage's doors are made objects of, and the height a door model with no collision gets (re3's
  * AddOne falls back to 4). The grge row's 0x1 flag: the door opens up and turns. */
 const GARAGE_DOOR_STREAM_RADIUS=150,GARAGE_DOOR_DEFAULT_HEIGHT=4,GARAGE_FLAG_DOOR_TURNS=0x1;
@@ -3611,7 +3608,7 @@ export class ScmMission {
     this.brainObjects.set(found.key,record);
     const proper=record.wanted?scripts.properIndexFromScriptIndex(brain.streamedScriptIndex):-1;
     if(proper>=0){
-     if(scripts.at(proper).memory)record.thread=this.runtime.startNewStreamedScript(proper,[record.handle],EXTERNAL_OBJECT_BRAIN)?.thread;
+     if(scripts.at(proper).memory)record.thread=this.runtime.startNewStreamedScript(proper,[record.handle],BRAIN_OBJECT)?.thread;
      else this.adapterRef.requestStreamedScript?.(proper);
     }
    }else if(distance>OBJECT_DUMMY_DISTANCE&&!this.brainObjectNear(record,player))continue;
@@ -3625,7 +3622,7 @@ export class ScmMission {
    if(!brain||brain.typeOfBrain!==BRAIN_OBJECT||!(distance<brain.activationRadius))continue;
    const index=scripts.properIndexFromScriptIndex(brain.streamedScriptIndex);if(index<0)continue;
    this.adapterRef.requestStreamedScript?.(index);
-   record.thread=this.runtime.startNewStreamedScript(index,[record.handle],EXTERNAL_OBJECT_BRAIN)?.thread;
+   record.thread=this.runtime.startNewStreamedScript(index,[record.handle],BRAIN_OBJECT)?.thread;
   }
   // A placement that went back to its dummy takes its object with it: the script holding the handle finds it gone and
   // ends. ManageObject (iOS 0x100369b40) puts a map object back once both it and its dummy are more than 80 units
@@ -3761,9 +3758,6 @@ export class ScmMission {
   return [...this.garageDoors].map(([key,d])=>({key,garage:d.garage.name,model:objects.exists(d.handle)?String(objects.at(d.handle).model):'',taken:d.taken,height:d.height,
    position:objects.exists(d.handle)?{...objects.at(d.handle).position}:undefined,up:objects.exists(d.handle)?objects.at(d.handle).matrix?.up:undefined}));
  }
- /** Street peds the random-ped brains have weighed already. */
- private readonly brainPeds=new WeakSet<object>();
- private nextPedBrainScan=0;
  /** CCarGenerator::DoInternalProcessing for a hot-dog van (CarGenerator.cpp:303, reversed): a generator whose own model
   * is the van, having made it, adds a BMOCHIL (PED_TYPE_CIVMALE) and attaches him to it at (0, 0, 0.6) facing its right
   * side (AttachPedToEntity's turret position 3), then CheckIfNewEntityNeedsScript, which is the random-ped brain MAIN
@@ -3777,34 +3771,31 @@ export class ScmMission {
   if(!brain||!scripts.count||!brainChancePasses(this.randomSample16(),brain.percentageChance))return vendor;
   const index=scripts.properIndexFromScriptIndex(brain.streamedScriptIndex);if(index<0)return vendor;
   this.adapterRef.requestStreamedScript?.(index);
-  this.runtime.startNewStreamedScript(index,[vendor],EXTERNAL_PED_BRAIN);
+  this.runtime.startNewStreamedScript(index,[vendor],BRAIN_RANDOM_PED);
   return vendor;
  }
- /** CScriptsForBrains' random-ped brains (ALLOCATE_STREAMED_SCRIPT_TO_RANDOM_PED), as the iOS executable runs them:
-  * CPopulation::AddToPopulation asks CheckIfNewEntityNeedsScript (0x1001f4f10) of each street ped it makes. Every
-  * brain of the ped's model is rolled for in slot order, and the first roll that comes up gives the brain, if it is
-  * switched on (StartOrRequestNewStreamedScriptBrain). The ped gets a handle (it stays a random ped,
-  * bHasAScriptBrain rather than PED_MISSION), and the streamed script starts with it as 0@. A ped is weighed once, as
-  * it is made (here, the first time the scan sees it); one whose script ends is never given another. The script runs
-  * while the ped lives; one the population removes is dead to it (IS_CHAR_DEAD on a handle with no ped), and the
-  * script ends itself. MAIN gives dealer.scm to the four dealer models and hotdog.scm to the hot-dog vendor. Not
-  * ported: a sunbather given a towel, and a ped made during the riots, get no brain. */
- private processPedBrains(nowMs:number){
-  if(nowMs<this.nextPedBrainScan)return;this.nextPedBrainScan=nowMs+500;
-  const game=this.runtime.game,scripts=game.streamedScripts;if(!scripts.count)return;
-  const brains=game.scriptBrains.brains.filter(b=>b.typeOfBrain===BRAIN_RANDOM_PED&&typeof b.model==='number');if(!brains.length)return;
-  const candidates=this.world.randomStreetPeds?.();if(!candidates)return;
-  for(const c of candidates){
-   const key=c.ped as object;if(this.brainPeds.has(key))continue;
-   const matching=brains.filter(b=>b.model===c.model);if(!matching.length)continue;
-   this.brainPeds.add(key);
-   const brain=matching.find(b=>brainChancePasses(this.randomSample16(),b.percentageChance));
-   if(!brain?.active)continue;
-   const index=scripts.properIndexFromScriptIndex(brain.streamedScriptIndex);if(index<0)continue;
+ /** CScriptsForBrains::CheckIfNewEntityNeedsScript. Roll matching slots in
+  * order. The first successful roll consumes the opportunity even when
+  * that slot is switched off. The population still owns the character. */
+ private readonly startPedBrain=(ped:unknown,pedType:number,model:number)=>{
+  const {scriptBrains,streamedScripts}=this.runtime.game;
+  const known=this.peds.handleOf(ped);
+  if(known!==undefined&&this.runtime.hasPedBrain(known))return;
+  for(const brain of scriptBrains.brains){
+   if(brain.typeOfBrain!==BRAIN_RANDOM_PED||brain.model!==model)continue;
+   if(!brainChancePasses(this.randomSample16(),brain.percentageChance))continue;
+   if(!brain.active)return;
+   const index=streamedScripts.properIndexFromScriptIndex(brain.streamedScriptIndex);
+   if(index<0)return;
    this.adapterRef.requestStreamedScript?.(index);
-   const handle=this.referenceStreetPed(c.ped,c.pedType,c.model,c.position,c.heading,c.health);
-   this.runtime.startNewStreamedScript(index,[handle],EXTERNAL_PED_BRAIN);
+   const handle=this.referenceStreetPed(ped,pedType,model,this.world.scriptPedPosition(ped),this.world.scriptPedHeading(ped),this.world.scriptPedHealth(ped));
+   this.runtime.startNewStreamedScript(index,[handle],BRAIN_RANDOM_PED);
+   return;
   }
+ };
+ private processPedBrains(){
+  const game=this.runtime.game;
+  if(game.streamedScripts.count&&game.scriptBrains.count)this.world.visitNewStreetPeds?.(this.startPedBrain);
  }
  /** Peds CREATE_SWAT_ROPE made that have not yet been put on their rope (the point, the script's coordinates). */
  private readonly swatRopeRiders=new Map<number,{x:number;y:number;z:number}>();
@@ -3919,7 +3910,7 @@ export class ScmMission {
   const known=this.peds.handleOf(entity);
   if(known!==undefined&&(this.taskRecords.has(known)||this.mapAttractorUses.has(known)))return false;
   const ped=known??this.referenceStreetPed(entity,candidate.pedType,candidate.model,candidate.position,candidate.heading,candidate.health);
-  if(this.runtime.active.some(s=>s.thread.isExternal&&[0,2,3,5].includes(s.thread.externalType)&&s.thread.locals.getInt32(0,true)===ped))return false;
+  if(this.runtime.hasPedBrain(ped))return false;
   if(!instant)this.world.giveScriptPedSequence(this.livePed(ped),this.approachMapAttractor(effect),false,0);
   this.mapAttractorUses.set(ped,{effect,arrived:instant,instant});
   return true;
@@ -3957,7 +3948,7 @@ export class ScmMission {
     this.mapAttractorUses.delete(ped);continue;
    }
    // A previous attractor brain can issue the handoff before terminating itself later in this script pass.
-   if(this.runtime.active.some(s=>s.thread.isExternal&&[0,2,3,5].includes(s.thread.externalType)&&s.thread.locals.getInt32(0,true)===ped))continue;
+   if(this.runtime.hasPedBrain(ped))continue;
    if(use.record)this.adapterRef.requestStreamedScript?.(index);
    use.brain=this.runtime.startNewStreamedScript(index,[ped,use.instant?1:0],BRAIN_ATTRACTOR)?.thread;
   }
@@ -5940,7 +5931,7 @@ export class ScmMission {
    const previousFailures=this.gaveUp.length;
    this.serviceCutscene();this.processScriptAttractorActions();this.runtime.process(Math.trunc(nowMs)>>>0,timeStepMs);this.world.clearScriptPedEvents?.();this.seatedPedEvents.clear();
    if(this.handBackPending||this.gaveUp.length>previousFailures&&this.runtime.headName===undefined)this.handBack(nowMs);
-   if(this.attractorArrivals.size)this.settleAttractorArrivals();if(this.mapAttractorUses.size)this.processMapAttractors();if(this.swatRopeRiders.size)this.settleSwatRopeRiders();this.processObjectBrains(nowMs);this.processSamSites(nowMs,timeStepMs);this.processPedBrains(nowMs);this.processGarageDoors(nowMs);this.liftCreatedObjects();this.updateConversations(nowMs);this.settlePutDown();if(this.brainObjects.size)this.takeMovedBrainObjects();this.runtime.game.objects.advanceAnims(timeStepMs/1000);this.runtime.game.objects.advanceFades(timeStepMs/1000);this.followAttachments();this.processGroups(nowMs);
+   if(this.attractorArrivals.size)this.settleAttractorArrivals();if(this.mapAttractorUses.size)this.processMapAttractors();if(this.swatRopeRiders.size)this.settleSwatRopeRiders();this.processObjectBrains(nowMs);this.processSamSites(nowMs,timeStepMs);this.processPedBrains();this.processGarageDoors(nowMs);this.liftCreatedObjects();this.updateConversations(nowMs);this.settlePutDown();if(this.brainObjects.size)this.takeMovedBrainObjects();this.runtime.game.objects.advanceAnims(timeStepMs/1000);this.runtime.game.objects.advanceFades(timeStepMs/1000);this.followAttachments();this.processGroups(nowMs);
    // CUserDisplay::Process, after CTheScripts::Process in CGame::Process: the mission clock moves its variable.
    this.processRemote(nowMs,previousMs);
    this.processRunners(timeStepMs/1000);

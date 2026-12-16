@@ -20,7 +20,7 @@ test('reservations exclude occupied/current effects, register before arrival and
  w.clearPedTasks!(ha);tick();expect(w.pedUsesMapAttractor!(ha)).toBe(false);b.health=0;tick();expect(m.mapAttractorsSnapshot()).toEqual([]);
 });
 test('arrival starts the registered original PCUSTOM brain and keeps occupancy across its own animation tasks',()=>{
- const {m,w,a,ha,tick}=setup();m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));m.runtime.game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);expect(w.useClosestMapAttractor!(ha,100,0,0,0,0,'PCUSTOM')).toBe(true);tick();expect(m.runtime.active).toHaveLength(0);a.position={x:2,y:0,z:0};a.progress=-1;tick();const brain=m.runtime.active[0].thread;expect(brain.isExternal).toBe(true);expect(brain.externalType).toBe(2);expect(brain.locals.getInt32(0,true)).toBe(ha);expect(brain.locals.getInt32(4,true)).toBe(0);expect(w.closestMapAttractorUser!(0,0,0,100,0,'PCUSTOM')).toBe(ha);m.runtime.currentThread=brain;try{w.givePedScriptedTask!(ha,{kind:'pause',time:100},0x5b9);}finally{m.runtime.currentThread=undefined;}tick();expect(w.pedUsesMapAttractor!(ha)).toBe(true);brain.terminated=true;tick();expect(w.pedUsesMapAttractor!(ha)).toBe(false);
+ const {m,w,a,ha,tick}=setup();m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));m.runtime.game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);expect(w.useClosestMapAttractor!(ha,100,0,0,0,0,'PCUSTOM')).toBe(true);tick();expect(m.runtime.active).toHaveLength(0);a.position={x:2,y:0,z:0};a.progress=-1;tick();const brain=m.runtime.active[0].thread;expect(brain.isExternal).toBe(true);expect(brain.externalType).toBe(5);expect(brain.locals.getInt32(0,true)).toBe(ha);expect(brain.locals.getInt32(4,true)).toBe(0);expect(w.closestMapAttractorUser!(0,0,0,100,0,'PCUSTOM')).toBe(ha);m.runtime.currentThread=brain;try{w.givePedScriptedTask!(ha,{kind:'pause',time:100},0x5b9);}finally{m.runtime.currentThread=undefined;}tick();expect(w.pedUsesMapAttractor!(ha)).toBe(true);brain.terminated=true;tick();expect(w.pedUsesMapAttractor!(ha)).toBe(false);
 });
 test('a trigger whose brain unloads on approach releases the slot on arrival without starting it after reload',()=>{
  const {m,w,a,ha,candidates,host,tick}=setup();
@@ -59,4 +59,23 @@ test('unloading the source entity aborts approach and arrived use, clearing the 
  for(const arrived of [false,true]){
   const {m,w,a,ha,tick,host}=setup();m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));m.runtime.game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);let loaded=true;(host as any).mapAttractorExists=()=>loaded;w.useClosestMapAttractor!(ha,100,0,0,0,0,'PCUSTOM');if(arrived){a.progress=-1;tick();}loaded=false;tick();expect(w.pedUsesMapAttractor!(ha)).toBe(false);expect(a.progress).toBe(-1);expect(m.mapAttractorsSnapshot()).toEqual([]);
  }
+});
+
+test('a newly seen pedestrian with a running attractor script cannot also start a random script',()=>{
+ const {m,host,a,ha,tick}=setup();
+ m.loadStreamedScripts(new Uint8Array(readFileSync('public/play/world/files/scripts/script.img')));
+ const game=m.runtime.game;
+ game.scriptBrains.registerForCodeUse(42,'PCUSTOM',true);
+ const dealer=game.streamedScripts.at(game.streamedScripts.findStreamedScript('dealer'));
+ game.scriptBrains.addRandomPedBrain(dealer.indexUsedByScriptFile,28,100);
+ expect(m.runtime.world!.useClosestMapAttractor!(ha,100,0,0,0,0,'PCUSTOM')).toBe(true);
+ a.position.x=2;
+ a.progress=-1;
+ tick();
+ expect(m.runtime.active).toHaveLength(1);
+ const roll=vi.spyOn(m as any,'randomSample16');
+ Object.assign(host,{visitNewStreetPeds:(visit:(ped:unknown,type:number,model:number)=>void)=>visit(a,4,28)});
+ (m as any).processPedBrains();
+ expect(m.runtime.active).toHaveLength(1);
+ expect(roll).not.toHaveBeenCalled();
 });

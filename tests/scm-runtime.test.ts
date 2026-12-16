@@ -110,3 +110,12 @@ test('checkpoint reads use live MAIN bytes without walking into the current miss
  expect(()=>runtime.readMissionInstructions('MAIN',10,8)).toThrow(/outside MAIN/);
  expect(()=>new ScmRuntime(new Uint8Array(8)).readMissionInstructions('MAIN',0,10)).toThrow(/outside MAIN/);
 });
+
+test('only live external pedestrian scripts reserve the handle in local zero',()=>{
+ const runtime=new ScmRuntime(new Uint8Array(512)),end=new Uint8Array(op(0x4e));
+ const slots=[0,1,2,3,4,5,-1].map((type,i)=>runtime.startStreamed(end,type,[100+i]));
+ const owners=()=>slots.map((_,i)=>runtime.hasPedBrain(100+i));
+ expect(owners()).toEqual([true,false,true,true,false,true,false]);
+ runtime.process(40,16);
+ expect(owners().some(Boolean)).toBe(false);
+});

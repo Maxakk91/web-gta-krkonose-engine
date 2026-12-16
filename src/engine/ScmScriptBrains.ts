@@ -7,8 +7,12 @@
  * Starting the script when such a thing is made belongs to a host. */
 /** CScriptsForBrains' seventy slots. */
 export const NUM_SCRIPT_BRAINS=70;
-/** What kind of thing starts the script, which is which command made the entry. */
-export const BRAIN_OBJECT=0,BRAIN_RANDOM_PED=1,BRAIN_ATTRACTOR=2,BRAIN_CODE=3;
+/** eScriptBrainType also supplies CRunningScript::m_nExternalType. The
+ * mobile named registrations pass 3 at 0x1001fbee0 and 5 at 0x1001fe2a8. */
+export const BRAIN_RANDOM_PED=0,BRAIN_OBJECT=1,BRAIN_PED_GENERATOR=2,BRAIN_CODE=3,BRAIN_ATTRACTOR=5;
+export function isPedBrain(type:number){
+ return type===BRAIN_RANDOM_PED||type===BRAIN_PED_GENERATOR||type===BRAIN_CODE||type===BRAIN_ATTRACTOR;
+}
 export interface ScmScriptBrain {
  streamedScriptIndex:number;typeOfBrain:number;
  /** The object model or ped model the brain waits for, or the name a code-use brain is registered under. */

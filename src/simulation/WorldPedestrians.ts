@@ -701,6 +701,9 @@ type GangLean={car:WorldCar;target:Vector3;phase:'approach'|'face'|'in'|'idle'|'
 
 export class WorldPedestrians {
  private people:Pedestrian[]=[];
+ // A script spawn can mark a new actor as a mission ped after createPed
+ // returns. Check eligibility once the population update has finished.
+ private readonly newStreetPeds=new Set<Pedestrian>();
  sampleGroundBrightness?:(foot:RAPIER.Vector3,collider:RAPIER.Collider,night:number)=>number|undefined;
  onPavement?:(foot:RAPIER.Vector3,collider:RAPIER.Collider)=>boolean;
  riotsHere?:()=>boolean;
@@ -1954,6 +1957,7 @@ export class WorldPedestrians {
  /** CPopulation::RemovePed; CPedGroupMembership drops a deleted member, which breaks up a party left without its leader
   * or with one member. */
  private remove(p:Pedestrian){
+  this.newStreetPeds.delete(p);
   this.cancelEscapeBoarding(p);
   clearScriptArrest(p);this.playerPedScanner.forget(p);
   for(const criminal of p.criminalsToKill??[])if(criminal){
@@ -3166,6 +3170,7 @@ export class WorldPedestrians {
    // CPed starts with no retention deadline; ManagePed grants one after a near or visible frame.
    neededUntil:0,alpha:0,fadeOut:false,follow:false,foe:undefined,fightStage:0};
   this.people.push(p);
+  if(!p.officer)this.newStreetPeds.add(p);
   // Put a newly loaded clump at its actor before it can participate in native bullet queries. Sampling here does not
   // advance its locomotion clock or consume the street ped's randomized first cycle.
   view.update(p.actor,1);
@@ -4652,10 +4657,21 @@ export class WorldPedestrians {
  }
  /** Explicit script creation can use the native occupation fallback without relaxing the ambient census. */
  scriptCivilianModel(){return this.rosterCivilian()??(this.catalog?.hasModel('male01')?'male01':undefined);}
- /** CTheScripts::CleanUpThisPed: the ped becomes the population manager's again. */
  /** The street peds GET_RANDOM_CHAR_IN_ZONE's pool walk may take (CharacterCommands.cpp:1784): made by the game
   * rather than a script, alive, on foot, not fading out and in no group. */
- scriptCandidates(){return this.people.filter(p=>!p.mission&&!p.officer&&p.health>0&&p.down===0&&!p.fadeOut&&!p.party&&!p.follow);}
+ private scriptCandidate(p:Pedestrian){return !p.mission&&!p.officer&&p.health>0&&p.down===0&&!p.fadeOut&&!p.party&&!p.follow;}
+ scriptCandidates(){return this.people.filter(this.scriptCandidate);}
+ /** Check new actors in creation order, without retaining removed pedestrians
+  * or preparing positions and roof queries for unrelated models. */
+ visitNewStreetPeds(visit:(ped:Pedestrian,pedType:number,model:number)=>void){
+  if(!this.newStreetPeds.size)return;
+  for(const p of this.newStreetPeds){
+   this.newStreetPeds.delete(p);
+   if(!this.scriptCandidate(p))continue;
+   const model=this.modelIdOf(p);
+   if(model!==undefined)visit(p,nativePedType(p.pedType)??4,model);
+  }
+ }
  onScriptAttractorScan?:(ped:Pedestrian)=>void;
  usingScriptAttractor?:(ped:Pedestrian)=>boolean;
  mapAttractorOccupied?:(key:string)=>boolean;

@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {BRAIN_RANDOM_PED} from '../../src/engine/ScmScriptBrains';
 import {endStoryMission} from './freeRoam';
 import {spawnStreetDealer} from './streetDealer';
 
@@ -13,7 +14,7 @@ async function streetDealer(page:Page){
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
  await endStoryMission(page);
  await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
- await expect.poll(async()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.scriptBrains.brains.some((b:any)=>b.typeOfBrain===1)),{timeout:60000}).toBe(true);
+ await expect.poll(async()=>page.evaluate(type=>(window as any).__game.missionForProfiling().runtime.game.scriptBrains.brains.some((b:any)=>b.typeOfBrain===type),BRAIN_RANDOM_PED),{timeout:60000}).toBe(true);
  await page.waitForFunction(()=>(window as any).__game.pedestrians()?.catalog?.dealers?.length);
  await page.evaluate(async()=>{
   const catalog=(window as any).__game.pedestrians().catalog;
@@ -38,6 +39,25 @@ test('a street dealer runs dealer.scm: his money, his idle, and the script ends 
  const {id:dealer,handle}=await streetDealer(page);
  // SET_CHAR_MONEY 0@ 2000, and TASK_PLAY_ANIM DEALER_IDLE once his first task is done.
  await expect.poll(async()=>page.evaluate(id=>(window as any).__game.pedestrians().people.find((q:any)=>q.id===id)?.money,dealer),{timeout:20000}).toBe(2000);
+ // A stable population needs no fresh candidate list or model lookups.
+ // An ordinary area query must still be able to see the character.
+ const idle=await page.evaluate(handle=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),crowd=g.pedestrians();
+  m.processPedBrains();
+  const list=m.world.randomStreetPeds,model=crowd.modelIdOf;
+  let lists=0,models=0;
+  m.world.randomStreetPeds=()=>{lists++;return list();};
+  crowd.modelIdOf=(p:unknown)=>{models++;return model.call(crowd,p);};
+  try{
+   for(let i=0;i<10;i++)m.processPedBrains();
+  }finally{
+   m.world.randomStreetPeds=list;
+   crowd.modelIdOf=model;
+  }
+  return {lists,models,running:m.runtime.hasPedBrain(handle),
+   queryable:list().some((c:any)=>c.ped===m.peds.entity(handle))};
+ },handle);
+ expect(idle).toEqual({lists:0,models:0,running:true,queryable:true});
  await expect.poll(async()=>(await state(page)).pedestrians.people.find((q:any)=>q.id===dealer)?.reaction,{timeout:30000}).toBe('dealer_idle');
  await page.screenshot({path:'artifacts/ped-brains-dealer.png'});
  // Dead, the dealer's script runs its cleanup and ends.

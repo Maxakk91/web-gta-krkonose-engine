@@ -114,3 +114,7 @@ describe('the model animation files and the item placement groups a script asks 
   expect(game.iplGroups.get('countryn_stream0')).toEqual({requested:false,discreet:true});
  });
 });
+
+test('registered script kinds match the external thread types used at run time',()=>{
+ expect([BRAIN_RANDOM_PED,BRAIN_OBJECT,BRAIN_CODE,BRAIN_ATTRACTOR]).toEqual([0,1,3,5]);
+});

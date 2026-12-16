@@ -2,6 +2,7 @@ import {MISSION_AUDIO_COUNT} from './ScmMissionAudio';
 import {requireAsset} from '../assets/binary';
 import {decodeScmInstructions,readScmHeader} from '../assets/scm';
 import {readProtectionPickupGlobals} from '../assets/scmPickups';
+import {isPedBrain} from './ScmScriptBrains';
 import {ScmGameState} from './ScmGameState';
 import {ScmThread,type ScmWorldCommands} from './ScmThread';
 import {UnsupportedScmCommand,type MissingWorldAdapter} from './scmErrors';
@@ -63,6 +64,15 @@ export class ScmRuntime {
  /** A failure in one thread's commands or cleanup. A listener lets the other scripts continue. */
  onThreadError?:(error:unknown,thread:ScmThread)=>void;
  get active(){const list:{id:number;thread:ScmThread}[]=[];for(let s=this.head;s;s=s.next)list.push({id:s.id,thread:s.thread});return list;}
+ /** The first local of an external ped script holds its owner. Check the
+  * live threads directly so an arrival need not copy the entire list. */
+ hasPedBrain(handle:number){
+  for(let slot=this.head;slot;slot=slot.next){
+   const t=slot.thread;
+   if(t.isExternal&&!t.terminated&&isPedBrain(t.externalType)&&t.locals.getInt32(0,true)===handle)return true;
+  }
+  return false;
+ }
  /** The name of CTheScripts::pActiveScripts' head, the most recently started thread still running (StartNewScript
   * prepends). iOS SCRIPT_NAME lowercases the label, so the iOS build's name checks are case-blind here. */
  get headName(){return this.head?.thread.name;}
