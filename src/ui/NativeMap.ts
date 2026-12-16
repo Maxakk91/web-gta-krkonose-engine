@@ -223,7 +223,16 @@ export class NativeMap {
    this.mapKeys.clear();
    this.pointer=undefined;
    if(open){
-    this.view.focus(this.mapCentre());
+    const player=this.mapCentre();
+    this.view.focus(player);
+    // A frozen rider cannot follow the player. Include the blue marker
+    // on opening if it would be clipped or lost against the map edge.
+    const rider=!this.hideMapBlips&&this.liveBlips.find(b=>b.friendly&&b.waitingRider);
+    if(rider){
+     const point=rider.street??rider,target=worldToMap(point.x,point.z);
+     const {x,y}=this.view.toFrame(target.x,target.y);
+     if(Math.max(Math.abs(x-.5),Math.abs(y-.5))>.4)this.view.focus(player,target);
+    }
     this.hereTimer=performance.now();this.hereShown=true;
    }
   }
@@ -235,6 +244,17 @@ export class NativeMap {
   this.draw();}
  update(position:{x:number;z:number},heading:number,radar?:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}){this.stepMapKeys();if(radar)this.radar=radar;this.position={x:position.x,z:position.z};this.heading=heading;this.draw();}
  snapshot(){return {position:{...this.position},heading:this.heading,...this.radar};}
+ /** Sprites and waypoints normally cover traces. A waiting rider is the
+  * target of the regroup instruction, so paint it above both layers. */
+ private drawTraces(trace:(blip:LiveBlip)=>void){
+  let waiting:LiveBlip|undefined;
+  for(const blip of this.liveBlips){
+   if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
+   if(!waiting&&blip.friendly&&blip.waitingRider)waiting=blip;
+   else trace(blip);
+  }
+  if(waiting)return ()=>trace(waiting);
+ }
  /** CRadar::DrawBlips with the frontend's map drawing (m_bDrawingMap): ordinary traces at blip size 1 with a height
   * triangle, and every sprite, short-range ones included, sized in the screen lines the menu draws in. */
  /** `ox`, `oy` and `scale`: the frame's window on the map (map fractions) and canvas pixels per map fraction. */
@@ -245,14 +265,14 @@ export class NativeMap {
   if(this.hideMapBlips)return;
   const revealed=(x:number,z:number,shortRange?:boolean)=>!zones||zones.blipRevealed(x,-z,!!shortRange);
   const box=elementSize(this.full),shown=Math.min(box.width,box.height)||w,u=(innerHeight/448)*(w/shown),at=(x:number,z:number)=>{const m=worldToMap(x,z);return {x:(m.x-ox)*scale,y:(m.y-oy)*scale};};
-  for(const blip of this.liveBlips){
-   if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
+  const trace=(blip:LiveBlip)=>{
    const point=blip.street??blip;
    const q=at(point.x,point.z),dz=point.dz??0,colour=blip.colour??'#fff';
    // Keep a friendly trace visible over streets even at phone sizes.
    const size=blip.friendly?Math.max(1,3*w/shown/u):1;
    drawTrace(c,q,u,size,dz,colour);
-  }
+  };
+  const drawWaiting=this.drawTraces(trace);
   // DrawRadarSprite: 8 lines either side of the blip.
   const sprite=(img:HTMLImageElement,x:number,z:number)=>{const q=at(x,z);c.drawImage(img,q.x-8*u,q.y-8*u,16*u,16*u);};
   for(const blip of this.blips){const img=this.blipSprites.get(blip.sprite);if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(blip.x,-blip.y,blip.shortRange))sprite(img,blip.x,-blip.y);}
@@ -261,6 +281,8 @@ export class NativeMap {
    const img=this.blipSprites.get(blip.sprite),point=blip.street??blip;
    if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(point.x,point.z,blip.shortRange))sprite(img,point.x,point.z);
   }
+  // Leave the waiting rider visible when the player taps its exact location.
+  return drawWaiting;
  }
  /** The full map's zoom and pan, and the zoom and pan keys held on it. */
  private readonly view=new FrontendMapView();private readonly mapKeys=new Set<string>();private mapKeyTick=0;
@@ -290,7 +312,7 @@ export class NativeMap {
    c.clearRect(0,0,w,w);c.fillStyle='#79aabd';c.fillRect(0,0,w,w);
    if(this.loaded)c.drawImage(this.image,-ox*scale,-oy*scale,scale,scale);
    for(const o of this.zoneOverlays){const a=worldToMap(o.x1,o.z1),b=worldToMap(o.x2,o.z2);c.fillStyle=o.colour;c.fillRect((a.x-ox)*scale,(a.y-oy)*scale,(b.x-a.x)*scale,(b.y-a.y)*scale);}
-   this.drawMapBlips(c,w,ox,oy,scale);
+   const drawWaiting=this.drawMapBlips(c,w,ox,oy,scale);
    const px=(p.x-ox)*scale,py=(p.y-oy)*scale;
    // The frontend map has no north blip and no line to the waypoint: the waypoint's own sprite at its spot, drawn
    // after the other blips, and the player as DrawYouAreHereSprite (below).
@@ -298,6 +320,7 @@ export class NativeMap {
    if(this.waypoint){const target=worldToMap(this.waypoint.x,this.waypoint.z),tx=(target.x-ox)*scale,ty=(target.y-oy)*scale;
     if(this.sprites.waypoint)c.drawImage(this.sprites.waypoint,tx-8*u,ty-8*u,16*u,16*u);
     else{c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=3;c.beginPath();c.arc(tx,ty,8*u,0,Math.PI*2);c.fill();c.stroke();}}
+   drawWaiting?.();
    // CRadar::DrawYouAreHereSprite: RADAR_SPRITE_MAP_HERE (hud.txd's arrow), shown and hidden in turn every 700 ms,
    // turned to the player's heading plus 180 degrees (the browser heading itself), corners 25 lines out, and set 17
    // screen pixels from him a quarter turn round from that angle.
@@ -366,20 +389,20 @@ export class NativeMap {
    // CRadar::DrawBlips draws every trace blip first and the sprites after them. A trace sits at its radar point
    // limited to the rim, a box at the player's height, a triangle pointing up for one more than 2 above him and down
    // for one more than 4 below (ShowRadarTraceWithHeight), each with a black border a line wider, faded by distance.
-   for(const blip of this.liveBlips){
-    if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
+   const trace=(blip:LiveBlip)=>{
     // DrawCoordBlip tests short range only for sprites: a trace stays pinned to the rim.
     const r=radarPoint({x:blip.x-this.position.x,z:blip.z-this.position.z},viewHeading,range),d=Math.hypot(r.u,r.v);
     const p=screen(limitRadarPoint(r)),size=blip.size??1,a=blip.fade?1:blipAlpha(d)/255,dz=blip.dz??0;
     // On a phone a one-line companion blip shrinks to two CSS pixels
     // across, then the distance fade can wrap to near zero. Keep the
     // script's friendly markers legible when the player needs to regroup.
-    const companion=touch&&blip.friendly&&size>0;
+    const companion=(touch||blip.waitingRider)&&blip.friendly&&size>0;
     const s=companion?Math.max(2.5,size):size;
     c.save();c.globalAlpha=companion?Math.max(.85,a):a;
     drawTrace(c,p,u,s,dz,blip.colour??'#fff');
     c.restore();
-   }
+   };
+   const drawWaiting=this.drawTraces(trace);
    // CRadar::DrawBlips' sprite pass: a short-range blip only within the radar, the others limited to its rim.
    for(const blip of this.blips){
     const img=this.blipSprites.get(blip.sprite);if(!img||!displayThisBlip(blip.sprite,this.indoors))continue;
@@ -397,6 +420,8 @@ export class NativeMap {
    const street=this.streetPosition;
    if(this.waypoint&&waypoint)sprite(waypoint,screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range))));
    else if(this.waypoint){const q=screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range)));c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=2;c.beginPath();c.arc(q.x,q.y,Math.max(4,w*.035),0,Math.PI*2);c.fill();c.stroke();}
+   // Distant targets can project to exactly the same point on the rim.
+   drawWaiting?.();
    // RADAR_SPRITE_CENTRE: DrawRotatingRadarSprite at heading - m_fRadarOrientation - 180 degrees, corners 8 lines out.
    // Its vertices put the texture's first row at the bottom, turned counterclockwise by the angle; the native headings
    // are the browser ones plus 180 degrees, which cancels in the difference.

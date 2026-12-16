@@ -13,6 +13,7 @@
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
+// --stage-distant-hold uses the midpoint while the marked rider is still on the first street.
 // --stage-return-hold repeats the separation check on the way home.
 // --check-map adds a phone map pause during that hold and measures the rendered companion.
 import { startNewGame } from './start-game.mjs';
@@ -35,7 +36,8 @@ const crossings = process.argv.includes('--crossings');
 const passTraffic = crossings || process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
 const returnHold = process.argv.includes('--stage-return-hold');
-const stageHold = returnHold || process.argv.includes('--stage-hold');
+const distantHold = process.argv.includes('--stage-distant-hold');
+const stageHold = returnHold || distantHold || process.argv.includes('--stage-hold');
 const checkMap = process.argv.includes('--check-map');
 if (checkMap && !(mobile && stageHold)) throw Error('Use --check-map with --touch --stage-hold');
 if (stageHold && stageGap) throw Error('Choose one distance check');
@@ -173,6 +175,7 @@ async function checkCompanionMap() {
   await page.locator('.minimap-button').tap();
   const canvas = page.locator('.world-map-panel canvas');
   await canvas.waitFor({ state: 'visible' });
+  await page.screenshot({ path: dir + '/companion-map.png' });
   const measurement = await canvas.evaluate((c) => {
     const g = window.__game, player = g.sim.player.position;
     const companion = g.missionForProfiling().radarBlips().find((b) => b.friendly);
@@ -193,12 +196,14 @@ async function checkCompanionMap() {
       offsetX: (x / count - c.width / 2) * scale, offsetY: (y / count - c.height / 2) * scale,
     };
   });
-  await page.screenshot({ path: dir + '/companion-map.png' });
   await page.waitForTimeout(750);
   const after = await page.evaluate(() => window.__game.gameTimeMs());
   writeFileSync(dir + '/map.json', JSON.stringify({ ...measurement, after }, null, 2));
   if (after !== measurement.time) throw Error('Chase advanced behind the map');
-  const unit = measurement.side / 6000 * 1100 / 164;
+  // Near the edge the map frames both riders instead of clipping one.
+  const extent = Math.max(Math.abs(measurement.dx),Math.abs(measurement.dz));
+  const span = 6000 * 164 / 1100;
+  const unit = extent > .4 * span ? measurement.side / (2 * Math.max(span,extent/.8)) : measurement.side / span;
   // Elevated traces are triangles, with the centroid a third of a half-height
   // towards the base. Only fully blue pixels count, excluding antialiased edges.
   const direction = measurement.height > 2 ? 1 : measurement.height < -4 ? -1 : 0;
@@ -618,11 +623,12 @@ try {
         !awayAt && companion.position.x > (returnHold ? 1690 : 1050)) {
       awayAt = s.ms;
       await drive([]);
-      await page.evaluate(homeward => {
+      await page.evaluate(({homeward,far}) => {
         const w = window.__game.missionForProfiling().runtime.world;
         if (homeward) w.setVehicleCoordinates(w.pedVehicle(1), 1844, -1340, 13.3);
+        else if (far) w.setVehicleCoordinates(w.pedVehicle(1), 1644.773, -1051.334, 22.898);
         else w.setVehicleCoordinates(w.pedVehicle(1), 1310, -1148, 23.5);
-      }, returnHold);
+      }, {homeward:returnHold,far:distantHold});
     }
     if (awayAt) {
       appendFileSync(dir + '/trace.jsonl', JSON.stringify(s) + '\n');
