@@ -17,7 +17,7 @@ import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {playerFootstepSoundLevel,type SoundQuietEvent} from './ped/nativeSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
-import {evaluateCarPosition} from './simulation/nativeCarChoice';
+import {vehicleForEntry} from './simulation/nativeCarChoice';
 import {VitalStats} from './ui/VitalStats';
 import {statUpdateBar,statNameKey} from './ui/nativeStatUpdate';
 import {nativeLungCapacity} from './simulation/nativeLungCapacity';
@@ -1547,7 +1547,8 @@ async function boot() {
     return length>.01&&!!sim.world.castRay(new RAPIER.Ray(from,{x:dx/length,y:dy/length,z:dz/length}),length,true,
       RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   };
-  const entryBike=()=>fleet?.nearestBike(true,b=>b.disposed||b.wrecked||b.distance()>=10||bikeTooFastToBoard(b)||bikeEntryBlocked(b));
+  const entryTarget=()=>fleet&&vehicleForEntry(fleet,sim.player,
+    car=>!!carEntry.entrySide(car),bike=>!bikeTooFastToBoard(bike)&&!bikeEntryBlocked(bike));
   const borrowedTrafficDrivers=new WeakMap<ScriptCar,ScriptRider>();
   const pendingRandomPassengers=new Set<{car:ScriptCar;model:string}>();
   type BorrowedPopulationSeat={rider:ScriptRider;entry?:{owner:NonNullable<typeof mission>;handle:number}};
@@ -4539,7 +4540,7 @@ async function boot() {
   };
   // Phones and tablets: a stick, a camera drag and buttons over the game, feeding the same Input.
   /** Whether the touch controls' Enter has something to do, and the frame count it is looked at by. */
-  let touchEnterNear=false,touchEnterTick=0;
+  let touchEntry:ReturnType<typeof entryTarget>,touchEnterTick=0;
   // Use the same action for the live control and the tutorial when changing rides.
   const offersBunnyHop=()=>!!fleet?.occupiedBike&&BMX_MODELS.has(fleet.occupiedBike.modelId);
   /** The ped the touch aim assist last eased onto, kept while it stays near the crosshair. */
@@ -5316,21 +5317,18 @@ async function boot() {
     const skippable=!!game&&(game.cutscene.running||game.widescreenOn&&mission!.runtime.offersSceneSkip)
      &&!iosCutsceneSkipBlocked(mission!.runtime.headName);
     touch.setMode(scene||out?'cutscene':fleet?.controlledPlane?'aircraft':inVehicle?'vehicle':render.firstPerson?'scope':sim.player.swimming?'swim':'foot');
-    // Enter shows only when it would do something, as the mobile ports' does: in a vehicle, with a jetpack on, on the
-    // way to a car's door, when a prompt asks for it, or beside a vehicle (the box the enter button searches; looked
-    // at a few times a second).
-    const enterRequested=inVehicle||sim.jetPack||carEntry.active||!!bikeApproach||asked.includes('VEHICLE_ENTER_EXIT');
-    if(!enterRequested)touchEnterTick++;
-    const nearbyBike=!inVehicle&&touchEnterTick%8===0?entryBike():undefined;
-    if(enterRequested)touchEnterNear=true;
-    else if(touchEnterTick%8===0){const p=sim.player.position,near=(q:{x:number;y:number;z:number})=>Math.abs(q.x-p.x)<10&&Math.abs(q.z-p.z)<10&&Math.abs(q.y-p.y)<5;
-     touchEnterNear=[...(fleet?.cars??[])].some(c=>c.consideredByPlayer!==false&&near(c.car.body.translation()))||[fleet?.nearestPlane(true),fleet?.nearestBoat(true),nearbyBike].some(v=>!!v&&v.distance()<10);}
-    // The enter widget's art (enterWidgetArt): the vehicle he sits in, else the nearest one the button would take.
-    if(touchEnterNear&&(inVehicle||touchEnterTick%8===0)){
-     let target:{modelId:number;hydraulics?:unknown}|undefined=ride,best=10;
-     if(!ride)for(const v of [...(fleet?.cars??[]),fleet?.nearestPlane(true),fleet?.nearestBoat(true),nearbyBike]){
-      if(!v||v.consideredByPlayer===false)continue;const d=v.distance();if(d<best){best=d;target=v;}}
-     touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,hydraulics:!!target.hydraulics},!ride,!!sim.jetPack));
+    // Keep the selected vehicle's art through the approach. Resume the
+    // on-foot search immediately on cancellation or dismount. A scripted
+    // Enter prompt can force the button on but must not freeze its icon.
+    const approaching=carEntry.active?carEntry.car:bikeApproach?.bike??(bikeMount.active?bikeMount.bike:fleet?.entryPlane);
+    if(inVehicle||approaching||sim.jetPack||scene||out||sim.player.swimming||sim.climbing){
+     touchEntry=undefined;touchEnterTick=0;
+    }else if(touchEnterTick++%8===0)touchEntry=entryTarget();
+    const target=ride??approaching??touchEntry?.vehicle;
+    const touchEnterNear=inVehicle||!!sim.jetPack||!!target||asked.includes('VEHICLE_ENTER_EXIT');
+    if(touchEnterNear){
+     touch.setEnterArt(enterWidgetArt(target&&{type:fleet?.vehicleIdeType(target.modelId),modelId:target.modelId,
+      hydraulics:'hydraulics' in target&&!!target.hydraulics},!inVehicle&&!sim.jetPack,!!sim.jetPack));
     }
     // The Fire button is the attack widget, whose art goes by the weapon in hand (attackWidgetArt), not the HUD's icon.
     touch.setAttackArt(attackWidgetArt(weapons.inventory.selected));
@@ -5710,7 +5708,7 @@ async function boot() {
       // A ledge drop uses the held level below. Retire the press here so it cannot board a vehicle on landing.
       const clickBeforeEntry=input.pressedBefore('MouseClick','KeyF');
       exitJustDown=input.consume('KeyF')&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
-      if(!sim.climbing&&(exitJustDown||planeExitReady)&&!law.arrested){
+      if(!sim.climbing&&(exitJustDown||planeExitReady)&&!law.arrested&&!fleet?.entryPlane){
         // CTaskSimpleJetPack reads the exit-vehicle button itself, to drop the pack.
         if(sim.jetPack){/* the jetpack task owns the button */}
         // A passenger leaves through CTaskComplexLeaveCar too: CTaskSimpleCarWaitToSlowDown (SLOW_ENOUGH_TO_STEP_OR_JUMP,
@@ -5721,7 +5719,6 @@ async function boot() {
         // On foot the button picks a stealable object up or sets it down before it looks for a car.
         else if(!worldCar?.occupied&&!fleet?.occupied&&!fleet?.occupiedBike&&!fleet?.occupiedBoat&&!fleet?.occupiedPlane&&!carEntry.active&&mission?.playerStealKey()){}
         else{
-        const plane=fleet?.nearestPlane(true);
         // Entry/exit clips resolve through the model's handling anim group; a first
         // miss starts the block load and falls back to the immediate warp this once.
         const planeSteps=(target:import('./simulation/WorldPlane').WorldPlane,phase:'getin'|'getout')=>{
@@ -5747,24 +5744,20 @@ async function boot() {
         else if(carEntry.seated)carEntry.exit();
         else if(carEntry.phase==='approach')carEntry.cancel();
         else if(bikeApproach)bikeApproach=undefined;
-        else if(!carEntry.active&&sim.player.health>0){
-          // CPlayerInfo::FindClosestCarSectorList (unreversed): the cars in a 10-unit box around the player, each scored
-          // by the reversed EvaluateCarPosition, (1 - |angle off the player's facing| / 2π) × (10 - distance); the best
-          // score wins, so a car ahead beats a nearer one behind.
-          const p=sim.player.position,carScore=(c:{car:{body:{translation():{x:number;z:number}}};distance():number})=>{const q=c.car.body.translation();return evaluateCarPosition(sim.player.heading,Math.atan2(q.x-p.x,q.z-p.z),c.distance());};
-          const car=[...(fleet?.cars??[])].filter(c=>{const q=c.car.body.translation();return c.consideredByPlayer!==false&&Math.abs(q.x-p.x)<10&&Math.abs(q.z-p.z)<10&&Math.abs(q.y-p.y)<5;}).sort((a,b)=>carScore(b)-carScore(a))[0];
-          const boat=fleet?.nearestBoat(true);
-          const bike=entryBike();
-          if(plane&&(!car||plane.distance()<car.distance())&&(!boat||plane.distance()<boat.distance())&&(!bike||plane.distance()<bike.distance())&&plane.distance()<10){
-           // The plane and boat board immediately, so a press while the knockdown's fall and get-up
-           // own CJ boards nothing (a car's approach waits for the get-up instead).
-           if(sim.knockdown===0&&!plane.enterCheck()){const steps=planeSteps(plane,'getin');if(steps){installPlaneSteps(steps);plane.beginEnter(steps);}else plane.finishEnter();}
+        else if(!carEntry.active&&!bikeMount.active&&sim.player.health>0){
+          // Recheck at press time. Traffic or an occupied seat may have
+          // changed since the last touch prompt refresh.
+          const target=entryTarget();
+          if(target?.kind==='car')carEntry.enter(target.vehicle);
+          else if(target&&sim.knockdown===0){
+           // Only the car approach can wait for the player to stand up.
+           if(target.kind==='bike')bikeApproach=BikeApproach.start(target.vehicle,bikeMount,bikeEntryBlocked);
+           else if(target.kind==='boat')target.vehicle.interact();
+           else{
+            const plane=target.vehicle,steps=planeSteps(plane,'getin');
+            if(steps){installPlaneSteps(steps);plane.beginEnter(steps);}else plane.finishEnter();
+           }
           }
-          else if(boat&&(!car||boat.distance()<car.distance())&&(!bike||boat.distance()<bike.distance())&&boat.distance()<10){if(sim.knockdown===0)boat.interact();}
-          else if(bike&&(!car||bike.distance()<car.distance())&&bike.distance()<10){
-            if(sim.knockdown===0)bikeApproach=BikeApproach.start(bike,bikeMount,bikeEntryBlocked);
-          }
-          else if(car)carEntry.enter(car);
           // An earlier camera click can still be queued when the walk starts.
           // Only a subsequent click should interrupt the approach.
           if(clickBeforeEntry&&(bikeApproach||carEntry.active))input.consume('MouseClick');
@@ -5908,7 +5901,7 @@ async function boot() {
         {const down=!!mission&&mission.runtime.game.pads.pads[0].dpadRight>0;skipButtonPressed=down&&!skipButtonDown;skipButtonDown=down;}
         gameLogic.updateSkip(gameTimeMs,skipWorld);
         applyPlayerDamageEvents();
-        const entryBusy=[...(fleet?.planes??[])].some(p=>p.entryBusy);
+        const entryBusy=!!fleet?.entryPlane;
         const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!entryBusy&&!bikeMount.active&&(!carEntry.active||carEntry.phase==='approach');
         const fireDisabled=playerControlsDisabled()||padSwitchedOff('fireWeapon');
         // Read the held button before ticking weapon tasks, including throw charge and gun-butt recovery.
@@ -6697,7 +6690,7 @@ async function boot() {
     }
     occupants.update([...occupants.drivers(fleet?.cars??[],car=>policeCars.has(car)||!!driveby?.covers(car)||!!emergency?.covers(car)),...occupants.motorcyclists(fleet?.bikes??[],(block,name)=>carEntry.clips.peek(block,name)),...leavingAll.map(({pose:leaving,clip:leavingClip})=>({key:`leaving:${leaving.car.car.body.handle}:${leaving.seat}`,car:leaving.car,model:leaving.who?.model??occupants.driverModel(leaving.car),local:leaving.local,clip:leaving.clip,seconds:leaving.seconds,animation:leavingClip.clip,renderWithVehicle:false,insideVehicle:leaving.insideVehicle,scorched:leaving.who?.scorched})),...(police?.poses().map(p=>({...p,key:`police:${p.car.car.body.handle}:${p.seat}`}))??[]),...(emergency?.poses().map(p=>({...p,key:`emergency:${p.car.car.body.handle}:${p.seat}`}))??[]),...(driveby?.poses()??[]),...carEntry.passengerPoses(d=>{const name=`gang_driveby${d.side==='left'?'lhs':'rhs'}`,clip=driveby?.clip(name);return clip&&clip.duration>0?{clip:name,seconds:d.seconds%clip.duration,animation:clip,gun:driveby?.gun?.asset}:undefined;}),...carEntry.leavingPoses(),...scriptOccupantPoses(driveby,(block,name)=>carEntry.clips.peek(block,name),gameTimeMs)]);
     const entryPose=carEntry.pose(),entryClips=entryPose&&carEntry.requiredClips();
-    const entryPlane=[...(fleet?.planes??[])].find(p=>p.entry);
+    const entryPlane=fleet?.entryPlane;
     if(entryClips&&render.nativeCharacter)render.nativeCharacter.installVehicleClips(entryClips,['car_rollout_lhs','car_rollout_rhs']);
     // The climb's clip lengths come from ped.ifp; climbing waits for them.
     if(!sim.climbDurations){const clips=CLIMB_CLIPS.map(name=>carEntry.clips.peek('ped',name));if(clips.every(clip=>clip))sim.climbDurations=Object.fromEntries(CLIMB_CLIPS.map((name,i)=>[name,clips[i]!.duration])) as Record<typeof CLIMB_CLIPS[number],number>;}

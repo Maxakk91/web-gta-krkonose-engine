@@ -440,14 +440,8 @@ export class CarEntry {
  private jackRequired(car:WorldCar){return !car.occupied&&!car.driverOut&&(this.driverSeated?.(car)??!!car.autopilot);}
  /** Whether a unit's car has its driver in his seat; undefined for a car no unit drives. */
  driverSeated?:(car:WorldCar)=>boolean|undefined;
- /** CTaskComplexEnterCarAsDriver from on foot. */
-  enter(car:WorldCar){
-   if(this.active)return false;
-   if(car.wrecked){this.message='This vehicle is destroyed.';return false;}
-   // CTaskComplexEnterCar ends at once for a car with a CFire on it (m_pFire: a molotov's, a flamethrower's or a
-   // script's). The engine fire under 250 health (ProcessCarOnFireAndExplode) is only a particle and bars nothing:
-   // CJ may get into a burning car before it blows. No entity fire is kept on the browser's cars.
-  this.car=car;
+ /** Probe both doors without reserving the seat or loading animations. */
+ entrySide(car:WorldCar):Side|undefined{
   // CCarEnterExit::GetNearestCarDoor: the driver's door unless the passenger door is nearer (buses always use the
   // driver's), each only with room at it (IsRoomForPedToLeaveCar), else the other; with room at neither, no entry.
   const p=this.sim.player.position,left=car.worldPoint(this.doorPoint(car,'left')??{x:-ENTRY_FALLBACK_DOOR_X,y:0,z:0}),right=car.worldPoint(this.doorPoint(car,'right')??{x:ENTRY_FALLBACK_DOOR_X,y:0,z:0});
@@ -458,9 +452,18 @@ export class CarEntry {
   // queries until the next physics step, and TASK_ENTER_CAR_AS_DRIVER given then (TWAR7's opening) found "no room"
   // at either door and ended with CJ standing beside the car.
   const clear=(side:Side)=>!this.doorPoint(car,side)||this.room(car,side,true);
-  if(clear(preferred))this.side=preferred;
-  else if(clear(other))this.side=other;
-  else{this.car=undefined;this.message='The way to the door is blocked.';return false;}
+  return clear(preferred)?preferred:clear(other)?other:undefined;
+ }
+ /** CTaskComplexEnterCarAsDriver from on foot. */
+  enter(car:WorldCar){
+   if(this.active)return false;
+   if(car.wrecked){this.message='This vehicle is destroyed.';return false;}
+   // CTaskComplexEnterCar ends at once for a car with a CFire on it (m_pFire: a molotov's, a flamethrower's or a
+   // script's). The engine fire under 250 health (ProcessCarOnFireAndExplode) is only a particle and bars nothing:
+   // CJ may get into a burning car before it blows. No entity fire is kept on the browser's cars.
+  const side=this.entrySide(car);
+  if(!side){this.message='The way to the door is blocked.';return false;}
+  this.car=car;this.side=side;
   const load=this.entryClipLoad=this.clips.load(car.animGroup);
   const settled=()=>{if(this.entryClipLoad===load)this.entryClipLoad=undefined;};
   void load.then(settled,settled);

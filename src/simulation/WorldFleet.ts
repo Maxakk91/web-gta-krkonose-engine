@@ -1190,6 +1190,7 @@ export class WorldFleet {
  onHotdogVan?:(car:WorldCar)=>void;
  removeTrafficCar(car:WorldCar){if(car.trafficOrigin&&this.cars.delete(car))car.dispose();}
  setGenerators(records:readonly WorldCarGenerator[]){this.records=records;}
+  get entryPlane(){for(const plane of this.planes)if(plane.entryBusy)return plane;return undefined;}
   get occupiedPlane(){for(const plane of this.planes)if(plane.occupied)return plane;return undefined;}
   /** The nearest plane; `forEntry` passes over one a script took out of the player's consideration. */
   nearestPlane(forEntry=false){
