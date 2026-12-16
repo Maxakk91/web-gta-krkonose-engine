@@ -54,14 +54,23 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
    const wait=[1,0,4,0],thread=r.startStreamed(Uint8Array.from(Array(80).fill(wait).flat())).thread;
    const rows=[];
    const menus=r.game.menus,process=menus.process.bind(menus);
+   // Every elapsed game frame must manage the population once, at
+   // its own timestamp, even if a redraw contains multiple frames.
+   const crowd=g.pedestrians(),fleet=g.fleet();
+   const manage=crowd.update,tick=fleet.tickFrame;
+   const people:number[]=[],cars:number[]=[];
+   crowd.update=function(ms:number,...args:unknown[]){people.push(ms);return manage.call(this,ms,...args);};
+   fleet.tickFrame=function(frame:number,ms:number,...args:unknown[]){cars.push(ms);return tick.call(this,frame,ms,...args);};
    let menuPasses=0;
    menus.process=(...args:unknown[])=>{menuPasses++;return process(...args);};
    for(const [hz,count] of [[120,24],[60,12],[30,6],[20,4]]){
-    menuPasses=0;
+    menuPasses=people.length=cars.length=0;
     const start=g.gameFrame(),ip=thread.ip,timer=thread.locals.getInt32(128,true);
     for(let i=0;i<count;i++)draw(1000/hz);
-    rows.push({hz,menuPasses,frames:g.gameFrame()-start,waits:(thread.ip-ip)/wait.length,timer:thread.locals.getInt32(128,true)-timer});
+    const expected=Array.from({length:6},(_,i)=>Math.floor((start+i+1)*1000/30));
+    rows.push({hz,menuPasses,people:people.slice(),cars:cars.slice(),expected,frames:g.gameFrame()-start,waits:(thread.ip-ip)/wait.length,timer:thread.locals.getInt32(128,true)-timer});
    }
+   crowd.update=manage;fleet.tickFrame=tick;
    // A key down and up in one short redraw must reach the next pad read once.
    const canvas=document.querySelector('canvas.world')!;
    for(const type of ['keydown','keyup'])canvas.dispatchEvent(new KeyboardEvent(type,{bubbles:true,code:'KeyS'}));
@@ -105,6 +114,8 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
  expect(result.pedal).toEqual([1,0,0,1,0,0]);
  expect(result.pad).toEqual([128,0,0]);
  for(const row of result.rows){
+  expect.soft(row.people).toEqual(row.expected);
+  expect.soft(row.cars).toEqual(row.expected);
   expect(row.menuPasses).toBe(row.frames);
   expect(row.frames).toBe(6);
   expect(row.waits).toBe(row.frames);

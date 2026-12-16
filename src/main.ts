@@ -1409,7 +1409,6 @@ async function boot() {
  const phones=new Map<unknown,PlayerPhone>();
  const phoneFor=(key:unknown)=>{let phone=phones.get(key);if(!phone){phone=new PlayerPhone(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,(file,name)=>pedestrians?.scriptAnimation(file,name)??Promise.resolve(undefined));phones.set(key,phone);}return phone;};
  const playerTaskBody=()=>({position:sim.player.position,heading:sim.player.heading,speed:sim.player.speed,onFoot:sim.playerCollider.isEnabled(),view:render.nativeCharacter});
- let lastGameFrame=0;
  /** TheText (text/american.gxt). */
  let theText:import('./assets/gxt').NativeText|undefined;
  void import('./assets/gxt').then(m=>m.loadNativeText(new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href)).then(t=>{theText=t;}).catch(e=>console.error('AMERICAN.GXT failed to load',e));
@@ -5339,6 +5338,62 @@ async function boot() {
     return !paused&&!terrainPause&&!interiorTransfer&&!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling&&!checkpointBuildings&&!navigation?.open&&!arsenal.open;
   }
   // Run after the physics tick that completes each 30 Hz gameplay frame.
+  /** After the script tick, run each world system against this frame's
+   * player position and time. Replaying old frame numbers at the end of
+   * a redraw loses intermediate positions and duplicates deadlines. */
+  function stepWorldFrame(){
+    const started=performance.now();
+    const frame=gameFrameCounter,now=gameTimeMs;
+    guard('traffic.update',()=>traffic?.update(now));
+    guard('police.update',()=>police?.update(now));
+    guard('driveby.update',()=>driveby?.update(now));
+    // CAutomobile::ProcessControl excludes STATUS_FORCED_STOP before an AI law-enforcement car scans for an alarm.
+    guard('scanForCrimes',()=>{
+     const own=playerRide();
+     if(!fleet||!isScriptCar(own)||own.disposed||own.wrecked||own.alarm<=0||!own.body.isValid())return;
+     const p=own.body.translation();
+     for(const car of fleet.cars){
+      if(!car.lawEnforcer||car.disposed||car.wrecked||car.controlled||car.abandoned||car.scriptArrestedDriver||!car.body.isValid())continue;
+      const c=car.body.translation();if((c.x-p.x)**2+(c.y-p.y)**2+(c.z-p.z)**2<400){law.setLevelNoDrop(1);break;}
+     }
+    });
+    guard('fleet.populationZone',()=>{
+      fleet?.updatePopulationZone();
+      const zones=mission?.runtime.game.zones;
+      updateDealerStrengths(zones?.loaded?zones.all:worldZones?.population,!!worldZones?.map.length,gangWars?.active===true,now,previousGameTimeMs);
+    });
+    guard('pedestrians.update',()=>pedestrians?.update(now,1));
+    // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
+    const game=mission?.runtime.game;
+    game?.stats.updateRespect(game.money,gangWars?.territoryUnderControlPercentage??0,tagManager?.percentageTagged()??0,cheats.isActive('maxRespect'));
+    checkForbiddenTerritory(frame);
+    if((frame&255)===56&&!game?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
+    guard('fleet.update',()=>{
+      fleet?.tickFrame(frame,now,playerPassenger?.car);
+      fleet?.update(now);
+    });
+    const c=render.camera.position,p=sim.player.position;
+    // CWaterLevel::PreRenderWater finds the nearest water every 32nd frame in outside areas.
+    const {nearest,textureMotion}=render.lighting.water,area=render.lighting.area;
+    if(nearest&&(area===0||area===5)){
+      if(frame%32===29||cameraWaterFrame<0){cameraWater=nearest.find(c.x,-c.z,textureMotion.desired);cameraWaterFrame=frame;}
+      textureMotion.step(50/30);
+    }
+    if(game){
+      // CAEAmbienceTrackManager::Service fades by one step per game frame.
+      const riots=laRiotsActiveHere({x:p.x,y:-p.z,z:p.y},CHEATS.isActive('riot'),laRiots);
+      ambience.service({zone:game.audioZones.firstActive,camera:[c.x,-c.z,c.y],sandstorm:weatherStarted?weather.sandstorm:0,
+        outside:area===0,noRain:cullZones.camNoRain||cullZones.playerNoRain,underwaterness:weather.underwaterness,water:cameraWater,riots,radio:sound.nativeEngine,
+        held:paused||game.cutsceneTrack.active,trackHold:game.cutsceneTrack.active||game.widescreenOn||performance.now()<=ambienceHeldUntil,nowMs:now});
+      const checkpoints=game.checkpoints.markers;
+      checkpoints.player=checkpointPlayer;
+      checkpoints.update();
+    }
+    cullZones.update(frame,[c.x,-c.z,c.y],[p.x,-p.z,p.y],!!game?.militaryZonesDisabled,()=>{if(sim.player.health>0)law.setLevelNoDrop(5);});
+    cullAirResistance.multiplier=cullZones.extraAirResistance?VEHICLE_AIR_RESISTANCE_MULT:1;
+    frameProfile.population+=performance.now()-started;
+  }
+
   // Catch-up frames see their own world state. A redraw alone cannot wake WAIT 0.
   function stepMissionFrame(){
     const frameSounds=quietSounds;quietSounds=[];
@@ -5648,59 +5703,7 @@ async function boot() {
     let aimCameraPrepared=false;
     exitJustDown=false;
     if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
-      // Population deadlines follow the same game clock as AI and missions.
-      // The RAF timestamp includes time spent in menus and streaming holds.
-      const tPopulation=performance.now();
-      guard('traffic.update',()=>traffic?.update(frameStartGameTimeMs));guard('police.update',()=>police?.update(frameStartGameTimeMs));guard('driveby.update',()=>driveby?.update(frameStartGameTimeMs));
-      // CAutomobile::ProcessControl excludes STATUS_FORCED_STOP before an AI law-enforcement car scans for an alarm.
-      guard('scanForCrimes',()=>{
-       const own=playerRide();
-       if(!fleet||!isScriptCar(own)||own.disposed||own.wrecked||own.alarm<=0||!own.body.isValid())return;
-       const p=own.body.translation();
-       for(const car of fleet.cars){
-        if(!car.lawEnforcer||car.disposed||car.wrecked||car.controlled||car.abandoned||car.scriptArrestedDriver||!car.body.isValid())continue;
-        const c=car.body.translation();if((c.x-p.x)**2+(c.y-p.y)**2+(c.z-p.z)**2<400){law.setLevelNoDrop(1);break;}
-       }
-      });
-      // CTimer::m_FrameCounter's 30 fps game frames, from game time, so frame-counted waits (the car generators' 20-frame
-      // start window, CAudioZones' 16-frame cadence) keep their length whatever the display rate.
-      const gameFrame=gameFrameCounter,newGameFrames=Math.min(6,Math.max(0,gameFrame-lastGameFrame));lastGameFrame=gameFrame;
-      if(newGameFrames)guard('fleet.populationZone',()=>{
-       fleet?.updatePopulationZone();
-       const zones=mission?.runtime.game.zones;
-       updateDealerStrengths(zones?.loaded?zones.all:worldZones?.population,!!worldZones?.map.length,gangWars?.active===true,gameTimeMs,previousGameTimeMs);
-      });
-      guard('pedestrians.update',()=>pedestrians?.update(frameStartGameTimeMs,newGameFrames));
-      // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
-      {const g=mission?.runtime.game;
-       for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++){
-        g?.stats.updateRespect(g.money,gangWars?.territoryUnderControlPercentage??0,tagManager?.percentageTagged()??0,cheats.isActive('maxRespect'));
-        checkForbiddenTerritory(f);
-        if((f&255)===56&&!g?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
-       }}
-      guard('fleet.update',()=>{for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)fleet?.tickFrame(f,gameTimeMs,playerPassenger?.car);fleet?.update(frameStartGameTimeMs);});
-      // CAudioZones::Update from Game.cpp's frame, with the camera's position.
-      if(newGameFrames){const c=render.camera.position;mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrame);
-       // CWaterLevel::PreRenderWater's FindNearestWaterAndItsFlow, every 32nd frame where the area can see water
-       // (CGame::CanSeeWaterFromCurrArea), and on the first.
-       const {nearest,textureMotion}=render.lighting.water,area=render.lighting.area;
-       if(nearest&&(area===0||area===5))for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++){
-        if(f%32===29||cameraWaterFrame<0){cameraWater=nearest.find(c.x,-c.z,textureMotion.desired);cameraWaterFrame=f;}
-        textureMotion.step(50/30);
-       }
-       // CAEAmbienceTrackManager::Service, with CAudioEngine's, once a game frame (its rise and fade are steps a frame):
-       // the zone's (or the sandstorm's) looped track, else the sea's or the riots'. The choice is held while a beat or
-       // cutscene track plays and while the game is paused.
-       if(mission){const g=mission.runtime.game,p=sim.player.position;
-        const riots=laRiotsActiveHere({x:p.x,y:-p.z,z:p.y},CHEATS.isActive('riot'),laRiots);
-        for(let i=0;i<newGameFrames;i++)ambience.service({zone:g.audioZones.firstActive,camera:[c.x,-c.z,c.y],sandstorm:weatherStarted?weather.sandstorm:0,
-         outside:area===0,noRain:cullZones.camNoRain||cullZones.playerNoRain,underwaterness:weather.underwaterness,water:cameraWater,riots,radio:sound.nativeEngine,
-         held:paused||g.cutsceneTrack.active,trackHold:g.cutsceneTrack.active||g.widescreenOn||performance.now()<=ambienceHeldUntil,nowMs:gameTimeMs});}}
-      // CCheckpoints::Update (CSpecialFX::Update), once a game frame.
-      if(mission){const cps=mission.runtime.game.checkpoints.markers;cps.player=checkpointPlayer;for(let i=0;i<newGameFrames;i++)cps.update();}
-      {const c=render.camera.position,p=sim.player.position;
-       for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)cullZones.update(f,[c.x,-c.z,c.y],[p.x,-p.z,p.y],!!mission?.runtime.game.militaryZonesDisabled,()=>{if(sim.player.health>0)law.setLevelNoDrop(5);});cullAirResistance.multiplier=cullZones.extraAirResistance?VEHICLE_AIR_RESISTANCE_MULT:1;}worldCar=carEntry.car??fleet?.nearest()??(worldCar?.disposed?undefined:worldCar);
-      frameProfile.population+=performance.now()-tPopulation;
+      worldCar=carEntry.car??fleet?.nearest()??(worldCar?.disposed?undefined:worldCar);
       // CTaskComplexLeaveCar keeps asking CanPedJumpOutCar each frame, slowing the aircraft, until the pilot can go.
       const planeExitReady=!!fleet?.occupiedPlane?.exitPending&&fleet.occupiedPlane.leaveMode()!=='wait';
       if(planeExitReady)fleet!.occupiedPlane!.exitPending=false;
@@ -5790,7 +5793,7 @@ async function boot() {
        else if(sim.player.crouched&&!duck.rolling&&!duckable())sim.setCrouched(false);
       if (input.consume('KeyL')) canvas.requestPointerLock()?.catch(() => hud.message('Pointer lock unavailable. Drag to look.'));
       // CTimer::SetTimeScale(0.3) while a unique stunt jump plays.
-      const tSteps=performance.now();
+      const tSteps=performance.now(),populationBefore=frameProfile.population;
       // The scope uses the weapon-cycle buttons for zoom. Read them before resolving the aim view.
       if(firstPerson){
        const zoomIn=input.consume('WheelPrevious'),zoomOut=input.consume('WheelNext'),left=input.consume('KeyQ'),right=input.consume('KeyE');
@@ -6534,12 +6537,16 @@ async function boot() {
         const action=render.nativeCharacter?.currentAction;
         if(!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike)sound.tick(sim, render.nativeCharacter?.landingFootContacts, playerSurface,{surface:playerSurfaceFlags,move:action==='sprint'?'sprint':action==='run'?'run':'walk'});
         if(gameFrameDue){
+          // CGame::Process updates the audio zones before the scripts.
+          const c=render.camera.position;
+          mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrameCounter);
           stepMissionFrame();
           // A script can request a transfer partway through a catch-up frame.
           if(savedTransfer||scriptAreaHold||terrainPause||interiorTransfer)clock.reset();
+          else stepWorldFrame();
         }
       });
-      frameProfile.steps+=performance.now()-tSteps;
+      frameProfile.steps+=performance.now()-tSteps-(frameProfile.population-populationBefore);
     }
     if(paused||terrainPause||interiorTransfer||navigation?.open||arsenal.open)input.dropPresses();
     render.lighting.lightningFlash=weatherStarted&&weather.lightningFlash;
