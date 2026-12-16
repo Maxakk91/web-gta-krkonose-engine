@@ -37,5 +37,37 @@ test('all vehicle fire inputs charge and release a BMX hop',async({page})=>{
   await expect.soft.poll(async()=>(await bike()).y-start,{message:`releasing ${label} lifts the bike`,timeout:2500,intervals:[25]}).toBeGreaterThan(.15);
   await expect.poll(async()=>Math.abs((await bike()).y-start),{timeout:5000}).toBeLessThan(.05);
  }
+ await page.waitForFunction(()=>{
+  const b=(window as any).__game.fleet().occupiedBike,w=b.wheelContacts();
+  return w.front&&w.rear&&Math.abs(b.body.linvel().y)<.05&&!b.controlJump;
+ });
+ // Keep a single, grounded pose so only the live stats and the number
+ // of unsupported steps can change the impulse between samples.
+ const launches=await page.evaluate(()=>{
+  const g=(window as any).__game,b=g.fleet().occupiedBike,stats=g.missionForProfiling().runtime.game.stats;
+  const sample=()=>{
+   const v=b.body.linvel(),w=b.body.angvel();
+   b.launchBunnyHop(25);
+   const next=b.body.linvel();
+   b.body.setLinvel(v,true);b.body.setAngvel(w,true);
+   return Math.hypot(next.x-v.x,next.y-v.y,next.z-v.z);
+  };
+  stats.set(21,1000);stats.set(230,0);
+  const heavy=sample();
+  stats.set(230,1000);
+  const trained=sample();
+  const support=b.tyreSupport;
+  try{
+   b.tyreSupport=()=>undefined;
+   for(let i=0;i<4;i++)b.beforeStep(1/60);
+   const brief=sample();
+   b.beforeStep(1/60);
+   return {heavy,trained,brief,expired:sample()};
+  }finally{b.tyreSupport=support;}
+ });
+ expect(launches.heavy).toBeCloseTo(3,4);
+ expect(launches.trained).toBeCloseTo(9,4);
+ expect(launches.brief).toBeCloseTo(9,4);
+ expect(launches.expired).toBe(0);
  expect(errors).toEqual([]);
 });

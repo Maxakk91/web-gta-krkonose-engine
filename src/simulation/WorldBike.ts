@@ -14,7 +14,7 @@ import {vehicleDestroyed} from './vehicleDestroyed';
 import {bikeSupportBottom,bikeWheelSupports,bikeWheelSuspensionRays,frameModelPosition} from '../vehicle/nativeBikeWheels';
 import {nativeSuspensionCompression,nativeSuspensionLine} from './nativeSuspension';
 import {nativeSuspensionRestHeight} from './nativeSuspensionRestPose';
-import {stepNativeBikeContactTimers,stepNativeBikeSuspension,type BikeSuspensionContact,type BikeSuspensionLines} from './nativeBikeSuspension';
+import {stepNativeBikeContactTimer,stepNativeBikeContactTimers,stepNativeBikeSuspension,type BikeSuspensionContact,type BikeSuspensionLines} from './nativeBikeSuspension';
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
 import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
@@ -39,7 +39,7 @@ import {NativeBicycleRider} from './nativeBicycleRider';
 import type {BikeDriveByInput} from './nativeBikeDriveBy';
 import {NativeBikeRiderController,bikeRiderClipName} from './nativeBikeRiderController';
 import {stepBicycleCrank} from './bicycleCrank';
-import {stepNativeBicycleHop,type BicycleHopState} from './nativeBicycleHop';
+import {bicycleHopPower,type BicycleHopStats,stepNativeBicycleHop,type BicycleHopState} from './nativeBicycleHop';
 import {stepBikeWheelRoll,type BikeWheelRoll} from './bikeWheelRoll';
 import {stepWheelAnimation} from './nativeWheelAnimation';
 import {bindNativeCarLod} from '../render/nativeCarLod';
@@ -121,6 +121,7 @@ export class WorldBike extends DrivableVehicle {
  static playerOnStairs?:()=>boolean;
  /** Whether a ped of the script's sits on the bike's saddle: such a bike is not abandoned, so it never rests. */
  static hasDriverPed?:(bike:WorldBike)=>boolean;
+ static playerHopStats?:()=>BicycleHopStats|undefined;
  static playerPedalPower?:()=>number;
  /** Presence of the first passenger pointer, including a passenger dead in the seat. */
  static hasPassengerPed?:(bike:WorldBike)=>boolean;
@@ -328,6 +329,8 @@ export class WorldBike extends DrivableVehicle {
  get riderDriveByActive(){return !!(this.bicycleRider??this.riderAnimation)?.associations.some(a=>a.identifier>=202&&a.identifier<=204&&a.amount>0);}
  /** CBmx::m_fControlJump (0 to 25 steps of charge) and the time left before the hop launches. */
  controlJump=0;hopLaunch?:number;pillion?:{modelRef:number|string};
+ private hopFront=0;
+ private hopRear=0;
  private hopState?:BicycleHopState;
  /** The hop button's state last frame: CBmx::ProcessBunnyHop starts a charge on a press (IsLeftShoulder1Pressed), not on a hold. */
  private hopHeld=false;
@@ -622,6 +625,7 @@ export class WorldBike extends DrivableVehicle {
   if(bicycle&&active&&!frozen&&!recorded&&this.occupied&&!this.scriptDriven&&!input.disabled&&!this.wrecked&&this.sim.player.health>0){
    this.setRiderForward(rawSteerTowards(this.riderForward,input.leanForward??0,dt));
   }else if(this.riderForward)this.setRiderForward(0);
+  if(!active||frozen||!this.occupied||input.disabled)this.hopFront=this.hopRear=0;
   if(!active&&(this.bikeContactFrame||this.tyreStates?.some(Boolean)))this.clearSuspensionContacts();
   if(!active&&ghostRoad===undefined)return;
   this.previous={...this.body.translation()};this.previousRotation={...this.body.rotation()};
@@ -641,6 +645,17 @@ export class WorldBike extends DrivableVehicle {
   // whose angle is the lock times the raw steer itself. A key press is not full lock at once: taken raw, each tap threw
   // the bike into its full turn and its full 48 degree lean, and it would not ride straight.
   this.rawSteer=rawSteerTowards(this.rawSteer,input.steer,dt);this.steer=this.quad?steerFraction(this.rawSteer):bikeSteerFraction(this.rawSteer);
+  // CBmx runs CBike's steering before applying pedal forces. Keep the front
+  // contact separate so the rear wheel alone can't enable road steering.
+  // One contact sample per axle for drive, braking, steering, weight
+  // transfer, lean and sound. Riding level can leave one wheel in the air.
+  const tyres=bicycle&&!this.onGhostRoad?{front:this.tyreSupport(1,sources),rear:this.tyreSupport(-1,sources)}:undefined;
+  if(tyres&&this.occupied&&!input.disabled){
+   // The animation can finish just after rolling over a lip. Only its
+   // callback uses contact history. Steering and grip use the live rays.
+   this.hopFront=stepNativeBikeContactTimer(this.hopFront,!!tyres.front,dt*50);
+   this.hopRear=stepNativeBikeContactTimer(this.hopRear,!!tyres.rear,dt*50);
+  }
   const hopCutsDrive=this.bunnyHop(dt,!!input.hop,input.disabled);
   if(this.onFire){this.burnTimer+=dt;if(this.burnTimer>5)this.blowUp();}else this.burnTimer=0;
   const h=this.assets.handling.values,rotation=this.body.rotation(),v=this.body.linvel();
@@ -659,11 +674,6 @@ export class WorldBike extends DrivableVehicle {
    v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=browserBikeSpeed(air.angular);
   }
   const forward=rotate(q,{x:0,y:0,z:-1});
-  // CBmx runs CBike's steering before applying pedal forces. Keep the front
-  // contact separate so the rear wheel alone can't enable road steering.
-  // One contact sample per axle for drive, braking, steering, weight
-  // transfer, lean and sound. Riding level can leave one wheel in the air.
-  const tyres=bicycle&&!this.onGhostRoad?{front:this.tyreSupport(1,sources),rear:this.tyreSupport(-1,sources)}:undefined;
   // Turning out from alongside a kerb, the tyre surface touches the
   // pavement before the axle is above it. Keep that support while
   // climbing or gravity pushes the bike back against the vertical face.
@@ -1021,10 +1031,10 @@ export class WorldBike extends DrivableVehicle {
   return result.cutGas;
  }
  private launchBunnyHop(charge:number){
-  if(!this.wheelsDown(.5)||!this.wheelsDown(-.5))return;
+  if(!(this.hopFront>0&&this.hopRear>0))return;
   // CBmx::LaunchBunnyHopCB (0x6C0390). Move along local up and
   // apply a separate turn force one unit forward of the frame origin.
-  const power=(Math.min(charge/25,1)+1)*(CHEATS.isActive('hugeBunnyHop')?5:1);
+  const power=bicycleHopPower(charge,this.occupied?WorldBike.playerHopStats?.():undefined,CHEATS.isActive('hugeBunnyHop'));
   const q=this.body.rotation(),up=rotate(q,{x:0,y:1,z:0});
   const v=this.body.linvel(),lift=.06*power*50;
   this.body.setLinvel({x:v.x+up.x*lift,y:v.y+up.y*lift,z:v.z+up.z*lift},true);
@@ -1077,6 +1087,7 @@ export class WorldBike extends DrivableVehicle {
   return contacts;
  }
  private clearSuspensionContacts(){
+  this.hopFront=this.hopRear=0;
   // Pedal bikes use wheel rays without a motorcycle suspension frame.
   // Placement must discard the last contact's lock and grip on either chassis.
   this.tyreStates.fill(0);this.lineMaterials.fill(0);

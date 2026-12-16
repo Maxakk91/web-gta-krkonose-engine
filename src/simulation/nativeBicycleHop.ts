@@ -47,3 +47,16 @@ export function stepNativeBicycleHop(previous:BicycleHopState,input:{pressed:boo
  }
  return {state:{charge,animation} as BicycleHopState,launchCharge,cutGas};
 }
+
+export interface BicycleHopStats {fat:number;cyclingSkill:number}
+/** CBmx::LaunchBunnyHopCB (iOS 0x10045a324) calls stat mode 6 for the player alone. */
+export function bicycleHopPower(charge:number,stats:BicycleHopStats|undefined,huge:boolean){
+ const f=Math.fround;
+ let power=Math.min(2,f(1+f(f(charge)/25)));
+ if(stats){
+  const weight=f(1+f(f(f(f(stats.fat)-200)*-.5)/800));
+  const skill=f(f(Math.trunc(stats.cyclingSkill))/1000);
+  power=f(power*Math.max(.5,Math.min(2,f(weight+skill))));
+ }
+ return huge?f(power*5):power;
+}

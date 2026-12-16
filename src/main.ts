@@ -8503,6 +8503,10 @@ async function boot() {
               return false;
              };
              WorldBike.ridingSkill=()=>Math.min(1000,(mission?.runtime.game.stats.get(STAT_BIKE_SKILL)??0)/1000);
+             WorldBike.playerHopStats=()=>{
+              const stats=mission?.runtime.game.stats;
+              return stats?{fat:stats.get(21),cyclingSkill:stats.get(230)}:undefined;
+             };
              WorldBike.playerPedalPower=()=>{
               const stats=mission?.runtime.game.stats;
               return bmxPlayerPedalPower(stats?.get(21)??0,stats?.get(22)??100,stats?.get(23)??0,stats?.get(230)??0);

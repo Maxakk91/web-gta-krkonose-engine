@@ -33,11 +33,14 @@ const cross=(a:Vec3,b:Vec3):Vec3=>({x:f(f(a.y*b.z)-f(a.z*b.y)),y:f(f(a.z*b.x)-f(
 const MIN_GROUND_NORMAL_Z=f(.35);
 
 /** CBike::ProcessControl at 0x1004528e0 remembers each spring hit for four native time steps. */
+export function stepNativeBikeContactTimer(timer:number,supported:boolean,timeStep:number){
+ return supported?4:Math.max(0,f(timer-f(timeStep)));
+}
+
 export function stepNativeBikeContactTimers(timers:BikeSuspensionLines,ratios:Readonly<BikeSuspensionLines>,timeStep:number){
- const dt=f(timeStep);
  let front=0,rear=0;
  for(let i=0;i<4;i++){
-  const timer=ratios[i]<1?4:Math.max(0,f(timers[i]-dt));
+  const timer=stepNativeBikeContactTimer(timers[i],ratios[i]<1,timeStep);
   timers[i]=timer;
   if(timer>0){if(i<2)front++;else rear++;}
  }
