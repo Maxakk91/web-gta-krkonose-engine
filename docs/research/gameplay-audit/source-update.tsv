@@ -49,11 +49,11 @@ src/engine/ScriptCameraShake.ts	48	AST	4	0	-
 src/engine/areaCode.ts	3	AST	1	0	-
 src/input/GamepadInput.ts	118	AST	14	0	-
 src/input/Input.ts	348	AST	52	0	-
-src/input/TouchControls.ts	907	AST	155	1	174
+src/input/TouchControls.ts	963	AST	156	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11498	AST	2401	11	1001-1012,1243,2927,4737-4739,5317,6013,6675,7884,9350,9380,11030
+src/main.ts	11501	AST	2402	11	1001-1012,1243,2926,4737-4739,5317,6013,6675,7884,9353,9383,11033
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/CutscenePlayer.ts	285	AST	45	0	-
@@ -82,11 +82,11 @@ src/simulation/ScmPedPool.ts	398	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1217	AST	98	1	851-856
 src/simulation/ScriptObjectViews.ts	794	AST	94	1	125-126
 src/simulation/Simulation.ts	1230	AST	82	2	788,790
-src/simulation/VehiclePool.ts	54	AST	8	0	-
+src/simulation/VehiclePool.ts	56	AST	8	0	-
 src/simulation/WorldBike.ts	1824	AST	157	6	80,207,299-301,350-352,354-356,477-481
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
-src/simulation/WorldFleet.ts	1622	AST	284	1	1034
+src/simulation/WorldFleet.ts	1624	AST	285	1	1036
 src/simulation/WorldPedestrians.ts	8220	AST	837	25	460-461,573-575,593,598-599,614,645,665,893-894,901-902,1011-1012,1035,1547,1559,1788-1790,1811-1816,1844,3231-3234,3320-3325,4148-4154,5333,5483-5490,5811-5812,6618,7425,8030-8033
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
 src/simulation/WorldPlane.ts	906	AST	137	2	605-607,702-705
@@ -104,7 +104,7 @@ src/simulation/nativeBicycleHop.ts	62	AST	2	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
 src/simulation/nativeBikeSuspension.ts	82	AST	13	0	-
 src/simulation/nativeBmxPedalControl.ts	84	AST	8	0	-
-src/simulation/nativeCarChoice.ts	68	AST	4	0	-
+src/simulation/nativeCarChoice.ts	70	AST	4	0	-
 src/simulation/nativeMotorcycleTires.ts	134	AST	11	0	-
 src/simulation/nativeObjectSearch.ts	133	AST	18	0	-
 src/simulation/nativeSaveEffects.ts	11	AST	2	0	-

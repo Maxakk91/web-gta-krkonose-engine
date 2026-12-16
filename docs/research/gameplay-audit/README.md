@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[First ride controls](first-ride-controls.md) covers a stale car icon after a bicycle appeared, full steering lock after a pause, a late permission answer that changed the saved controls, and turning the phone while the house save slots were open.
+
 [What survives the first house save](first-house-save.md) covers an incorrect date on reload, a lost script clock, and six vehicle and stunt stats that reset to zero. The assisted Ryder run kept both purchases and $298 through a reload, then started SWEET1. The gym bench enforced the restored workout limit until the next game date.
 
 [Pavement corners on the first ride](pavement-corners.md) shows why the bicycle spun with the steering released. Across 34 recorded approaches the median sideways drift fell from 7.58 m to 0.24 m. One full compact touch run from New Game finished the chase, completed the house tutorial and started INTRO2 with 32.4 health remaining. The driver knew the route and skipped cinematics.
@@ -10,7 +12,7 @@
 
 [First session reliability](first-session-reliability.md) covers a single HTTP 503 that skipped the first scene, a tap on the bicycle icon that selected a car, and the paused map's work on Chrome and WebKit.
 
-At `fef4c362` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 530 ms on first load and 325 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. An offline visit also matched the saved slot list. The 95th percentile interval between animation callbacks during the opening was 17 ms. The longest interval was 50 ms, and Chrome reported one 52 ms long task. These measurements do not establish frame rate on a physical phone or latency on a live host.
+At `64d3f3e9` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 549 ms on first load and 335 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. An offline visit also matched the saved slot list. The 95th percentile interval between animation callbacks during the opening was 17 ms. The longest interval was 17 ms. Chrome reported one 85 ms long task during first load and none during the opening. These measurements do not establish frame rate on a physical phone or latency on a live host.
 
 The [title tests](../../../tests/browser/title-start.spec.ts) cover a dropped renderer import, drawing the street after a delayed download, the first music request and the campaign layout at three landscape sizes. Chrome and WebKit passed all four tests including recovery from a stalled movie. The [idle check](entry-page.md#idle-menu-and-opening-movies) covers the work between redraws. The [media guide](../../ASSETS.md#startup-movies-and-music) describes how the browser uses the four loading cues and where the optional movies fit. The tests exercise skipping and a broken movie. The original videos were unavailable for playback checks.
 
@@ -96,7 +98,7 @@ The production build passed. The latest Vitest run reported 20,141 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `fef4c362` parsed 851 TypeScript files and inventoried two stylesheets, a total of 118,979 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 24 new files and 118 earlier files with changed measurements. A dash means no value. The scan counts 17,320 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `64d3f3e9` parsed 851 TypeScript files and inventoried two stylesheets, a total of 119,044 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 24 new files and 118 earlier files with changed measurements. A dash means no value. The scan counts 17,323 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
