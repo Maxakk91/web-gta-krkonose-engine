@@ -5546,7 +5546,6 @@ async function boot() {
     if(!frameDue(pacer,now,paused||navigation?.open||arsenal.open?MENU_FPS:display.frameLimiter?FRAME_LIMITER_FPS:undefined))return;
     requestedCollision.update(importedScene,localObjectDefs??resolvedObjectDefs);
     const frameStartGameTimeMs=gameTimeMs;
-    input.frameStart();
     const frameBaseline=last;
     let dt=Math.max(0,Math.min((now-frameBaseline)/1000,0.1));
     {const vehicle=remoteMode()||!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||fleet?.occupiedPlane||playerPassenger);
@@ -5815,6 +5814,9 @@ async function boot() {
       if(!scriptAim)aimCameraPrepared=render.prepareAimCamera(dt,input,elapsed);
       stepSnapShot(dt);
       alpha = clock.advance(savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale(), (step,endMs,endFrame) => {
+        // A short virtual press must survive redraws without a tick and
+        // expire before the next tick, even within this same redraw.
+        input.frameStart();
         const gameFrameDue=endFrame!==gameFrameCounter;
         sim.beginPlayerBreathFrame(step);
         if(walkDemo&&importedScene){

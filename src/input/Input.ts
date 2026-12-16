@@ -19,6 +19,7 @@ export class Input {
     gamepad: new Map<string, { frame: number; pendingRelease: boolean }>(),
     scriptMenu: new Map<string, { frame: number; pendingRelease: boolean }>(),
   };
+  private readonly sources = Object.values(this.virtual);
   private pressed = new Set<string>();
   // The camera and controls can sample several times between mission frames.
   private scriptPresses = new Set<string>();
@@ -157,8 +158,7 @@ export class Input {
   cancel(code: string, source: VirtualSource = 'touch') {
     if (this.virtual[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
   }
-  /** Lets go of a held code once a whole game frame has run with it held: a tap quicker than a frame (a slow device's
-   * frames are long) would otherwise come and go between two of the game's reads of the pad and the keys. */
+  /** Keep a quick tap until physics has sampled the button at least once. */
   releaseAfterFrame(code: string, source: VirtualSource = 'touch') {
     const held = this.virtual[source];
     const state = held.get(code);
@@ -166,12 +166,15 @@ export class Input {
     if (state.frame < this.frames) held.delete(code);
     else state.pendingRelease = true;
   }
-  /** The start of a game frame (one the limiter draws): codes waiting on releaseAfterFrame whose frame has run go. */
+  /** Called at the start of each physics tick, independently of rendering. */
   frameStart() {
     this.frames++;
-    for (const held of Object.values(this.virtual)) {
+    this.retireReleases(this.frames - 2);
+  }
+  private retireReleases(through: number) {
+    for (const held of this.sources) {
       for (const [code, state] of held) {
-        if (state.pendingRelease && state.frame <= this.frames - 2) held.delete(code);
+        if (state.pendingRelease && state.frame <= through) held.delete(code);
       }
     }
   }
@@ -252,7 +255,7 @@ export class Input {
   }
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
-  dropPresses() { this.pressed.clear(); this.finishScriptFrame(); }
-  clear() { this.dropPresses(); this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  dropPresses() { this.pressed.clear(); this.retireReleases(this.frames); this.finishScriptFrame(); }
+  clear() { this.dropPresses(); this.physical.clear(); for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

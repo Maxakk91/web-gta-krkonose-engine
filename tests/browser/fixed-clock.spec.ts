@@ -72,13 +72,37 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
     if(g.gameFrame()===frame)continue;
     frame=g.gameFrame();pad.push(r.game.pads.pads[0].leftStickY);
    }
-   return {rows,pad};
+   // Use the same virtual press/release pair as the Gas button. Sample it
+   // at physics boundaries, including redraws that complete no ticks.
+   const path='/src/input/Input.ts',{Input}=await import(/* @vite-ignore */ path);
+   const sample=Input.prototype.sampleMissionMouse,begin=g.sim.beginPlayerBreathFrame;
+   const pedal:number[]=[];
+   let controls:InstanceType<typeof Input>;
+   Input.prototype.sampleMissionMouse=function(){controls=this;sample.call(this);};
+   try{
+    const start=g.state().tick;
+    for(let i=0;i<18&&g.state().tick===start;i++)draw(1);
+    g.sim.beginPlayerBreathFrame=function(dt:number){
+     pedal.push(controls.vehiclePedals().accelerate);
+     return begin.call(this,dt);
+    };
+    for(const frames of [[1,1,48],[50]]){
+     controls!.hold('KeyW');
+     controls!.releaseAfterFrame('KeyW');
+     for(const ms of frames)draw(ms);
+    }
+   }finally{
+    Input.prototype.sampleMissionMouse=sample;
+    g.sim.beginPlayerBreathFrame=begin;
+   }
+   return {rows,pad,pedal};
   }finally{
    window.requestAnimationFrame=request;
    for(const callback of queue)request(callback);
   }
  });
  console.log('Mission cadence',JSON.stringify(result));
+ expect(result.pedal).toEqual([1,0,0,1,0,0]);
  expect(result.pad).toEqual([128,0,0]);
  for(const row of result.rows){
   expect(row.menuPasses).toBe(row.frames);

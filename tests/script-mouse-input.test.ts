@@ -109,6 +109,12 @@ test('a quick tap is read once whether the redraw runs zero or two mission frame
   expect(input.scriptDown('KeyW')).toBe(true);
   input.cancel('KeyW');
   expect(input.scriptDown('KeyW')).toBe(false);
+  input.hold('KeyW');input.releaseAfterFrame('KeyW');
+  input.hold('KeyS','gamepad');
+  input.dropPresses();
+  expect(input.down('KeyW')).toBe(false);
+  expect(input.scriptDown('KeyW')).toBe(false);
+  expect(input.down('KeyS')).toBe(true);
  }finally{input.dispose();}
 });
 
