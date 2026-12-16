@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { endStoryMission } from '../../tests/browser/freeRoam.ts';
 const port = Number(process.argv[2] ?? 5331),
   mode = process.argv[3] ?? 'cancel';
-if (!['cancel', 'buy', 'other', 'poor', 'leave'].includes(mode)) throw Error('Unknown barber mode');
+if (!['cancel', 'buy', 'other', 'afro', 'poor', 'leave'].includes(mode)) throw Error('Unknown barber mode');
 // --compact exercises the shop through Chromium touch hit testing at maximum button size.
 const compact = process.argv.includes('--compact');
 const dir = 'artifacts/gameplay-audit/barber-' + (compact ? 'compact-' : '') + mode;
@@ -193,9 +193,11 @@ try {
     await page.touchscreen.tap(rect.x + x, rect.y + rect.height / 2);
   };
   await capture('list');
-  if (mode === 'other') {
-    await tap('KeyS');
-    await page.waitForTimeout(500);
+  if (mode === 'other' || mode === 'afro') {
+    for (let i = 0; i < (mode === 'afro' ? 3 : 1); i++) {
+      await tap('KeyS');
+      await page.waitForTimeout(500);
+    }
     await capture('moved');
   }
   if (mode !== 'leave') {
@@ -226,16 +228,23 @@ try {
   const settled = await capture('settled');
   if (compact) {
     const original = rows[0], preview = rows.find(r => r.label === 'preview');
-    const bought = mode === 'buy' || mode === 'other';
+    const bought = mode === 'buy' || mode === 'other' || mode === 'afro';
     assert.equal(settled.control, true);
     if (preview) {
       assert.match(preview.pad.help, /SELECT.*buy/i);
       assert.ok(preview.buttons.includes('Select') && preview.buttons.includes('Back'));
       assert.ok(!preview.buttons.includes('Sprint') && !preview.buttons.includes('Enter'));
       assert.notEqual(preview.hair, original.hair);
+      assert.notEqual(preview.maps.sha256, original.maps.sha256);
+      if (mode === 'afro') {
+        assert.equal(preview.price, 150);
+        assert.notEqual(preview.geometry.sha256, original.geometry.sha256);
+      }
     }
     assert.equal(settled.hair, bought ? preview.hair : original.hair);
     assert.equal(settled.head, bought ? preview.head : original.head);
+    assert.deepEqual(settled.maps, bought ? preview.maps : original.maps);
+    assert.deepEqual(settled.geometry, bought ? preview.geometry : original.geometry);
     assert.equal(settled.cash, original.cash - (bought ? preview.price : 0));
     assert.equal(settled.purchases, original.purchases + Number(bought));
     assert.deepEqual(errors, []);

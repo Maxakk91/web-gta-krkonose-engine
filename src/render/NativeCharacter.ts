@@ -1,3 +1,4 @@
+import {PLAYER_BODY_PARTS} from '../assets/assemblePlayerBody';
 import {characterShadowBounds} from './characterShadowBounds';
 import {setVehicleRenderOwner} from './vehicleRenderOwnership';
 import {PED_HIT_NODES,type PedHitSphere} from '../combat/nativePedHitSpheres';
@@ -16,7 +17,7 @@ import { MotionTransition } from '../animation/MotionTransition';
 import { PoseTransition } from '../animation/PoseTransition';
 import { armChain, stepIkBlend, type NativeIkChain } from '../animation/nativeIkChain';
 import { TORSO_INFO } from '../animation/nativeBoneInfo';
-import { Group, Quaternion, MeshBasicMaterial, Matrix4, Object3D, Mesh, Vector3, type SkinnedMesh, type BufferAttribute, type DataTexture } from 'three';
+import { Group, Quaternion, MeshBasicMaterial, Matrix4, Object3D, Mesh, Vector3, type SkinnedMesh, BufferAttribute, type DataTexture } from 'three';
 import { bindAnimation,withoutForeignTracks} from '../animation/bind';
 import { locomotionMotion } from '../animation/locomotion';
 import { swimMotion, swimRootTrack } from '../animation/swimMotion';
@@ -298,15 +299,43 @@ export class NativeCharacter {
   }
   /** CClothes::RebuildPlayer's new body on the old skeleton (it hands the rebuilt clump its running animations back):
    * each skinned atomic takes the new model's vertices and influences, and each of its maps the new texture of its
-   * name. The new model must have the same atomics and vertex counts (a blend of the bodies keeps the normal one's);
-   * otherwise nothing changes and the answer is false. */
-  replaceBody(model:import('../assets/dff').DffModel,textures:readonly import('../assets/modelTextures').ModelTexture[]){
+   * name. A haircut may append vertices to the head. All other atomics
+   * keep their original vertex counts. */
+  replaceBody(model:import('../assets/dff').DffModel,textures:readonly import('../assets/modelTextures').ModelTexture[],headOnly=false){
     if(!this.source.playerBody)return false;
     const meshes:SkinnedMesh[]=[];this.owner.root.traverse(o=>{if((o as SkinnedMesh).isSkinnedMesh&&Number.isInteger(o.userData.nativeAtomic))meshes.push(o as SkinnedMesh);});
-    const parts=meshes.map(mesh=>({mesh,source:model.geometries[model.atomics[mesh.userData.nativeAtomic]?.geometry??-1]}));
-    if(!parts.length||parts.some(({mesh,source})=>!source?.skin||!source.normals||!source.uvs[0]||mesh.geometry.getAttribute('position').count*3!==source.positions.length))return false;
+    // Keep the other four atomics and their GPU textures untouched for a haircut.
+    const head=PLAYER_BODY_PARTS.indexOf('head');
+    const selected=headOnly?meshes.filter(m=>m.userData.nativeAtomic===head):meshes;
+    const parts=selected.map(mesh=>({mesh,source:model.geometries[model.atomics[mesh.userData.nativeAtomic]?.geometry??-1]}));
+    if(!parts.length||parts.some(({mesh,source})=>{
+      if(!source?.skin||!source.normals||!source.uvs[0])return true;
+      if(mesh.geometry.getAttribute('position').count*3===source.positions.length)return false;
+      if(mesh.userData.nativeAtomic!==head||!mesh.geometry.groups.length||!mesh.geometry.index)return true;
+      // Resizing is only valid for a layer appended to the original
+      // topology. No other material boundary or triangle may move.
+      const original=this.source.model.geometries[this.source.model.atomics[head].geometry];
+      const count=source.positions.length/3;
+      return source.positions.length<original.positions.length||source.indices.length<original.indices.length||
+        source.normals.length!==count*3||source.uvs[0].length!==count*2||source.skin.weights.length!==count*4||
+        source.skin.indices.length!==count*4||source.indices.some((v,i)=>v>=count||i<original.indices.length&&v!==original.indices[i]);
+    }))return false;
     for(const {mesh,source} of parts){
-      const g=mesh.geometry,set=(name:string,data:ArrayLike<number>)=>{const a=g.getAttribute(name) as BufferAttribute|undefined;if(a){(a.array as Float32Array|Uint8Array).set(data);a.needsUpdate=true;}};
+      const g=mesh.geometry;
+      if(g.getAttribute('position').count*3!==source.positions.length){
+        // WebGL buffers cannot be resized. Release the old buffers while
+        // preserving the geometry owner, its material bindings and skeleton.
+        g.dispose();
+        g.setIndex(new BufferAttribute(source.indices.slice(),1));
+        const last=g.groups[g.groups.length-1];
+        last.count=source.indices.length-last.start;
+      }
+      const set=(name:string,data:Uint8Array|Float32Array)=>{
+        const a=g.getAttribute(name) as BufferAttribute|undefined;
+        if(!a)return;
+        if(a.array.length!==data.length)g.setAttribute(name,new BufferAttribute(data.slice(),a.itemSize));
+        else{a.array.set(data);a.needsUpdate=true;}
+      };
       set('position',source.positions);set('normal',source.normals!);set('uv',source.uvs[0]);
       // As modelObject binds them: an influence of no weight points at bone 0.
       const indices=source.skin!.indices.slice();indices.forEach((_,i)=>{if(!source.skin!.weights[i])indices[i]=0;});

@@ -271,7 +271,7 @@ import {STAT as PICKUP_STAT,WorldPickups} from './simulation/WorldPickups';
 import {stopPlayerSwim,updatePlayerSwim} from './simulation/playerSwim';
 import {vehicleDestroyed} from './simulation/vehicleDestroyed';
 import {PLAYER_MOTION_CLIPS,playerMotionGroupToLoad} from './ped/playerMotionGroup';
-import {playerBodyRatios,type PlayerBodyRatios} from './assets/blendPlayerBody';
+import {PlayerAppearance,playerAppearance} from './assets/playerAppearance';
 import {addVehicleDirectionalLights,vehicleLightsStatus} from './simulation/nativeVehicleLights';
 import {nativeBikeBumperCamera} from './render/nativeBikeBumperCamera';
 import {nativeVehicleBumperLook} from './render/nativeVehicleBumperLook';
@@ -1496,36 +1496,24 @@ async function boot() {
    if(track(breast)<0||track(crawl)<0||track(under)<0)return;
    character.installSwim({tread:{clip:tread},breast:{clip:breast,track:track(breast)},crawl:{clip:crawl,track:track(crawl)},under:{clip:under,track:track(under)},glide:{clip:glide},dive:{clip:dive}});
   };
-  // CClothes::RebuildPlayerIfNeeded: the player is rebuilt with the fat and muscle stats when they have changed since
-  // the last build, which happens on a restart, at the end of an entry-exit transfer and on the save's load. The build
-  // loads the group's block (RequestMotionGroupAnims) and the player walks with GetDefaultPlayerMotionGroup's clips.
+  // A clothing change rebuilds the live appearance without restarting the
+  // motion group. The latter is selected by the body stats alone.
   let builtBody:{fat:number;muscle:number}|undefined,wantedMotion:'fat'|'muscular'|undefined|null=null,motionCharacter:object|undefined;
+  let playerBody:PlayerAppearance|undefined;
   const rebuildPlayerIfNeeded=()=>{
-   const stats=mission?.runtime.game.stats;if(!stats)return;
-   const fat=stats.get(21),muscle=stats.get(23);
-   if(builtBody&&builtBody.fat===fat&&builtBody.muscle===muscle)return;
-   builtBody={fat,muscle};wantedMotion=playerMotionGroupToLoad(fat,muscle);
-   void rebuildPlayerBody();
-  };
-  // CClothesBuilder::CreateSkinnedClump's body: the three bodies of the player's files blended by his fat and muscle,
-  // put on the character the scene built from those files (a character from the workshop is left alone). The scene
-  // builds the normal body; a rebuild with other ratios replaces it in place.
-  let playerBody:{files:File[];character:object;ratios:PlayerBodyRatios}|undefined;
-  const rebuildPlayerBody=async()=>{
-   const body=playerBody;if(!body||!builtBody||render.nativeCharacter!==body.character)return;
-   const ratios=playerBodyRatios(builtBody.fat,builtBody.muscle),was=body.ratios;
-   if(was.normal===ratios.normal&&was.fat===ratios.fat&&was.ripped===ratios.ripped)return;
-   body.ratios=ratios;
-   try{
-    const {readPlayerFiles}=await import('./assets/readPlayerFiles');
-    const built=await readPlayerFiles(body.files,ratios,'classic');
-    // A later rebuild, a new scene or another character supersedes this one.
-    if(!alive||playerBody!==body||body.ratios!==ratios||render.nativeCharacter!==body.character)return;
-    if(!render.nativeCharacter.replaceBody(built.model,built.textures))body.ratios=was;
-   }catch(error){
-    if(body.ratios===ratios)body.ratios=was;
-    if(import.meta.env.DEV)console.warn('Player body rebuild failed',error);
+   const game=mission?.runtime.game;if(!game)return;
+   const fat=game.stats.get(21),muscle=game.stats.get(23);
+   if(!builtBody||builtBody.fat!==fat||builtBody.muscle!==muscle){
+    builtBody={fat,muscle};wantedMotion=playerMotionGroupToLoad(fat,muscle);
    }
+   const body=playerBody;
+   if(!body||render.nativeCharacter!==body.character)return;
+   const next=playerAppearance(fat,muscle,game.clothes);
+   if(body.requested.key===next.key)return;
+   void body.update(next,(built,headOnly)=>{
+    if(!alive||playerBody!==body||render.nativeCharacter!==body.character)return false;
+    return render.nativeCharacter.replaceBody(built.model,built.textures,headOnly);
+   }).catch(error=>{if(import.meta.env.DEV)console.warn('Player body rebuild failed',error);});
   };
   const applyPlayerMotionGroup=()=>{
    const character=render.nativeCharacter;if(!character)return;
@@ -5177,7 +5165,7 @@ async function boot() {
     /** CClothes::RebuildPlayerIfNeeded, as a restart or an entry-exit transfer runs it. */
     rebuildPlayerIfNeeded:()=>rebuildPlayerIfNeeded(),
     /** The ratios CJ's body was last built with, and its bind-pose half width. */
-    playerBody:()=>({ratios:playerBody?{...playerBody.ratios}:null,extent:render.nativeCharacter?.bodyExtent()??null}),
+    playerBody:()=>({ratios:playerBody?{...playerBody.requested.ratios}:null,extent:render.nativeCharacter?.bodyExtent()??null}),
     /** One pixel of a freshly drawn frame at fractions of the drawing buffer (GL origin bottom-left): the frame
      * limiter skips presenting on most animation frames, so a read from a spec's own callback sees a cleared buffer. */
     readPixel:(xFraction:number,yFraction:number)=>{
@@ -8157,7 +8145,7 @@ async function boot() {
           try{const parsed=readSurfaceAudio(await file.text());if(parsed.warnings.length)return false;surfaceAudio=parsed;return true;}catch{return false;}
         }}},files=>sound.loadNativeFootsteps(files),async files=>{
           try{if(characterToken)return true;const {readLocalPlayerCharacter}=await (bundledCharacter??import('./assets/localPlayerCharacter'));const source=await readLocalPlayerCharacter(files);if(!alive)return false;render.installCharacter(source);
-           playerBody={files:files.body,character:render.nativeCharacter!,ratios:{normal:1,fat:0,ripped:0}};void rebuildPlayerBody();return true;}catch{return false;}
+           playerBody=new PlayerAppearance(files.body,render.nativeCharacter!);rebuildPlayerIfNeeded();return true;}catch{return false;}
         });
         if(!alive)return;
         localLighting.setModifiers(data.timecycleBoxes??[]);
@@ -9184,25 +9172,26 @@ async function boot() {
                // on csplay's 61-bone skeleton with his cs_head and cs_hands (CClothes::RebuildCutscenePlayer), so the clips'
                // face and thumbs move him; without those files, the gameplay body, the face's tracks left alone.
                const worldBase=new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href;
-               // Built once per body (his fat and muscle), not for every cutscene.
+               // Cache the current body blend and haircut across cutscenes.
                let cutsceneBody:{key:string;built:Promise<{model:import('./assets/dff').DffModel;textures:import('./assets/modelTextures').ModelTexture[]}|undefined>}|undefined;
                cutscenes??=new CutscenePlayer(render.scene,worldBase,new URL(`${import.meta.env.BASE_URL}play/`,location.href).href,()=>{
                 const body=playerBody;if(!body)return Promise.resolve(undefined);
-                const key=`${body.ratios.normal},${body.ratios.fat},${body.ratios.ripped}`;
+                const {key}=body.requested;
                 if(cutsceneBody?.key!==key){const built=buildCutsceneBody(body);cutsceneBody={key,built};built.catch(()=>{if(cutsceneBody?.built===built)cutsceneBody=undefined;});}
                 return cutsceneBody.built;});
                async function buildCutsceneBody(body:NonNullable<typeof playerBody>){
-                const {readPlayerFiles}=await import('./assets/readPlayerFiles');
+                const {ratios,hair}=body.requested;
+                const [{readPlayerFiles},stylist]=await Promise.all([import('./assets/readPlayerFiles'),hair?import('./assets/playerHair'):undefined]);
                 try{
                  const [{openStaticWorld},{readImgEntry}]=await Promise.all([import('./assets/staticWorldArchive'),import('./assets/img')]);
                  const world=await openStaticWorld(worldBase),entry=world.entry('csplay.dff');
                  const parts=['cs_head.dff','cs_hands.dff'].map(name=>world.manifest.resources.find(r=>r.path===`player/${name}`));
                  if(entry&&parts.every(r=>!!r)){
                   const files=[new File([await readImgEntry(world.file,entry)],'csplay.dff'),...await Promise.all(parts.map(async r=>new File([await world.resource(r!)],r!.path.slice('player/'.length))))];
-                  const built=await readPlayerFiles([...body.files,...files],body.ratios,'classic',true);return {model:built.model,textures:built.textures};}
+                  const built=await readPlayerFiles([...body.files,...files],ratios,'classic',true);return stylist?stylist.stylePlayerHair(built,hair):built;}
                 }catch(error){console.warn(`The cutscene player's body: ${String(error)}`);}
-                const built=await readPlayerFiles(body.files,body.ratios,'classic');
-                return {model:built.model,textures:built.textures};}
+                const built=await readPlayerFiles(body.files,ratios,'classic');
+                return stylist?stylist.stylePlayerHair(built,hair):built;}
                // LoadCutSceneFile: the offset's scene (CStreaming::LoadScene) and the extra colour (StartExtraColour, or
                // StopExtraColour for a cutscene that names none).
                cutscenes.onTrack=track=>mission?.runtime.game.cutsceneTrack.preloadCutsceneTrack(track);

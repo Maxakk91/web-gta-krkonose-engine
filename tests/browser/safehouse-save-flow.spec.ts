@@ -1,3 +1,4 @@
+import {inspectHead} from './inspectHead';
 import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
@@ -949,6 +950,7 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
  const errors:string[]=[];
  page.on('pageerror',error=>errors.push(error.message));
  const point=await enterHouse(page);
+ const initialFace=(await inspectHead(page)).face;
  const before=await page.evaluate(([x,y,z]:number[])=>{
   const g=(window as any).__game,{game,world}=g.missionForProfiling().runtime;
   const shop=game.shopping;
@@ -957,6 +959,7 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
    shop.loadPrices(section);
    shop.buy(game,shop.getKey(name,type));
   }
+  world.buildPlayerModel(0);
   shop.addPriceModifier(shop.getKey('vestblack',4),23);
   game.stats.set(200,11);
   const floor=g.groundAt(x,-y,z+1);
@@ -967,6 +970,8 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
  },point.pickup);
  expect(before).toMatchObject({money:730,stats:[10,60,200,270,70,20,11]});
  expect(before.purchased).toHaveLength(3);
+ await expect.poll(async()=>(await inspectHead(page)).face).not.toBe(initialFace);
+ const dyed=(await inspectHead(page)).face;
  await confirmSave(page);
  await expect(saveMenu(page)).toBeHidden();
 
@@ -981,6 +986,7 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
    return s?.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
   },undefined,{timeout:90000});
   expect(requested).toBe(true);
+  await expect.poll(async()=>(await inspectHead(page)).face).toBe(dyed);
   expect(await page.evaluate(()=>{
    const g=(window as any).__game,{game}=g.missionForProfiling().runtime;
    return {money:g.sim.money,textures:[...game.clothes.textureKeys],models:[...game.clothes.modelKeys],

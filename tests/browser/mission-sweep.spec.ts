@@ -1,3 +1,4 @@
+import {inspectHead} from './inspectHead';
 import {test,expect} from '@playwright/test';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
@@ -219,6 +220,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     counters:Object.fromEntries([14,20,30,31,62,66,80,200].map(id=>[id,stats.get(id)]))};
   });
   const purchases=await shoppingState();
+  const face=(await inspectHead(page)).face;
   expect(purchases.purchased.length).toBeGreaterThanOrEqual(2);
   expect(purchases.purchased).toContain(purchases.textures[1]);
   expect(purchases.counters[62]).toBeGreaterThanOrEqual(52);
@@ -262,6 +264,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    const {stats,missionPassedKey}=(window as any).__game.missionForProfiling().runtime.game;
    return {attempts:stats.get(146),lastPassed:missionPassedKey};
   })).toEqual({attempts,lastPassed});
+  await expect.poll(async()=>(await inspectHead(page)).face).toBe(face);
   const restored=await shoppingState();
   console.log('shop checkpoint',JSON.stringify({stage:expected.stage,before:purchases,restored}));
   expect(restored).toEqual(purchases);
@@ -357,6 +360,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    }
   },{cash:startCash??350,reloadIntro2:reloadIntro2||reloadSweet1});
   const intro2Before=verifyIntro2&&id===12?await intro2State():undefined;
+  const initialFace=intro2Before?(await inspectHead(page)).face:undefined;
   // Observe the original FLASH_HUD_OBJECT pair without sending any HUD commands.
   const healthCue=intro2Before?await page.evaluateHandle(()=>{
    const g=(window as any).__game,game=g.missionForProfiling().runtime.game;
@@ -1851,6 +1855,7 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     storyStage:intro2Before.storyStage+1,sweetContact:true});
    const haircutCost=intro2After.hairdressing-intro2Before.hairdressing,mealCost=intro2After.food-intro2Before.food;
    expect(haircutCost).toBeGreaterThan(0);
+   expect((await inspectHead(page)).face).not.toBe(initialFace);
    expect(mealCost).toBeGreaterThan(0);
    expect(intro2HealthCue!.meals).toHaveLength(1);
    const {before,after}=intro2HealthCue!.meals[0];
