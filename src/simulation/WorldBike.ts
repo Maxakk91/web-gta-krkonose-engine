@@ -347,6 +347,7 @@ export class WorldBike {
  readonly audio={states:['normal','normal'] as ('normal'|'spinning'|'skidding'|'fixed')[],counts:[0,0],contactWheels:0,driveOnGround:0,driveOnGroundLastFrame:0,spinForAudio:0,burst:[false,false],brake:0};
  /** Head/tail lamp glows (bike lamp pass): additive sprites at the hull ends, lit at night. */
  private lamp?:Sprite;private tailLamp?:Sprite;private night=0;
+ private parkedBeforeStep=false;
  private stepVelocity?:{x:number;y:number;z:number};
  /** The wheel support spheres used by the bicycle and quad adapters. */
  private readonly wheelColliders=new Set<number>();
@@ -581,7 +582,7 @@ export class WorldBike {
  beforeStep(dt:number,input:{throttle:number;steer:number;brake:boolean;pedals?:VehiclePedals;native?:Pick<NonNullable<TrafficControls['native']>,'gas'|'brake'|'bmxPedalBurst'>;
   leanForward?:number;hop?:boolean;disabled?:boolean;sprint?:boolean;sprintJustPressed?:boolean;sprintDisabled?:boolean;driveBy?:BikeDriveByInput}={throttle:0,steer:0,brake:false},
   sources?:ReadonlyMap<number,InstalledCollisionSource>){
-  this.wheelStepSeconds=0;this.riderDriveByReady=false;
+  this.parkedBeforeStep=false;this.wheelStepSeconds=0;this.riderDriveByReady=false;
   // These associations were requested on the player's clump, never the next NPC's.
   if(!this.occupied&&this.playerDriveByOwner){
    const associations=(this.bicycleRider??this.riderAnimation)?.associations;
@@ -627,7 +628,7 @@ export class WorldBike {
   // A playback without car AI owns the body (bDisableCollisionForce, a velocity-driven body here): the bike's own
   // pedals and balance would fight the recording's speeds.
   if(recorded){this.clearSuspensionContacts();return;}
-  if(this.skipPhysics(dt)){this.standLean(dt);return;}
+  if(this.skipPhysics(dt)){this.parkedBeforeStep=true;this.standLean(dt);return;}
   this.playerPedals=this.wrecked||input.disabled?undefined:input.pedals;
   this.throttle=this.wrecked||input.disabled?0:input.throttle;
   this.steer=input.steer;this.brake=input.brake;
@@ -1020,7 +1021,9 @@ export class WorldBike {
   // units down: a ray five hundred long found a structure far under a road not yet streamed in, and a homie's BMX
   // rode off the window's edge and fell to it. Water under it counts as somewhere to be. The player's own bike is
   // always inside the window (the terrain hold sees to that) and may fall far off a roof, so it looks all the way.
-  const g=this.groundCheck,v=this.body.linvel();g.seconds-=dt;if(g.seconds>0)return g.loaded;g.seconds=Math.hypot(v.x,v.z)>1?.1:.5;
+  const g=this.groundCheck;
+  g.seconds-=dt;if(g.seconds>0)return g.loaded;
+  const v=this.body.linvel();g.seconds=Math.hypot(v.x,v.z)>1?.1:.5;
   const p=this.body.translation();
   g.loaded=!!this.sim.world.castRay(new RAPIER.Ray({x:p.x,y:p.y+2,z:p.z},{x:0,y:-1,z:0}),this.occupied?500:40,true,RAPIER.QueryFilterFlags.ONLY_FIXED)||this.waterLevel?.(p.x,-p.z)!==undefined;
   return g.loaded;
@@ -1315,9 +1318,12 @@ export class WorldBike {
  }
  /** Pin the embarked player to the bike; knock-offs eject through the reversed force formula. */
  afterStep(){
+  // A parked bike can be struck after controls have been skipped. Only
+  // skip contact scans and wheel animation if it stayed asleep.
+  const active=this.body.isEnabled()&&!(this.parkedBeforeStep&&this.body.isSleeping());
   if(this.wheelRoll&&this.wheelStepSeconds>0){
    const dt=this.wheelStepSeconds;this.wheelStepSeconds=0;
-   if(this.body.isEnabled()){
+   if(active){
     this.advanceWheelRoll(dt);
     if(this.motorbike&&(this.occupied||this.ambientRider||WorldBike.hasDriverPed?.(this))){
      const block=this.assets.vehicle.animation,duration=(id:number)=>WorldBike.riderClipSeconds?.(block,bikeRiderClipName(block,id));
@@ -1343,7 +1349,7 @@ export class WorldBike {
   // A new step: its pairs are read when first asked for (a resting bike with no step speed has no props pass).
   this.stepPairsRead=false;
   let impactOverrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined;
-  if(this.body.isEnabled()){
+  if(active){
    const props=!!this.propFor&&!!this.stepVelocity&&!!this.stepTurn&&!this.wrecked;
    const out=resolveVehicleProps({world:this.sim.world,body:this.body,playerColliderHandle:this.sim.playerCollider.handle,pre:this.stepVelocity,preTurn:this.stepTurn,
     mass:this.assets.handling.values.mass,turnMass:this.assets.handling.values.turnMass,occupied:this.occupied,wrecked:this.wrecked,bike:true,propFor:this.propFor,pairs:props?this.contactPairs():undefined});

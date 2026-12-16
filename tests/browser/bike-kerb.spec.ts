@@ -198,3 +198,53 @@ test('a BMX can start from rest against the diagonal kerb on the opening ride',a
  expect(result.dz).toBeGreaterThan(1);
  expect(result.rise).toBeGreaterThan(.1);
 });
+
+test('sleeping bikes skip wheel probes and prop scans until an impulse wakes them',async({page})=>{
+ await page.goto('/models.html');
+ const rows=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const rows=[];
+  for(const modelId of [481,462]){
+   const sim=new Simulation(),scene=new THREE.Scene();
+   sim.player.position={x:6,y:1,z:0};
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10).setTranslation(0,-.5,0));
+   const assets=await loadFixedWorldBike(catalog,{modelId,primaryColor:-1,secondaryColor:-1});
+   const bike=new WorldBike(sim,scene,assets,{x:0,y:1,z:0},0);
+   try{
+    bike.propFor=()=>undefined;
+    sim.world.step();
+    bike.place({x:0,y:bike.roadClearance,z:0},{x:0,y:0,z:0,w:1});
+    const pairs=sim.world.contactPairsWith.bind(sim.world),cast=sim.world.castRayAndGetNormal.bind(sim.world);
+    let reads=0,casts=0;
+    sim.world.contactPairsWith=(c:Collider,visit:(other:Collider)=>void)=>{
+     if(c.parent()?.handle===bike.body.handle)reads++;
+     pairs(c,visit);
+    };
+    sim.world.castRayAndGetNormal=(...args:Parameters<typeof cast>)=>{casts++;return cast(...args);};
+    const tick=()=>{bike.beforeStep(1/60);sim.world.step();bike.afterStep();};
+    for(let i=0;i<10;i++)tick();
+    reads=casts=0;
+    for(let i=0;i<60;i++)tick();
+    const idle={reads,casts,sleeping:bike.body.isSleeping()};
+    reads=casts=0;
+    // Wake during the physics step, after the bike has already skipped its controls.
+    bike.beforeStep(1/60);
+    bike.body.applyImpulse({x:0,y:0,z:-bike.body.mass()*3},true);
+    sim.world.step();bike.afterStep();
+    rows.push({modelId,idle,awake:!bike.body.isSleeping(),reads,colliders:bike.body.numColliders()});
+   }finally{bike.dispose();sim.dispose();}
+  }
+  return rows;
+ });
+ console.log('Parked bike checks',JSON.stringify(rows));
+ for(const row of rows){
+  expect(row.idle).toEqual({reads:0,casts:0,sleeping:true});
+  expect(row.awake).toBe(true);
+  expect(row.reads).toBe(row.colliders);
+ }
+});
