@@ -34,3 +34,15 @@ export function approachStall(stall: number, dt: number, grounded: boolean): num
   return grounded ? stall + dt : stall;
 }
 
+
+/** CCarEnterExit::IsPlayerToQuitCarEnter. During the walk, compare the
+ * camera-relative stick with the player's current heading. Opening the door
+ * uses the direction into the car and accepts a deliberate turn immediately. */
+export function steeringQuitsEntry(x:number,y:number,cameraYaw:number,heading:number,elapsedSeconds:number){
+  if(elapsedSeconds<=.5||x*x+y*y<=.75*.75)return false;
+  const relative=heading-cameraYaw;
+  const forward=x*Math.sin(relative)-y*Math.cos(relative);
+  const sideways=x*Math.cos(relative)+y*Math.sin(relative);
+  // Exactly 45 degrees is still toward the vehicle. Allow for trig roundoff.
+  return Math.abs(sideways)>forward+1e-12;
+}

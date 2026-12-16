@@ -3,7 +3,7 @@ import {BikeApproach} from '../src/simulation/BikeApproach';
 import type {BikeMount} from '../src/simulation/BikeMount';
 import type {WorldBike} from '../src/simulation/WorldBike';
 
-const player={x:0,z:0},idle={x:0,y:0,cameraYaw:0};
+const player={position:{x:0,z:0},heading:Math.PI/2},idle={x:0,y:0,cameraYaw:0};
 function setup(distance=1){
  const at={x:distance,y:0,z:0};
  const bike={body:{linvel:()=>({x:0,y:0,z:0}),translation:()=>at},distance:()=>at.x,
@@ -36,7 +36,9 @@ test('waiting at the bike rechecks the seat and the path before boarding',()=>{
 });
 test('walking away or losing the bike cancels entry while the animation streams',()=>{
  const {bike,start}=setup();
- expect(start()!.step(.1,player,{...idle,x:-1})).toBeUndefined();
+ const walk=start()!,away={...idle,x:-1};
+ expect(walk.step(.5,player,away)).toBeDefined();
+ expect(walk.step(.01,player,away)).toBeUndefined();
  const task=start()!;
  bike.disposed=true;
  expect(task.step(2,player,idle)).toBeUndefined();

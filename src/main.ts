@@ -6191,7 +6191,7 @@ async function boot() {
         // part of CTaskComplexEnterCar brings CJ to a car. Steering away, jumping or firing gives it up.
         if(bikeApproach){
           const move=onFoot&&!carEntry.active&&sim.knockdown===0&&sim.player.health>0&&!law.arrested&&!controls.jump&&!firing
-            ?bikeApproach.step(step,sim.player.position,{x:axes.x,y:axes.y,cameraYaw:controls.cameraYaw}):undefined;
+            ?bikeApproach.step(step,sim.player,{x:axes.x,y:axes.y,cameraYaw:controls.cameraYaw}):undefined;
           if(move)controls={...controls,...move,sprint:false,jump:false,facing:undefined};
           else bikeApproach=undefined;
         }
@@ -6314,7 +6314,7 @@ async function boot() {
         for(const boat of fleet?.boats??[])boat.beforeStep(step,boat.occupied?boatOrBikeInput:undefined,render.camera.position);
         // ProcessDrivingAnims in a boat: the DRIVE_BOAT set, or a car's in a boat its driver sits in, steering and looking back.
         {const boat=fleet?.occupiedBoat;if(boat)boat.driving.step(step,{steer:boat.steerAngle,reversing:boat.gasPedal<0&&!(boat.modelFlags&MODEL_FLAG.low),idleFull:true,ride:boatRideAnims(boat,carEntry.drivingSkill),duration:name=>carEntry.clips.ped(name)?.duration});}
-        const bikeMotion=bikeMount.step(step);
+        const bikeMotion=bikeMount.step(step,law.arrested);
         // While the rider waits or gets off, the bike only brakes.
         // DisablePlayerControls: no hop (CBmx refuses the press and drops the charge), gas off and the brakes on, as
         // CAutomobile::ProcessControlInputs does for the quad.
@@ -6490,7 +6490,7 @@ async function boot() {
         // FindPlayerVehicle counts a passenger seat. CPickups::Update skips the player's pickups while he runs
         // CTaskComplexEnterCarAsDriver (the walk to the door included, and a bike's mount) or the mobile phone.
         const passenger=playerPassenger?.car,driven=worldCar?.occupied?worldCar:fleet?.occupied??(isScriptCar(passenger)?passenger:undefined),ridden=fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane??(passenger instanceof WorldPlane||isScriptBike(passenger)?passenger:undefined);
-        const pickupsBusy=loadingCheckpoint()||carEntry.entering||!!bikeApproach||bikeMount.phase==='pickUp'||bikeMount.phase==='mount'||!!phones.get('player')?.active;
+        const pickupsBusy=loadingCheckpoint()||carEntry.entering||!!bikeApproach||bikeMount.entering||!!phones.get('player')?.active;
         pickups.step(step,driven?(point,radius)=>driven.sphereTouches(point,radius):ridden?(point,radius)=>!!ridden.assets.collision&&sphereTouchingVehicle(ridden.body,ridden.assets.collision.bounds,point,radius):undefined,gameFrameCounter,!pickupsBusy);
         if(!loadingCheckpoint())progression.tick(step);
         const onFootDrops=!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&!playerPassenger&&!pickupsBusy&&!carEntry.active&&!bikeMount.active;
@@ -9844,7 +9844,7 @@ async function boot() {
                   }
                   // A close, shuffle or pickup is still part of entering. A dismount or exit isn't.
                   const target=carEntry.entering?carEntry.car:bikeApproach?.bike??
-                   (bikeMount.phase==='pickUp'||bikeMount.phase==='mount'?bikeMount.bike:undefined);
+                   (bikeMount.entering?bikeMount.bike:undefined);
                   if(target)return target.disposed?undefined:{entity:target,model:target.modelId,
                    approaching:carEntry.phase==='approach'||bikeApproach!==undefined};
                   if(playerTasks.entryVehicle!==undefined)return {handle:playerTasks.entryVehicle,approaching:true};

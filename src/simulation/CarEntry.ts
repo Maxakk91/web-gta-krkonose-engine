@@ -20,7 +20,7 @@ import {CAR_MESH_SOLVER_GROUPS,CAR_SOLVER_GROUPS,PED_SOLVER_GROUPS} from './solv
 import type {Controls,Simulation} from './Simulation';
 import type {ScriptCarTaskHandle} from './ScriptCarMissions';
 import {CAR_ALARM_SECONDS,type WorldCar} from './WorldCar';
-import { PLAYER_ENTER_SPEED_LIMIT as PLAYER_ENTER_SPEED, LINE_UP_SECONDS, JUMP_OUT_SET_OUT, JUMP_OUT_CARRY, approachStall, type EntryPhase } from '../vehicle/entry';
+import { PLAYER_ENTER_SPEED_LIMIT as PLAYER_ENTER_SPEED, LINE_UP_SECONDS, JUMP_OUT_SET_OUT, JUMP_OUT_CARRY, approachStall, steeringQuitsEntry, type EntryPhase } from '../vehicle/entry';
 export type { EntryPhase } from '../vehicle/entry';
 type V3={x:number;y:number;z:number};
 export type Side='left'|'right';
@@ -125,6 +125,7 @@ export class CarEntry {
   private doorCloses:{car:WorldCar;door:number;at:number}[]=[];
  private lineUp?:{local:V3;heading:number;time:number};
  private blendDelta=1000;
+ private entryElapsed=0;
  private approachTime=0;private bestDistance=Infinity;private stall=0;private waitingAtDoor=false;
  private entryClipLoad?:Promise<void>;
  /** Dev: why the last approach quit silently (CCarEnterExit::IsPlayerToQuitCarEnter terms). */
@@ -472,7 +473,7 @@ export class CarEntry {
   // and the entry fails as "moving too fast". A driver nearly at rest is therefore held from the button press on
   // (authored); a car still going faster than that is left to drive on, as before.
   if(!car.occupied&&!car.driverOut&&car.autopilot&&car.speed2D()<=HOLD_FROM_PRESS_SPEED)car.holdForEntry=true;
-  this.phase='approach';this.time=this.approachTime=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
+  this.phase='approach';this.time=this.entryElapsed=this.approachTime=0;this.bestDistance=Infinity;this.stall=0;this.waitingAtDoor=false;this.message=undefined;this.quitAfterDoor=false;return true;
  }
  /** CTaskComplexLeaveCar for the seated player: step out, jump out, or hold the handbrake until one is possible. */
  exit(){
@@ -559,15 +560,12 @@ export class CarEntry {
   if(this.sim.knockdown>0)return {...controls,x:0,y:0,jump:false,sprint:false};
   if(input.quit){this.quit();return controls;}
   const local=this.doorPoint(car,this.side);
-  // Use the door's approximate position to read cancellation input while its entry clip downloads.
-  const target=car.worldPoint(local??{x:this.side==='left'?-ENTRY_FALLBACK_DOOR_X:ENTRY_FALLBACK_DOOR_X,y:0,z:0});
-  const p=this.sim.player.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
-  // CCarEnterExit::IsPlayerToQuitCarEnter requires steering away from the door and the car.
-  const c=Math.cos(controls.cameraYaw),s=Math.sin(controls.cameraYaw),inputX=input.x*c-input.y*s,inputZ=-input.x*s-input.y*c;
-  const centre=car.car.body.translation(),awayFromCar=inputX*(centre.x-p.x)+inputZ*(centre.z-p.z)<0;
+  // The input grace period runs even while waiting on the animation stream.
+  this.entryElapsed+=dt;
+  const p=this.sim.player.position,centre=car.car.body.translation();
   if(local&&!this.waitingAtDoor)this.approachTime+=dt;
   const timeExpired=this.approachTime>CAR_DOOR_SEEK_SECONDS,inRange=carDoorInRange(p,centre);
-  const steerAway=Math.hypot(inputX,inputZ)>.1&&inputX*dx+inputZ*dz<0&&awayFromCar;
+  const steerAway=steeringQuitsEntry(input.x,input.y,controls.cameraYaw,this.sim.player.heading,this.entryElapsed);
   const reason=car.wrecked?'wrecked':!this.waitingAtDoor&&timeExpired?'time':!this.waitingAtDoor&&!inRange?'far':steerAway?'steer':undefined;
   if(reason){this.cancelReason=reason;this.cancel();return controls;}
   if(!local){
@@ -575,6 +573,8 @@ export class CarEntry {
    if(!this.entryClipLoad){this.message=this.error='The car animations could not load.';this.cancel();}
    return {...controls,x:0,y:0,jump:false};
   }
+  const target=car.worldPoint(local),dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+  const c=Math.cos(controls.cameraYaw),s=Math.sin(controls.cameraYaw);
   // CTaskComplexEnterCar: a door another ped is using (a driver still climbing out) is waited for at the door
   // (TASK_SIMPLE_CAR_WAIT_FOR_DOOR_NOT_TO_BE_IN_USE). An NPC leaves by his own seat's door.
   const doorBusy=this.isDoorInUse(car,this.door);
@@ -651,18 +651,14 @@ export class CarEntry {
   if(this.quitAfterDoor){this.quit();return;}
   this.beginGetIn();
  }
- /** CTaskComplexEnterCar::ControlSubTask asks CCarEnterExit::IsPlayerToQuitCarEnter each frame and latches the answer
-  * (m_bQuitAfterDraggingPedOut); the subtask after the door opens, or after the driver is dragged out, then finishes
-  * the entry with the door left open ("To stop Carl from entering a car once he has opened the door or dragged out a
-  * driver or passenger, use the movement controls or press PED_FIREWEAPON"). The test itself is unreversed: as on the
-  * way to the door, the stick pushed away from the car, or the fire button. */
+ /** Finish opening the door or removing the driver before acting on a cancellation. */
  private quitAfterDoor=false;
  private playerQuits(car:WorldCar,input:{steer?:{x:number;y:number;cameraYaw:number};fire?:boolean}){
-  if(input.fire)return true;
+  const opening=this.phase!=='align';
+  if(opening&&input.fire)return true;
   const steer=input.steer;if(!steer)return false;
-  const c=Math.cos(steer.cameraYaw),s=Math.sin(steer.cameraYaw),x=steer.x*c-steer.y*s,z=-steer.x*s-steer.y*c;
-  const center=car.car.body.translation(),p=this.sim.player.position;
-  return Math.hypot(x,z)>.1&&x*(center.x-p.x)+z*(center.z-p.z)<0;
+  const heading=car.heading()+(this.side==='left'?-Math.PI/2:Math.PI/2);
+  return steeringQuitsEntry(steer.x,steer.y,steer.cameraYaw,heading,opening?Infinity:this.entryElapsed);
  }
  private quit(){this.cancelReason='quit';this.cancel();}
  private beginGetIn(){if(this.sideSlot(VEHICLE_ANIM.getinLHS,VEHICLE_ANIM.getinRHS))this.begin('getIn',4);else this.afterGetIn(false);}
@@ -915,7 +911,10 @@ export class CarEntry {
   }
   if(car.wrecked&&!this.rolling&&this.phase!=='jumpOut'){this.cancel();return;}
   if(this.phase==='approach')return;
-  if((this.phase==='align'||this.phase==='open'||this.phase==='pullout')&&this.playerQuits(car,input))this.quitAfterDoor=true;
+  if(this.phase==='align'||this.phase==='open'||this.phase==='pullout'){
+   this.entryElapsed+=dt;
+   if(this.playerQuits(car,input))this.quitAfterDoor=true;
+  }
   if(this.lineUp)this.lineUp.time+=dt;
   const clip=this.clipFor(),previous=this.time;this.time+=dt;
   const finished=this.time>=(clip?.clip.duration??0),group=clip?.group??0;

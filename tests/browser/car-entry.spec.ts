@@ -131,14 +131,17 @@ test('steering away cancels car entry while the animation is downloading',async(
   try{
    h.reset(-4,1);
    const started=h.entry.enter(h.car);
+   for(let i=0;i<30;i++)h.step({axes:{x:-1,y:0}});
+   const duringGrace=h.entry.snapshot();
    h.step({axes:{x:-1,y:0}});
    const afterSteering=h.entry.snapshot();
    release();await pending;
    for(let i=0;i<60*6;i++)h.step();
-   return {started,afterSteering,occupied:h.car.occupied};
+   return {started,duringGrace,afterSteering,occupied:h.car.occupied};
   }finally{h.dispose();}
  });
  expect(result.started).toBe(true);
+ expect(result.duringGrace.phase).toBe('approach');
  expect(result.afterSteering).toMatchObject({phase:null,cancelReason:'steer'});
  expect(result.occupied).toBe(false);
 });

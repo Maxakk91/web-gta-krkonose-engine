@@ -1,4 +1,5 @@
 import {bikeTooFastToBoard,type BikeMount} from './BikeMount';
+import {steeringQuitsEntry} from '../vehicle/entry';
 import type {WorldBike} from './WorldBike';
 
 // enterCheck accepts requests up to four metres away. Start the clip only
@@ -37,14 +38,12 @@ export class BikeApproach {
   bike.interact();
   return true;
  }
- step(dt:number,player:{x:number;z:number},input:{x:number;y:number;cameraYaw:number}){
+ step(dt:number,player:{position:{x:number;z:number};heading:number},input:{x:number;y:number;cameraYaw:number}){
   const b=this.bike;
   this.time+=dt;
   if(b.disposed||b.wrecked||b.occupied||this.mount.active||this.time>10)return;
-  const t=b.body.translation(),dx=t.x-player.x,dz=t.z-player.z,d=Math.hypot(dx,dz);
-  const c=Math.cos(input.cameraYaw),s=Math.sin(input.cameraYaw);
-  const inX=input.x*c-input.y*s,inZ=-input.x*s-input.y*c;
-  if(d>12||Math.hypot(inX,inZ)>.1&&inX*dx+inZ*dz<0)return;
+  const t=b.body.translation(),dx=t.x-player.position.x,dz=t.z-player.position.z,d=Math.hypot(dx,dz);
+  if(d>12||steeringQuitsEntry(input.x,input.y,input.cameraYaw,player.heading,this.time))return;
   // A rolling bicycle can leave reach while its animation loads.
   // Resume walking and start a fresh wait at the new position, so
   // neither a ready clip nor the fallback can pull the rider to it.
@@ -57,7 +56,7 @@ export class BikeApproach {
    if(this.board(dt))return;
    return {x:0,y:0,walk:true};
   }
-  const ax=dx/d,az=dz/d;
+  const ax=dx/d,az=dz/d,c=Math.cos(input.cameraYaw),s=Math.sin(input.cameraYaw);
   return {x:ax*c-az*s,y:-ax*s-az*c,walk:d<2.5};
  }
 }

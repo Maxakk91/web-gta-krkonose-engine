@@ -44,8 +44,9 @@ export class BikeMount {
  private setOut=false;private jumpSpeed=0;
  constructor(private sim:Simulation,readonly clips:VehicleAnimationLibrary){}
  get active(){return this.phase!==undefined;}
+ get entering(){return this.phase==='pickUp'||this.phase==='mount';}
  /** The mount task owns the entity: the on-foot controller does not move it. */
- get pinned(){return this.phase==='pickUp'||this.phase==='mount'||this.phase==='getOff'||this.phase==='jumpOff'&&!this.setOut;}
+ get pinned(){return this.entering||this.phase==='getOff'||this.phase==='jumpOff'&&!this.setOut;}
  get rolling(){return this.phase==='jumpOff'&&this.setOut;}
  /** Request the bike's clips and report whether its animation group is ready. */
  ready(bike:WorldBike,request=true){
@@ -102,7 +103,7 @@ export class BikeMount {
  }
  /** Boards from the side nearer the player, or false when neither side has room or the clips are not loaded. */
  mount(bike:WorldBike){
-  if(this.phase||!this.ready(bike))return false;
+  if(this.phase||this.sim.player.health<=0||this.sim.knockdown>0||!this.ready(bike))return false;
   // CTaskComplexEnterCar gives the player up once the vehicle's 2D speed passes 0.2 units a frame.
   if(bikeTooFastToBoard(bike))return false;
   const p=this.sim.player.position,sides=(['left','right'] as BikeSide[]).map(side=>({side,at:this.room(bike,side)})).filter(s=>s.at&&this.sideClip(bike,VEHICLE_ANIM.getinLHS,VEHICLE_ANIM.getinRHS,s.side))
@@ -182,13 +183,16 @@ export class BikeMount {
   this.sim.playerBody.setTranslation({x:w.x,y:ground+.9,z:w.z},true);this.sim.playerBody.setNextKinematicTranslation({x:w.x,y:ground+.9,z:w.z});
  }
  /** One fixed step. Returns the jump-off tumble's world motion once the rider is set out. */
- step(dt:number):{x:number;z:number}|undefined{
+ step(dt:number,arrested=false):{x:number;z:number}|undefined{
   const bike=this.bike;if(!this.phase||!bike)return;
   // A bike deleted or cleared away under the mount or dismount ends it (its body is gone).
   if(bike.disposed){this.abandon();return;}
   if(bike.wrecked&&this.phase!=='jumpOff'){this.abandon();return;}
+  // An interrupted mount must not seat the player when its animation ends.
+  // A seated rider still belongs to the exit or recovery task.
+  if(this.entering&&(this.sim.player.health<=0||this.sim.knockdown>0||arrested)){this.abandon();return;}
   // CTaskComplexLeaveCar::ControlSubTask winds the leave up once the rider is already out (a tip-over or knock-off).
-  if(this.phase!=='mount'&&this.phase!=='pickUp'&&!this.setOut&&!bike.occupied){this.finish();return;}
+  if(!this.entering&&!this.setOut&&!bike.occupied){this.finish();return;}
   const clip=this.clipFor(),previous=this.time;this.time+=dt;
   const finished=!!clip&&this.time>=clip.clip.duration;
   switch(this.phase){
