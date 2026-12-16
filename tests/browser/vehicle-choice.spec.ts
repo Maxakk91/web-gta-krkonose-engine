@@ -70,6 +70,26 @@ test('the Enter icon follows the action when a nearer car is behind the player',
  console.log('Parked vehicles',distances,art);
  expect(distances[0]).toBeLessThan(distances[2]);
  expect(distances[2]).toBeLessThan(distances[1]);
+ // The bike returns to the pool just after a search picked the car.
+ // Its icon must be right on the first draw, even with 125 ms left on the timer.
+ const afterSpawn=await enter.evaluate(async(button,handle)=>{
+  const g=(window as any).__game,bike=g.missionForProfiling().vehicles.entity(handle);
+  const pool=g.fleet().bikes,art=()=>button.querySelector<HTMLElement>('.widget-art')!.dataset.art;
+  // The frame limiter can skip an animation callback between game draws.
+  const draw=async()=>{
+   const frame=g.state().frameProfile.frames;
+   do{await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));}while(g.state().frameProfile.frames===frame);
+  };
+  pool.delete(bike);
+  try{
+   for(let i=0;i<30&&art()==='hud_bicycle';i++)await draw();
+   const before=art();
+   pool.add(bike);
+   await draw();
+   return {before,after:art()};
+  }finally{if(!pool.has(bike))pool.add(bike);}
+ },ids.bike);
+ expect(afterSpawn).toEqual({before:'hud_car',after:'hud_bicycle'});
  // A turn between prompt refreshes makes the car behind us win a new
  // search. Tap while the Enter widget still offers the bicycle.
  const shown=await enter.evaluate(button=>{

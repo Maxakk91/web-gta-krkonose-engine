@@ -20,12 +20,14 @@ export class VehiclePool<T extends DrivableVehicle> extends Set<T>{
  private dirty=false;
  private readonly invalidate=()=>{this.dirty=true;};
 
- constructor(){super();}
+ constructor(private readonly added?:(vehicle:T)=>void){super();}
 
  override add(vehicle:T){
+  const count=this.size;
   super.add(vehicle);
   vehicle.onDriverChange=this.invalidate;
   if(vehicle.occupied)this.dirty=true;
+  if(this.size!==count)this.added?.(vehicle);
   return this;
  }
 

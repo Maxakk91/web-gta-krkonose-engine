@@ -180,8 +180,7 @@ test('a phone gets the Mission button in a taxi',async({page})=>{
  await expect.poll(taxi,{timeout:60000}).not.toBeNull();
  const finger=(selector:string,type:string,id:number)=>page.evaluate(({selector,type,id})=>{const b=document.querySelector(selector)!.getBoundingClientRect();
   document.querySelector(selector)!.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'touch',clientX:b.x+b.width/2,clientY:b.y+b.height/2,bubbles:true,cancelable:true}));},{selector,type,id});
- await expect(page.locator('.touch-button.enter')).toBeVisible({timeout:10000});
- await finger('.touch-button.enter:not([hidden])','pointerdown',3);await finger('.touch-button.enter:not([hidden])','pointerup',3);
+ await page.getByRole('button',{name:'Enter',exact:true}).tap({timeout:10000});
  await expect.poll(async()=>(await taxi())?.occupied,{timeout:60000}).toBe(true);
  const mission=page.locator('.touch-context button[data-code=Digit2]');await expect(mission).toBeVisible();
  // Held, it is the driving pad's submission button.
@@ -201,9 +200,10 @@ test('a phone pedals a BMX by tapping Gas and has no Radio button',async({page})
  await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2495,g.groundAt(2495,1687,300)+.05,1687);g.turnPlayer(Math.PI);});
  await expect.poll(async()=>{const s=await state();return !s.terrainHold&&s.player.grounded;},{timeout:30000}).toBe(true);
  await page.evaluate(async()=>{const g=(window as any).__game,p=g.state().player.position;await g.fleet().spawnBike(481,p.x+1.5,p.z,0,p.y);});
- await expect(page.locator('.touch-button.enter:not([hidden])')).toBeVisible({timeout:10000});
- for(const type of ['pointerdown','pointerup'])await page.evaluate(type=>{const b=document.querySelector('.touch-button.enter:not([hidden])')!,r=b.getBoundingClientRect();
-  b.dispatchEvent(new PointerEvent(type,{pointerId:3,pointerType:'touch',clientX:r.x+r.width/2,clientY:r.y+r.height/2,bubbles:true,cancelable:true}));},type);
+ // A parked car can already offer Enter before the bike has been drawn.
+ const enter=page.getByRole('button',{name:'Enter',exact:true});
+ await expect(enter.locator('.widget-art')).toHaveAttribute('data-art','hud_bicycle',{timeout:10000});
+ await enter.tap();
  await expect.poll(()=>page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike),{timeout:30000}).toBe(true);
  await expect(page.locator('.touch-controls')).toHaveAttribute('data-mode','vehicle');
  const gas=page.locator('.touch-button.gas:not([hidden])');await expect(gas).toBeVisible();

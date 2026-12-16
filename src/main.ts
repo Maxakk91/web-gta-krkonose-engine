@@ -17,7 +17,7 @@ import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {playerFootstepSoundLevel,type SoundQuietEvent} from './ped/nativeSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
-import {type EntryTarget,vehicleForEntry} from './simulation/nativeCarChoice';
+import {ENTRY_RANGE,type EntryTarget,vehicleForEntry} from './simulation/nativeCarChoice';
 import {VitalStats} from './ui/VitalStats';
 import {statUpdateBar,statNameKey} from './ui/nativeStatUpdate';
 import {nativeLungCapacity} from './simulation/nativeLungCapacity';
@@ -5390,7 +5390,7 @@ async function boot() {
     const approaching=carEntry.active?carEntry.car:bikeApproach?.bike??(bikeMount.active?bikeMount.bike:fleet?.entryPlane);
     if(inVehicle||approaching||sim.jetPack||scene||out||sim.player.swimming||sim.climbing){
      touchEntry=undefined;nextEntrySearchMs=0;
-    }else if(gameTimeMs>=nextEntrySearchMs){
+    }else if(gameTimeMs>=nextEntrySearchMs||touchEntry?.vehicle.disposed){
      touchEntry=entryTarget();
      nextEntrySearchMs=gameTimeMs+125;
     }
@@ -8628,6 +8628,9 @@ async function boot() {
             worldCar=new WorldCar(sim,render.scene,assets,{x,y:80-hit.timeOfImpact+1,z},road);worldCar.driverless=true;
             worldCar.waterLevel=(x,y,z,touching,normal)=>render.lighting.water.levels?.level(x,y,z,touching,normal);
             fleet=new WorldFleet(sim,render.scene,road,worldCar,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href);fleet.waterLevel=(x,y,z,touching,normal)=>render.lighting.water.levels?.level(x,y,z,touching,normal);fleet.outside=()=>render.lighting.area===0;fleet.sphereVisible=(x,y,z)=>new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(render.camera.projectionMatrix,render.camera.matrixWorldInverse)).containsPoint(new Vector3(x,y,z));fleet.setGenerators(worldGenerators);if(worldZones)fleet.setZones(worldZones);fleet.onImpound=car=>impoundCar?.(car);
+            // A mission can deliver a closer ride between prompt searches.
+            // Refresh at the next draw, preserving the icon until then for a tap already in flight.
+            if(touch)fleet.onVehicleAdded=vehicle=>{if(vehicle.distance()<ENTRY_RANGE)nextEntrySearchMs=0;};
             fleet.keepConvoyVehicle=car=>scriptCars.keepsConvoyVehicle(car);
             fleet.isScriptGround=isScriptGround;
             fleet.isRoadblockMapGeometry=collider=>{

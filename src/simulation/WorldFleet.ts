@@ -109,7 +109,9 @@ function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z
  * day and night parked limits, a minute's wait after the player takes the car, regeneration once the car is gone)
  * and fitted with the record's door lock and alarm chances. */
 export class WorldFleet {
- private readonly carPool=new VehiclePool<WorldCar>();
+ onVehicleAdded?:(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane)=>void;
+ private readonly vehicleAdded=(vehicle:WorldCar|WorldBike|WorldBoat|WorldPlane)=>this.onVehicleAdded?.(vehicle);
+ private readonly carPool=new VehiclePool<WorldCar>(this.vehicleAdded);
  readonly cars:Set<WorldCar>=this.carPool;
  keepConvoyVehicle?:(vehicle:WorldCar|WorldBike)=>boolean;
  /** CPlayerInfo::m_pRemoteVehicle, separate from every occupied getter. */
@@ -146,11 +148,11 @@ export class WorldFleet {
  raining?:()=>boolean;
  /** The player's own vehicle paint, which ChooseVehicleColour avoids repeating on a new car of the same model. */
  private playerColours(){const car=this.occupied;const indices=car?.assets.colourIndices;return car&&indices?{model:car.assets.vehicle.model,indices}:undefined;}
- private readonly planePool=new VehiclePool<WorldPlane>();
+ private readonly planePool=new VehiclePool<WorldPlane>(this.vehicleAdded);
  readonly planes:Set<WorldPlane>=this.planePool;
- private readonly boatPool=new VehiclePool<WorldBoat>();
+ private readonly boatPool=new VehiclePool<WorldBoat>(this.vehicleAdded);
  readonly boats:Set<WorldBoat>=this.boatPool;
- private readonly bikePool=new VehiclePool<WorldBike>();
+ private readonly bikePool=new VehiclePool<WorldBike>(this.vehicleAdded);
  readonly bikes:Set<WorldBike>=this.bikePool;
  /** The live members of the native vehicle pool, across all supported classes. */
  *nativeVehicles(){

@@ -4,12 +4,14 @@ import type {WorldBike} from './WorldBike';
 import type {WorldPlane} from './WorldPlane';
 import type {WorldBoat} from './WorldBoat';
 
+export const ENTRY_RANGE=10;
+
 /** CPlayerInfo::EvaluateCarPosition (0x56DAD0), pinned gta-reversed 0076f9017b4aeef7433957ac2bd8b6988e9df166: how
  * strongly a car draws the player's enter button, (1 - |LimitRadianAngle(facing - bearing to the car)| / 2π) ×
  * (10 - distance). Headings and bearings share one convention; only their difference matters. */
 export function evaluateCarPosition(facing:number,bearing:number,distance:number){
  let d=facing-bearing;d=Math.atan2(Math.sin(d),Math.cos(d));
- return (1-Math.abs(d)/(2*Math.PI))*(10-distance);
+ return (1-Math.abs(d)/(2*Math.PI))*(ENTRY_RANGE-distance);
 }
 
 export type EntryTarget=
@@ -38,11 +40,11 @@ export function vehicleForEntry(fleet:Pick<WorldFleet,'cars'|'bikes'|'boats'|'pl
  player:{position:{x:number;y:number;z:number};heading:number},
  doorAvailable:(car:WorldCar)=>boolean,bikeAvailable:(bike:WorldBike)=>boolean,shown?:EntryTarget):EntryTarget|undefined{
  const p=player.position;
- let best:EntryTarget|undefined,range=10,score=0;
+ let best:EntryTarget|undefined,range=ENTRY_RANGE,score=0;
  for(const vehicle of candidates(fleet.cars,shown)){
   if(!vehicle.consideredByPlayer||vehicle.disposed||vehicle.wrecked||vehicle.occupied)continue;
   const q=vehicle.body.translation(),dx=q.x-p.x,dz=q.z-p.z;
-  if(Math.abs(dx)>=10||Math.abs(dz)>=10||Math.abs(q.y-p.y)>=5)continue;
+  if(Math.abs(dx)>=ENTRY_RANGE||Math.abs(dz)>=ENTRY_RANGE||Math.abs(q.y-p.y)>=5)continue;
   const d=vehicle.distance(),weight=evaluateCarPosition(player.heading,Math.atan2(dx,dz),d);
   if(weight<=score||!doorAvailable(vehicle))continue;
   best={kind:'car',vehicle};range=d;score=weight;

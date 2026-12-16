@@ -45,3 +45,16 @@ test('removing and reusing an occupied vehicle detaches it from the former fleet
  expect(next.occupied).toBeUndefined();
  expect(bike.onDriverChange).toBeUndefined();
 });
+
+test('a newly available ride signals once after joining the pool, including on return',()=>{
+ const car=new Ride(),events:Ride[]=[];
+ const pool:VehiclePool<Ride>=new VehiclePool<Ride>(ride=>{
+  expect(pool.has(ride)).toBe(true);
+  events.push(ride);
+ });
+ pool.add(car).add(car);
+ expect(events).toEqual([car]);
+ pool.delete(car);
+ pool.add(car);
+ expect(events).toEqual([car,car]);
+});
