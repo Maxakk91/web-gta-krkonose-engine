@@ -230,13 +230,16 @@ test('a mission rider changes wheel direction immediately without leaving a held
     const reversed=step();
     native.steerAngle=0;
     const straight=step();
+    // At 9 m/s the route controller permits .7 rad, past the 35° pad lock.
+    native.steerAngle=.7;
+    const corner=step();
     native.steerAngle=.08;
     step();
     bike.autopilot=undefined;
     bike.ambientRider=false;
     bike.finishEnter();
     const player=step();
-    results.push({modelId,reversed,straight,player});
+    results.push({modelId,reversed,straight,corner,player});
    }finally{bike.dispose();sim.dispose();}
   }
   return results;
@@ -245,6 +248,7 @@ test('a mission rider changes wheel direction immediately without leaving a held
  for(const turn of turns){
   expect(turn.reversed).toBeCloseTo(-.08,6);
   expect(turn.straight).toBeCloseTo(0,6);
+  expect(turn.corner).toBeCloseTo(.7,6);
   expect(turn.player).toBeCloseTo(0,6);
  }
 });

@@ -284,7 +284,9 @@ export class WorldBike extends DrivableVehicle {
   const a=this.autopilot;if(!a)return undefined;
   if(!a.native)return {throttle:a.throttle-a.brake,steer:a.steering,brake:false};
   const lock=this.assets.handling.values.steeringLock*Math.PI/180||1;
-  return {throttle:a.native.gas,steer:Math.max(-1,Math.min(1,-a.native.steerAngle/lock)),brake:a.native.handbrake,native:a.native};
+  // CCarCtrl already limited the angle. Its .7 rad turn can exceed a BMX's
+  // 35° pad lock. Only the pad path in rawSteerTowards needs a unit clamp.
+  return {throttle:a.native.gas,steer:-a.native.steerAngle/lock,brake:a.native.handbrake,native:a.native};
  }
  /** CEntity::m_nRandomSeed, and whether the lamps are lit this frame (GetVehicleLightsStatus; the host decides). */
  readonly randomSeed=randomSeed();lightsOn=false;
