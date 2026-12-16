@@ -15,6 +15,7 @@ src/audio/native/NativeAudioEngine.ts	515	AST	90	1	217
 src/audio/native/painSpeech.ts	42	AST	3	0	-
 src/combat/nativeCarPedHit.ts	171	AST	10	1	170
 src/core/FixedClock.ts	39	AST	3	0	-
+src/core/autoQuality.ts	118	AST	15	0	-
 src/core/serviceWorker.ts	37	AST	6	0	-
 src/engine/ScmAnimBlocks.ts	127	AST	23	0	-
 src/engine/ScmCamera.ts	266	AST	31	0	-
@@ -40,7 +41,7 @@ src/input/TouchControls.ts	903	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11375	AST	2398	11	976-987,1218,2892,4688-4690,5268,5946,6602,7787,9245,9275,10921
+src/main.ts	11365	AST	2396	11	976-987,1218,2892,4679-4681,5259,5936,6592,7777,9235,9265,10911
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
@@ -106,7 +107,7 @@ src/simulation/vehiclePedContact.ts	29	AST	3	0	-
 src/simulation/vehiclePropContacts.ts	194	AST	15	0	-
 src/simulation/vehicleVisibility.ts	24	AST	2	0	-
 src/style.css	589	inventory	-	-	-
-src/ui/Hud.ts	561	AST	89	2	282-283,306-308
+src/ui/Hud.ts	570	AST	90	2	290-291,314-316
 src/ui/NativeMap.ts	410	AST	70	1	148
 src/ui/VitalStats.ts	52	AST	3	0	-
 src/ui/frontendMapView.ts	50	AST	10	0	-

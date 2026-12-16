@@ -1,5 +1,7 @@
 # Command review
 
+[Loading the first chase](blocking-loads.md) updates the baseline LOAD_ALL_MODELS_NOW finding. The animation and vehicle recording queues now hold the simulation while requested files are pending. General mesh readiness remains partial.
+
 [Restaurant speech](restaurant-speech.md) updates the baseline SET_CHAR_SAY_CONTEXT and SET_CHAR_SAY_CONTEXT_IMPORTANT rows. Scripted reactions with matching voice banks are now supported. Conversational lines remain incomplete.
 
 [Door camera and vehicle checks](doors-and-vehicles.md) cover the house exit, V02 and V03, and collision queries immediately after a vehicle moves.
@@ -14,7 +16,7 @@
 
 [The room occupancy check](opening-recovery.md#o19-and-room-occupants) identifies the two mobile readers of ACTIVATE_INTERIOR_PEDS. [Later driving task checks](chase-rechecks.md#recovering-a-driving-order) update the original vehicle search findings below. Temporary actions still require a vehicle.
 
-The 126 rows cover all 37 commands flagged by the current census and 89 additional handlers traced through the game. They span 11,829 decoded instructions. Several commands share one cause. Counts include all branches, including controls and operands that never trigger a limitation. For example, just 8 of the 90 drag protection calls directly name the player. Of 122 entry and exit calls, 94 do not directly name the player.
+The 126 rows cover all 37 commands flagged by the original census and 89 additional handlers traced through the game. They span 11,829 decoded instructions. Several commands share one cause. Counts include all branches, including controls and operands that never trigger a limitation. For example, just 8 of the 90 drag protection calls directly name the player. Of 122 entry and exit calls, 94 do not directly name the player.
 
 * **Observed** means the targeted probe reproduced the behavior in the underlying path. The two back-off commands share one tested callback.
 * **Missing** means a constant result, absent callback, discarded argument or stored field with no live reader found. These are source findings. Dynamic property lookup or a different subsystem can affect the result.

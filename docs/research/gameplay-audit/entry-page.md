@@ -2,7 +2,9 @@
 
 [Audit index](README.md) · [Opening missions](opening.md) · [Measured startup](entry-page.json)
 
-## What players see
+[December 16 live site comparison](mobile-quality.md#public-site-and-local-build) covers differences that remain on the deployed version.
+
+## What players see in this build
 
 The development server and the production build now open the same campaign menu. Start Game offers New Game, Load Game, Delete Game and Back. Empty saves cannot be selected. A new game keeps all eight slots, including an existing single save in slot 1. The local texture and model tools are under Controls. The [PC front end](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Frontend/FrontendScreensPC.h#L25-L33) lists the three campaign actions and its [slot table](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Frontend/FrontendScreensPC.h#L142-L149) uses eight slots. The browser keeps its own presentation.
 
