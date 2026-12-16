@@ -6,6 +6,7 @@
 // --touch --ryder continues on foot through the house to the next mission.
 // --incidents records bicycle exits, damage to nearby and distant cars and changes to the wanted level.
 // --pass-traffic compares early steering around oncoming and stopped cars with the usual fixed route.
+// --crossings adds a brake check for moving cross traffic to --pass-traffic.
 // --regroup brakes for a trailing companion before leaving radar range on the trip home.
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
@@ -26,7 +27,8 @@ const watch = process.argv.includes('--watch');
 const ryder = process.argv.includes('--ryder');
 const follow = process.argv.includes('--follow');
 const regroup = process.argv.includes('--regroup');
-const passTraffic = process.argv.includes('--pass-traffic');
+const crossings = process.argv.includes('--crossings');
+const passTraffic = crossings || process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
 const stageHold = process.argv.includes('--stage-hold');
 const checkMap = process.argv.includes('--check-map');
@@ -70,6 +72,19 @@ function steerClear(s, keys) {
     // A stationary mission car can block the lane too. Give the moving
     // escort its usual space to take up position alongside the rider.
     const moving = Math.hypot(c.vx, c.vy) > 1;
+    if (crossings && moving && !c.order && ahead > 1 && Math.abs(alignment) < 0.65 && speed > 2) {
+      // A crossing car can stop in our lane. Brake early, then reconsider
+      // on the next sample so a held reverse pedal cannot back into traffic.
+      const approach = speed - c.vx * fx - c.vy * fy;
+      const eta = ahead / Math.max(1, approach);
+      const lateralSpeed = c.vy * fx - c.vx * fy;
+      const cross = left + lateralSpeed * eta;
+      if (eta < 1.25 && Math.abs(cross) < c.length + 1 && left * lateralSpeed <= 0) {
+        keys.splice(0, keys.length, ...keys.filter(k => k.startsWith('Arrow')), 'KeyS');
+        appendFileSync(dir + '/passes.jsonl', JSON.stringify({ ms: s.ms, crossing: c.id, ahead, cross, eta, keys }) + '\n');
+        return;
+      }
+    }
     if (ahead < 1 || (moving && (c.order || alignment > -0.65))) continue;
     const eta = ahead / Math.max(1, speed - c.vx * fx - c.vy * fy);
     const cross = left + (c.vy * fx - c.vx * fy) * eta;

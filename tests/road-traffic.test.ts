@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { roadVehicleView, roadVehicles } from '../src/simulation/roadTraffic';
+import { roadTrafficScan, roadVehicleView, roadVehicles } from '../src/simulation/roadTraffic';
 import type { WorldBike } from '../src/simulation/WorldBike';
 import type { WorldCar } from '../src/simulation/WorldCar';
 
@@ -32,4 +32,28 @@ test('the live road scan skips a retired body and an offscreen bike on a synthet
   expect(vehicles.next().value).toBe(car);
   retired.disposed = true;
   expect([...vehicles]).toEqual([live]);
+});
+
+test('drivers share ordered road samples and skip cars removed mid-step', () => {
+  const car = {disposed:false} as WorldCar;
+  let checks = 0;
+  const bike = {disposed:false,body:{isEnabled:()=>{ ++checks; return true; }}} as unknown as WorldBike;
+  const fleet = {cars:new Set([car]),bikes:new Set([bike])};
+  const scan = roadTrafficScan(fleet, vehicle => {
+    if (vehicle.disposed) throw Error('freed body');
+    return {vehicle};
+  });
+  expect(checks).toBe(0);
+  const first = [...scan()];
+  expect(first.map(v=>v.vehicle)).toEqual([car,bike]);
+  car.disposed = true;
+  fleet.cars.delete(car);
+  for (let i=0;i<12;i++) {
+    const live = [...scan()];
+    expect(live).toHaveLength(1);
+    expect(live[0]).toBe(first[1]);
+  }
+  expect(checks).toBe(1);
+  bike.disposed = true;
+  expect([...scan()]).toEqual([]);
 });

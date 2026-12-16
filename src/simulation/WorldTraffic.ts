@@ -1,4 +1,4 @@
-import {roadVehicleView,roadVehicles,type RoadVehicle} from './roadTraffic';
+import {roadVehicleView,roadTrafficScan,type RoadVehicle} from './roadTraffic';
 import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {canSeeGunshot,GUN_SHOT_SENSE_RANGE,gunshotWithinRange,type HeardGunshot} from '../ped/nativeGunshotSense';
@@ -735,8 +735,6 @@ export class WorldTraffic {
   const signalMs=(gameTimeMs??Math.floor(now))>>>0,localMs=now>>>0;
   const frame=gameFrame??Math.floor(this.elapsed*30+1e-8),newFrame=frame!==this.lastTrafficFrame;
   this.lastTrafficFrame=frame;
-  // Scan the fleet's live set, never a copy: a stalled driver removed below frees its body, and a copy would hand
-  // that freed body to the next driver's danger scan (a Rapier panic that then failed every frame).
   const fleet=this.fleet;
   // Each vehicle's danger view, taken once a frame when first asked for (a car removed below is skipped as disposed).
   let drivers:Map<WorldCar,Driver>|undefined;const driverOf=()=>drivers??=new Map(this.drivers.map(d=>[d.car,d]));
@@ -751,7 +749,7 @@ export class WorldTraffic {
    }
    return v;
   };
-  const others=function*(){for(const vehicle of roadVehicles(fleet))yield view(vehicle);};
+  const others=roadTrafficScan(fleet,view);
   for(const d of this.motorcycleDrivers)if(!d.bike.disposed&&d.bike.ambientRider)this.driveMotorcycle(d,view(d.bike),others(),dt,now,signalMs);
   for(const driver of this.drivers){
    const car=driver.car;if(car.disposed){driver.gone=true;continue;}car.honkAtCar=car.honkAtPed=false;car.pedDangerScan=undefined;

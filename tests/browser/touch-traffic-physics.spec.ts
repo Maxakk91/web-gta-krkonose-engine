@@ -19,3 +19,32 @@ test('a phone runs the traffic\'s physics within 60 units and drives the rest on
  await expect.poll(async()=>(await sample()).filter(c=>c.distance>66&&c.physics).length,{timeout:10000}).toBe(0);
  expect(errors).toEqual([]);
 });
+
+test('nearby drivers share one fleet scan per traffic step on a phone',async({page})=>{
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>((window as any).__game.traffic()?.drivers.length??0)>=2,undefined,{timeout:60000});
+ // Exercise the busy intersection case regardless of where the population
+ // manager happened to place the first two cars.
+ const runs=await page.evaluate(()=>{
+  const g=(window as any).__game,t=g.traffic(),fleet=g.fleet();
+  const cars=fleet.cars,bikes=fleet.bikes,ci=cars[Symbol.iterator],bi=bikes[Symbol.iterator];
+  let carScans=0,bikeScans=0;
+  cars[Symbol.iterator]=function(){carScans++;return ci.call(this);};
+  bikes[Symbol.iterator]=function(){bikeScans++;return bi.call(this);};
+  try{
+   for(const {car} of t.drivers)car.inActiveRange=()=>true;
+   const scans=[];
+   for(let i=0;i<8;i++){
+    carScans=bikeScans=0;
+    t.beforeStep(1/60,g.gameTimeMs()+i*17,i);
+    scans.push([carScans,bikeScans]);
+   }
+   return scans;
+  }finally{for(const {car} of t.drivers)delete car.inActiveRange;delete cars[Symbol.iterator];delete bikes[Symbol.iterator];}
+ });
+ console.log('Traffic scans',JSON.stringify(runs));
+ expect(runs.some(([cars])=>cars>0)).toBe(true);
+ expect(Math.max(...runs.flat())).toBe(1);
+});
