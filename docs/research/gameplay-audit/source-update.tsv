@@ -44,7 +44,7 @@ src/input/touchRows.ts	57	AST	11	0	-
 src/main.ts	11371	AST	2396	11	976-987,1218,2892,4685-4687,5265,5942,6598,7783,9241,9271,10917
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
-src/render/NativeCharacter.ts	1184	AST	190	0	-
+src/render/NativeCharacter.ts	1188	AST	190	0	-
 src/render/NativeGrassPass.ts	117	AST	7	0	-
 src/render/Renderer.ts	506	AST	34	3	320,420,432
 src/render/VehicleOccupants.ts	166	AST	39	0	-
@@ -69,7 +69,7 @@ src/simulation/ScriptCarMissions.ts	1198	AST	97	1	833-838
 src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
 src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/VehiclePool.ts	54	AST	8	0	-
-src/simulation/WorldBike.ts	1703	AST	151	6	80,203,293-295,342-344,346-348,467-471
+src/simulation/WorldBike.ts	1715	AST	151	6	80,203,293-295,342-344,346-348,467-471
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
 src/simulation/WorldFleet.ts	1586	AST	278	1	1007
@@ -82,9 +82,9 @@ src/simulation/characterMovement.ts	192	AST	14	0	-
 src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
 src/simulation/fx/WorldFx.ts	346	AST	62	2	34,319-320
-src/simulation/installNativeCar.ts	339	AST	57	0	-
+src/simulation/installNativeCar.ts	342	AST	57	0	-
 src/simulation/introCheckpoint.ts	386	AST	28	0	-
-src/simulation/nativeBicycleBalance.ts	54	AST	7	0	-
+src/simulation/nativeBicycleBalance.ts	64	AST	8	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
 src/simulation/nativeBmxPedalControl.ts	84	AST	8	0	-
 src/simulation/nativeCarChoice.ts	55	AST	2	0	-
