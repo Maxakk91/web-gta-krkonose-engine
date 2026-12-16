@@ -439,6 +439,22 @@ try {
       // Rider exits may happen between two route samples, including on
       // frames where neither vehicle damage nor player health changes.
       const { WorldBike } = await import('/src/simulation/WorldBike.ts');
+      const strongest = WorldBike.prototype.strongestCollision;
+      WorldBike.prototype.strongestCollision = function (replacements, before) {
+        const hit = strongest.call(this, replacements, before);
+        if (this.occupied && hit && hit.intensity > 5) {
+          const source = g.terrainForProfiling()?.sources?.get(hit.other.handle);
+          const owner = hit.other.parent()?.handle;
+          void window.recordRideIncident({
+            ms: g.gameTimeMs(), key: 'bikeImpact', model: this.modelId, mass: this.assets.handling.values.mass,
+            before, turn: this.stepTurn, speed: this.body.linvel(), position: this.body.translation(),
+            rotation: this.body.rotation(), intensity: hit.intensity, normal: hit.normal, point: hit.point,
+            object: source?.modelName ?? g.fleet().carByBody(owner)?.modelId ?? g.fleet().vehicleByBody(owner)?.modelId,
+            tyre: this.isTyreCollider(hit.collider.handle),
+          });
+        }
+        return hit;
+      };
       const leave = WorldBike.prototype.leave;
       WorldBike.prototype.leave = function (...args) {
         if (this.occupied) {

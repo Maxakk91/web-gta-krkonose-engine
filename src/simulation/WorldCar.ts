@@ -64,13 +64,13 @@ const BURST_TYRE_MOD=.13;
  * dummy, in 3D, hits the tank, which then takes PETROL_TANK_DAMAGE (0x44898000) or what health is left. */
 const PETROL_TANK_REACH=.25,PETROL_TANK_DAMAGE=1100;
 import {VEHICLE_ELASTICITY,impulseVelocityChange,newObjectState,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
-import {readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
+import {fixedImpactFrame,strongestFixedImpact,readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {installNativeCar,type NativeCarAssets} from './installNativeCar';
 import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
 import type {NativeCollisionSource} from './nativeCollision';
 import {CAR_DOOR_FRAMES,maximumPassengersFromDoors} from './nativeVehiclePassengers';
-import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,fixedCarImpactIntensity,type ComponentChange} from './nativeCarDamage';
+import {CAR_BURN_SECONDS,CAR_FIRE_HEALTH,COLLISION_COMPONENT,DAMSTATE,DOOR_FRAMES,PANEL_FRAMES,applyCollisionComponents,collisionHealthLoss,collisionHealthLossRaw,createCarDamage,type ComponentChange} from './nativeCarDamage';
 import {carWindscreenFrame,findGlassTriangles} from './nativeGlass';
 import {DOOR,MODEL_FLAG,createCarDoors,type CarAxes,type Vec} from './nativeDoor';
 import {NativeBouncingPanel} from './nativeBouncingPanel';
@@ -1859,7 +1859,7 @@ export class WorldCar extends DrivableVehicle {
   const touched=this.touchedScratch;touched.clear();
   // Rapier retains the last solved impulse on sleeping bodies.
   const pre=this.stepVelocity,preTurn=this.stepTurn,record=!!pre&&!this.wrecked&&!body.isSleeping();
-  let fixedFrame:{rotation:RAPIER.Rotation;forward?:V3;motion:Parameters<typeof fixedCarImpactIntensity>[0];center:V3}|undefined;
+  let fixedFrame:ReturnType<typeof fixedImpactFrame>|undefined,forward:V3|undefined;
   let strongest:VehicleContactImpact|undefined;
   // A prop the props pass removed has left the world with its contacts.
   for(const [collider,other] of this.stepPairs){if((other as {removed?:boolean}).removed)continue;
@@ -1875,27 +1875,14 @@ export class WorldCar extends DrivableVehicle {
     if(!manifold.numSolverContacts()||!forDamage&&!this.onCollision)return;
     const n=manifold.normal(),normal=flipped?n:{x:-n.x,y:-n.y,z:-n.z};
     if(forDamage&&fixed){
-     if(!fixedFrame){
-      const f=Math.fround,q=body.rotation(),up=1-2*(q.x*q.x+q.z*q.z);
-      const velocity=(v:V3):Vec=>[f(v.x/50),f(-v.z/50),f(v.y/50)];
-      const slowLimit=up<-.3&&!this.drowning?f(f(f(this.sim.world.timestep*50)*f(.008))*f(1.4)):0;
-      fixedFrame={rotation:q,motion:{mass:this.mass,turnMass:this.turnMass,linear:velocity(pre),angular:velocity(preTurn),slowLimit},center:body.worldCom()};
-     }
+     fixedFrame??=fixedImpactFrame(body,pre,preTurn,this.mass,this.turnMass,this.sim.world.timestep,this.drowning);
      // Only solid, upright surfaces opposing forward travel qualify. A
      // wheel touching the road or a parked car cannot trigger this.
      if(this.autopilot&&!this.frontBlocked&&Math.abs(normal.y)<.5){
-      const f=fixedFrame.forward??=rotate(fixedFrame.rotation,{x:0,y:0,z:-1});
+      const f=forward??=rotate(fixedFrame.rotation,{x:0,y:0,z:-1});
       this.frontBlocked=f.x*normal.x+f.z*normal.z<-.65;
      }
-     const {motion,center}=fixedFrame,rotation=collider.rotation(),translation=collider.translation(),axis=native(normal);
-     for(let i=0;i<count;i++){
-      const local=flipped?manifold.localContactPoint2(i):manifold.localContactPoint1(i);
-      if(!local)continue;
-      const point=rotate(rotation,local).add(translation);
-      const offset:Vec=[point.x-center.x,center.z-point.z,point.y-center.y];
-      const intensity=fixedCarImpactIntensity(motion,offset,axis);
-      if(intensity>(strongest?.intensity??0))strongest={collider,other,point,normal,intensity};
-     }
+     strongest=strongestFixedImpact(fixedFrame,collider,other,manifold,flipped,normal,strongest?.intensity??0)??strongest;
      if(!this.onCollision)return;
     }
     let impulse=0,best=0,index=-1;

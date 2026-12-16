@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import {beforeAll,expect,test} from 'vitest';
+import {beforeAll,expect,test,vi} from 'vitest';
 import {readVehiclePairs,resolveVehicleProps} from '../src/simulation/vehiclePropContacts';
 import {newObjectState} from '../src/simulation/nativeObjectDamage';
 beforeAll(async()=>{await RAPIER.init();});
@@ -56,16 +56,17 @@ test('SpecialEntityPreCollisionStuff: a car over a small loose unsmashable prop 
 // hit something else closing (a wall), whose solver response stands. The other contacts are only read once a prop has
 // gone, so a car on the road does not read every ground triangle's manifold each step.
 test('a smashed prop takes the car\'s speed unless the car also hit a wall this step',()=>{
- const crash=(wall:boolean)=>{
+ const crash=(wall:boolean|'standalone')=>{
   const world=new RAPIER.World({x:0,y:-9.8,z:0});
   const ground=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,-1,0));world.createCollider(RAPIER.ColliderDesc.cuboid(20,.5,20),ground);
   const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,.5).setMass(1500),car);
   const post=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.38,0,.6));const postCollider=world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.4,.3).setMass(10),post);
-  if(wall)world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.5,.3),world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.38,0,-.6)));
+  if(wall==='standalone')world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.5,.3).setTranslation(1.38,0,-.6));
+  else if(wall)world.createCollider(RAPIER.ColliderDesc.cuboid(.4,.5,.3),world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.38,0,-.6)));
   car.setLinvel({x:30,y:0,z:0},true);world.step();
   const solver={...car.linvel()},prop={effect:20,colDamageMultiplier:1,uprootLimit:0,mass:10,turnMass:10,elasticity:.1,state:newObjectState(),damaged:()=>{},uproot:()=>true};
   const out=resolveVehicleProps({world,body:car,playerColliderHandle:-1,pre:{x:30,y:0,z:0},preTurn:{x:0,y:0,z:0},mass:1500,turnMass:3000,occupied:false,wrecked:false,propFor:c=>c.handle===postCollider.handle?prop as any:undefined});
-  return {out,solver,after:{...car.linvel()}};
+  const after={...car.linvel()};world.free();return {out,solver,after};
  };
  const alone=crash(false),walled=crash(true);
  expect(alone.out.smashed).toBe(1);expect(walled.out.smashed).toBe(1);
@@ -73,6 +74,9 @@ test('a smashed prop takes the car\'s speed unless the car also hit a wall this 
  expect([...walled.out.impactOverrides?.values()??[]]).toEqual([null]);
  expect(alone.after).not.toEqual(alone.solver);
  expect(walled.after).toEqual(walled.solver);
+ const separate=crash('standalone');
+ expect(separate.out.smashed).toBe(1);
+ expect(separate.after).toEqual(separate.solver);
 });
 
 test('uprooting a light prop replaces the static hit with its two-body intensity',()=>{
@@ -124,5 +128,44 @@ test('one vehicle scan keeps each contact on its own collider and clears disable
   readVehiclePairs(world,body,pairs);
   expect(pairs).toEqual([]);
   expect(reads).toBe(1);
+ }finally{world.free();}
+});
+
+test('ordinary road contacts do not read the body pose again to resolve absent props',()=>{
+ const world=new RAPIER.World({x:0,y:-9.8,z:0});
+ try{
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  const base=world.createCollider(RAPIER.ColliderDesc.cuboid(1,.5,.5).setMass(100),body);
+  const road=world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10),world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0,-1,0)));
+  world.step();
+  const reads=[vi.spyOn(body,'translation'),vi.spyOn(body,'rotation'),vi.spyOn(body,'worldCom')];
+  const input={world,body,playerColliderHandle:-1,pre:{x:8,y:0,z:0},preTurn:{x:0,y:0,z:0},mass:100,turnMass:50,occupied:true,wrecked:false,
+   pairs:[[base,road]] as const,propFor:()=>undefined};
+  for(let i=0;i<120;i++)resolveVehicleProps(input);
+  for(const read of reads)expect(read).not.toHaveBeenCalled();
+ }finally{world.free();}
+});
+
+test.each([10,100])('a %i kg prop that comes loose uses its own two-body intensity for follow-up damage',mass=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  world.createCollider(RAPIER.ColliderDesc.ball(1).setMass(1500),car);
+  const post=world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(1.25,0,0));
+  world.createCollider(RAPIER.ColliderDesc.ball(.3).setMass(mass),post);
+  const pre={x:30,y:0,z:0};
+  car.setLinvel(pre,true);world.step();
+  let lookups=0;
+  const hits:number[]=[];
+  const prop={effect:1,colDamageMultiplier:.01,uprootLimit:100,mass,turnMass:mass,elasticity:.05,state:newObjectState(),
+   damaged:({damage}:{damage:number})=>hits.push(damage),
+   uproot:()=>{post.setBodyType(RAPIER.RigidBodyType.Dynamic,true);return true;}};
+  const out=resolveVehicleProps({world,body:car,playerColliderHandle:-1,pre,preTurn:{x:0,y:0,z:0},mass:1500,turnMass:3000,occupied:true,wrecked:false,
+   propFor:()=>{lookups++;return prop;}});
+  expect(out.uprooted).toBe(1);
+  expect(hits[0]).toBeCloseTo(945,2);
+  expect.soft(hits).toHaveLength(mass===10?1:2);
+  if(mass===100)expect.soft(hits[1]).toBeCloseTo(1.05*.6*1500*mass/(1500+mass),2);
+  expect(lookups).toBe(1);
  }finally{world.free();}
 });
