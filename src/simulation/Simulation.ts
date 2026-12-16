@@ -1192,9 +1192,9 @@ export class Simulation {
   /** CCollision::BuildCacheOfCameraCollision's entity filter for this frame (peds, the car being entered, vehicles
    * moving too fast relative to the player's, objects while driving fast); set by the host. */
   cameraCollisionFilter?: () => {body?: (body: RAPIER.RigidBody) => boolean; fixed?: (collider: RAPIER.Collider) => boolean};
-  cameraDistance(origin: Vec3, direction: Vec3, distance: number) {
+  cameraDistance(origin: Vec3, direction: Vec3, distance: number, filter=this.cameraCollisionFilter?.()) {
     const nearest = currentShapeCast(this.world, origin, CAMERA_SHAPE_ROTATION, direction, CAMERA_SHAPE, 0.03, distance,
-      this.cameraExcludedBody, this.playerCollider, undefined, this.cameraCollisionFilter?.());
+      this.cameraExcludedBody, this.playerCollider, undefined, filter);
     return nearest === undefined ? distance : Math.max(0.45, nearest - 0.1);
   }
   /** Static scene collision approximates the native building-only corona LOS query.

@@ -37,12 +37,20 @@ for(const approach of [
    hits.push({time:g.gameTimeMs()-start,name:o&&source(o),wheel:c&&b.isTyreCollider(c.handle),intensity:hit.intensity,solver,lamp:!!(o&&b.propFor(o)?.lampPost)});
    return hit;
   };
+  const view=g.render(),draw=view.renderer.render;
+  const recovery:{ms:number;distance:number;offset:number}[]=[];
+  view.renderer.render=function(scene:unknown,camera:unknown){
+   if(scene===view.scene&&camera===view.camera&&!b.occupied&&g.sim.knockdown>0)
+    recovery.push({ms:g.gameTimeMs()-start,distance:view.followDistance,offset:view.viewYaw-view.yaw});
+   return draw.call(this,scene,camera);
+  };
   body.setTranslation({x:a.x,y:a.y,z:a.z},true);
   body.setRotation({x:0,y:Math.sin(a.yaw/2),z:0,w:Math.cos(a.yaw/2)},true);
   body.setLinvel({x:a.vx,y:0,z:a.vz},true);body.setAngvel({x:0,y:a.spin,z:0},true);
   while(g.gameTimeMs()<start+400)await new Promise(requestAnimationFrame);
+  view.renderer.render=draw;
   b.strongestCollision=original;
-  return {hits,occupied:b.occupied,end:body.translation(),loose:b.propsUprooted,smashed:b.propsSmashed};
+  return {hits,recovery,occupied:b.occupied,end:body.translation(),loose:b.propsUprooted,smashed:b.propsSmashed};
  },approach);
  console.log('Street impact',approach.object,JSON.stringify(result));
  await page.screenshot({path:info.outputPath('street.png')});
@@ -52,4 +60,9 @@ for(const approach of [
  expect(result).toMatchObject({occupied:approach.object==='newstandnew1',loose:0,smashed:0});
  expect(impact!.intensity).toBeGreaterThan(10);
  expect(Math.abs(impact!.intensity-impact!.solver)).toBeGreaterThan(.1);
+ if(approach.object==='trafficlight1'){
+  expect(result.recovery.length).toBeGreaterThan(2);
+  expect(Math.min(...result.recovery.map(r=>r.distance))).toBeGreaterThan(1.5);
+  expect(Math.max(...result.recovery.map(r=>Math.abs(r.offset)))).toBe(0);
+ }
 });

@@ -143,6 +143,7 @@ export class GameRenderer {
   private boomLength = 5.0;
   private crouchAmount = 0;
   private target = new THREE.Vector3();
+  private previousTarget = new THREE.Vector3();
   private desired = new THREE.Vector3();
   private camDir = new THREE.Vector3();
   private cameraReady = false;
@@ -344,6 +345,7 @@ export class GameRenderer {
     const desired = this.desired.set(focus.x, focus.y + (p.health <= 0 ? 0.45 : 1.3 - 0.5 * this.crouchAmount), focus.z);
     if(this.aiming){desired.x+=Math.cos(this.viewYaw)*.55;desired.z-=Math.sin(this.viewYaw)*.55;}
     if (!this.cameraReady || this.target.distanceTo(desired) > 25) { this.target.copy(desired); this.cameraReady = true; }
+    this.previousTarget.copy(this.target);
     this.target.lerp(desired, 1 - Math.exp(-12 * dt));
     const nominal = this.aiming?2.4:this.vehicleView?this.vehicleDistance*vehicleZoomScale(this.cameraSettings.vehicle):cameraNominalDistance(this.distanceMode);
     const followBike=this.bikeView && carLooks && !paused && !fp && !this.fixedCamera && !this.cameraFocus &&
@@ -358,14 +360,34 @@ export class GameRenderer {
     this.boomLength = damp(this.boomLength, nominal, 5, dt);
     const direction = this.camDir, horizontal = Math.cos(this.viewPitch);
     const orient = (yaw:number) => direction.set(Math.sin(yaw)*horizontal, Math.sin(this.viewPitch), Math.cos(yaw)*horizontal);
-    const clearance = (yaw:number) => this.sim.cameraDistance(this.target, orient(yaw), this.boomLength);
+    // All candidate angles in one camera update share the same actors and speeds.
+    const filter = this.sim.cameraCollisionFilter?.();
     let allowed:number;
+    const clearance = (yaw:number) => this.sim.cameraDistance(this.target, orient(yaw), this.boomLength, filter);
     if (followBike) {
       const follow = bikeFollowAngle(this.viewYaw, previousYaw, p.heading-Math.PI, this.boomLength, this.camera.fov, clearance);
       this.viewYaw = this.yaw = follow.yaw;
       orient(this.viewYaw);
       allowed = follow.distance;
-    } else allowed = clearance(this.viewYaw);
+    } else {
+      allowed = clearance(this.viewYaw);
+      // During a fall the smoothed target can cross a pole a frame before
+      // the rider clears it. Prefer the rider, then the last nearby target.
+      // Recheck both against the current scene, including the fallen bike.
+      if (allowed < 1.8 && this.sim.knockdown > 0 && !paused && !this.vehicleView && !fp && !this.fixedCamera &&
+          !this.cameraFocus && !this.aiming && !this.targetHeld && this.glance === 'none') {
+        const minimum = Math.min(2.4, this.boomLength * .95);
+        for (const target of [desired, this.previousTarget]) {
+          if (target.distanceToSquared(desired) > 1.5 ** 2) continue;
+          const room = this.sim.cameraDistance(target, direction, this.boomLength, filter);
+          if (room >= minimum && room > allowed) {
+            this.target.copy(target);
+            allowed = room;
+            break;
+          }
+        }
+      }
+    }
     this.distance = allowed < this.distance ? allowed : damp(this.distance, allowed, 5, dt);
     this.camera.position.copy(this.target).addScaledVector(direction, this.distance);this.followPosition.copy(this.camera.position);
     this.camera.lookAt(this.target);

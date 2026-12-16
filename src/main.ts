@@ -2986,16 +2986,22 @@ async function boot() {
     const own=worldCar?.occupied?worldCar.car.body:fleet?.occupiedBike?.body??fleet?.occupiedBoat?.body??fleet?.occupiedPlane?.body;
     const avoid=carEntry.active&&ENTER_AVOID_PHASES.has(carEntry.phase!)?carEntry.car?.car.body.handle:undefined;
     const towed=(worldCar?.occupied?worldCar:fleet?.occupied)?.towedVehicle?.car.body.handle;
-    const vehicles=new Set<number>();
-    for(const car of fleet?.cars??[])vehicles.add(car.car.body.handle);
-    for(const list of [fleet?.bikes,fleet?.boats,fleet?.planes])for(const v of list??[])vehicles.add(v.body.handle);
+    let vehicles:Set<number>|undefined;
     let slow=true,relSq=0,v0={x:0,y:0,z:0};
     if(own){v0=own.linvel();const speed=Math.hypot(v0.x,v0.y,v0.z)/50;slow=speed<=.2;relSq=slow?.1:1;}
     const scene=importedScene;
     return {
       body:body=>{
         if(pedestrians?.bodyHandles.has(body.handle)||body.handle===avoid||body.handle===towed)return true;
-        if(vehicles.has(body.handle)){if(!own)return false;const v=body.linvel();return relSq<=((v0.x-v.x)**2+(v0.y-v.y)**2+(v0.z-v.z)**2)/2500;}
+        // On foot, props and vehicles both block the view. Build the vehicle
+        // lookup only once an occupied vehicle has another actor in range.
+        if(!own)return false;
+        if(!vehicles){
+          vehicles=new Set<number>();
+          for(const car of fleet?.cars??[])vehicles.add(car.car.body.handle);
+          for(const list of [fleet?.bikes,fleet?.boats,fleet?.planes])for(const v of list??[])vehicles.add(v.body.handle);
+        }
+        if(vehicles.has(body.handle)){const v=body.linvel();return relSq<=((v0.x-v.x)**2+(v0.y-v.y)**2+(v0.z-v.z)**2)/2500;}
         // Loose props and debris are objects.
         return !slow;
       },
