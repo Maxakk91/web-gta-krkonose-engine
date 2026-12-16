@@ -243,6 +243,12 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   });
   const save=page.getByRole('button',{name:'Save checkpoint',exact:true});
   await save.waitFor({timeout:25000});
+  const readClock=()=>page.evaluate(()=>{
+   const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+   return {minute:Math.floor(g.sim.timeMinutes),weekDay:clock.currentDay,days:clock.days,month:clock.month,
+    passed:stats.get(134),visits:stats.get(136)};
+  });
+  const beforeClock=await readClock();
   const completedFlags=await page.evaluate(()=>{
    const r=(window as any).__game.missionForProfiling().runtime;
    return [['call19',5388],['call9',5396],['hospitalTutorial',119*4],['stationTutorial',126*4],['chatBack',125*4],
@@ -250,7 +256,10 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
     ['phoneSkipTutorial',1418*4]].filter(([,offset])=>r.globals.getInt32(offset,true)===1).map(([name])=>name);
   });
   await save.click();
-  const intro=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation);
+  const intro=saved.intro,midnight=beforeClock.minute+360>=1440;
+  expect(saved).toMatchObject({timeMinutes:(beforeClock.minute+360)%1440,weekDay:midnight?beforeClock.weekDay%7+1:beforeClock.weekDay,
+   calendar:{days:beforeClock.days%31+1,month:beforeClock.days===31?beforeClock.month%12+1:beforeClock.month}});
   const attempts=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(146));
   const lastPassed=expected.stage===2?'INTRO_2':'SWEET_1';
   expect(attempts).toBeGreaterThan(0);
@@ -266,6 +275,15 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
    const {stats,missionPassedKey}=(window as any).__game.missionForProfiling().runtime.game;
    return {attempts:stats.get(146),lastPassed:missionPassedKey};
   })).toEqual({attempts,lastPassed});
+  const afterClock=await readClock();
+  console.log('clock checkpoint',JSON.stringify({beforeClock,afterClock}));
+  const elapsed=(afterClock.minute-saved.timeMinutes+1440)%1440;
+  expect(elapsed).toBeLessThan(15);
+  // A midnight immediately after unpausing is distinct from one during the save.
+  const rolled=afterClock.minute<saved.timeMinutes;
+  expect(afterClock).toMatchObject({passed:beforeClock.passed+Number(midnight)+Number(rolled),
+   visits:beforeClock.visits+1,weekDay:rolled?saved.weekDay%7+1:saved.weekDay});
+  if(!rolled)expect(afterClock).toMatchObject({month:saved.calendar.month,days:saved.calendar.days});
   await expect.poll(async()=>(await inspectHead(page)).face).toBe(face);
   const restored=await shoppingState();
   console.log('shop checkpoint',JSON.stringify({stage:expected.stage,before:purchases,restored}));
