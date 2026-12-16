@@ -35,14 +35,35 @@ test('bicycle side impacts, steering and spin resolve through the grip of the lo
      const v=bike.body.linvel();
      return {x:v.x,z:v.z,yaw:bike.body.angvel().y,lean:bike.lean,states:[...bike.tyreStates],contacts:bike.wheelContacts()};
     }
-    results.push({modelId,dry:sample(4),wet:sample(4,0,1),opposite:sample(-4),spin:sample(0,0,0,3),
-     right:sample(0,1),left:sample(0,-1),recover:sample(4,0,0,0,20),turn:sample(0,1,0,0,20)});
+    const grip={modelId,dry:sample(4),wet:sample(4,0,1),opposite:sample(-4),spin:sample(0,0,0,3),
+     right:sample(0,1),left:sample(0,-1),recover:sample(4,0,0,0,20),turn:sample(0,1,0,0,20)};
+    const place=(x:number)=>{
+     bike.place({x,y,z:0},{x:0,y:0,z:0,w:1});
+     bike.rawSteer=bike.steer=bike.lean=bike.pedalCoefficient=0;
+     bike.beforeStep(dt,{throttle:0,steer:0,brake:false});
+     return bike.body.isEnabled();
+    };
+    // A placement on unloaded terrain cannot keep a valid placement
+    // frozen until the periodic streaming check expires.
+    const unloaded=place(95),loaded=place(0);
+    // A moving deck with solid terrain below keeps the same grip limit.
+    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10).setTranslation(115,-4,0));
+    const deck=sim.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicVelocityBased()
+     .setTranslation(115,-.25,0).setLinvel(4,0,0));
+    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,.25,10),deck);
+    sim.world.step();
+    const enabled=place(115);
+    results.push({...grip,stream:{unloaded,loaded,enabled,side:bike.body.linvel().x}});
    }finally{bike.dispose();sim.dispose();}
   }
   return results;
  });
  console.log('Side grip',JSON.stringify(rows));
  for(const r of rows){
+  expect(r.stream).toMatchObject({unloaded:false,loaded:true,enabled:true});
+  // Two slipping tyres supply 0.27 m/s each on a moving dry surface.
+  // The bike itself starts stationary so it has no aerodynamic drag.
+  expect(r.stream.side).toBeCloseTo(.54,5);
   expect(r.dry.contacts).toEqual({front:true,rear:true});
   // Both tyres at the dry adhesion limit can correct at most 0.6 m/s
   // in a 60 Hz step. A strike must not lose all lateral momentum.

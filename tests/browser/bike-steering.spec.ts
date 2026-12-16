@@ -154,3 +154,45 @@ test('motorcycle wheels distinguish rolling, lateral slip and rear handbrake loc
  });
  expect(result).toEqual({rolling:['normal','normal'],handbrake:['normal','fixed'],slip:['skidding','skidding']});
 });
+
+test('one motorcycle skidding cannot change another motorcycle’s grip',async({page})=>{
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(path=>import(path)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const assets=await loadFixedWorldBike(catalog,{modelId:461,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),scene=new THREE.Scene();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(100,.25,100).setTranslation(0,-.25,0));
+  const bike=new WorldBike(sim,scene,assets,{x:0,y:1,z:0},0);
+  const other=new WorldBike(sim,scene,await loadFixedWorldBike(catalog,{modelId:461,primaryColor:-1,secondaryColor:-1}),{x:6,y:1,z:0},0);
+  try{
+   for(let i=0;i<45;i++){
+    bike.beforeStep(1/50);other.beforeStep(1/50);sim.world.step();bike.afterStep();other.afterStep();
+   }
+   bike.finishEnter();
+   other.autopilot={throttle:0,brake:0,steering:0};
+   const p=bike.body.translation(),q=bike.body.rotation();
+   const sample=(target:typeof bike,lateral:number)=>{
+    target.body.setLinvel({x:lateral,y:0,z:-15},true);
+    target.body.setAngvel({x:0,y:0,z:0},true);
+    target.beforeStep(1/50,{throttle:0,steer:0,brake:false});
+    return {x:target.body.linvel().x,states:[...target.audio.states]};
+   };
+   const measure=()=>Array.from({length:20},(_,i)=>{
+    bike.place(p,q);
+    return sample(bike,(i+1)/20);
+   });
+   const before=measure();
+   const skid=sample(other,10);
+   sample(other,10);
+   return {before,skid,after:measure()};
+  }finally{other.dispose();bike.dispose();sim.dispose();}
+ });
+ console.log('Shared skid',JSON.stringify(result));
+ expect(result.skid.states).toEqual(['skidding','skidding']);
+ expect(result.after).toEqual(result.before);
+});

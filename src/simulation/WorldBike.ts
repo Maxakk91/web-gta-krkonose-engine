@@ -89,12 +89,14 @@ const SIDE_STAND_LEAN=.2617994,SIDE_STAND_KEEP=.97,SIDE_STAND_ROLL=.35,SIDE_STAN
  * 0x1003e0df8), in metres a second. */
 const SIDE_STAND_SPEED=5;
 const BIKE_PHYSICS_RADIUS=250;
+const MAX_KERB_HEIGHT=.35;
+const BICYCLE_AXLES=['front','rear'] as const;
 type WorldPoint={x:number;y:number;z:number};
 type RoadMaterials=Pick<Awaited<ReturnType<typeof loadWorldRoadMaterials>>,'records'|'rows'>;
 type BicycleContact=WorldPoint&{groundSpeed:WorldPoint};
+type BicycleTyres={front?:BicycleContact;rear?:BicycleContact};
 type MotorcycleContact=BikeSuspensionContact&{material:number};
 const MOTORCYCLE_WHEEL_STATES=['normal','spinning','skidding','fixed'] as const;
-const motorcycleSkidding=new WeakSet<Simulation>();
 /** CBike::ProcessEntityCollision skips suspension lines against pedestrians. */
 const bikeGround=(collider:RAPIER.Collider)=>collider.solverGroups()!==PED_SOLVER_GROUPS;
 function withinBikePhysicsRange(at:WorldPoint,focus:WorldPoint){
@@ -657,6 +659,24 @@ export class WorldBike {
   // One contact sample per axle for drive, braking, steering, weight
   // transfer, lean and sound. Riding level can leave one wheel in the air.
   const tyres=bicycle&&!this.onGhostRoad?{front:this.tyreSupport(1,sources),rear:this.tyreSupport(-1,sources)}:undefined;
+  // Turning out from alongside a kerb, the tyre surface touches the
+  // pavement before the axle is above it. Keep that support while
+  // climbing or gravity pushes the bike back against the vertical face.
+  let sideLift=0;
+  // Coasting into a kerb still rolls the front tyre over its lip.
+  // Restrict stationary starts to pedalling and never lift a parked bike.
+  const rolling=v.x*forward.x+v.z*forward.z>.5;
+  if(tyres&&(this.occupied||this.autopilot)&&Math.abs(this.steer)>.15&&
+     (rolling||this.pedalPressures.accelerate>0&&!this.brake)&&v.y<=.1&&Math.abs(forward.y)<.35){
+   const side=Math.sign(this.steer)/Math.hypot(forward.x,forward.z);
+   for(let index=0;index<BICYCLE_AXLES.length;index++){
+    const axle=BICYCLE_AXLES[index];
+    const edge=this.pavementEdge(at,q,index,-forward.z*side,forward.x*side,true);
+    if(!edge)continue;
+    sideLift=Math.max(sideLift,edge.clearance+.02);
+    tyres[axle]={...edge.normal,groundSpeed:{x:0,y:0,z:0}};
+   }
+  }
   const frontTyre=tyres?.front,rearTyre=tyres?.rear,support=frontTyre??rearTyre;
   // A raised wheel rotates the frame, not the road. Pedalling and braking
   // still change velocity along the contact plane.
@@ -783,8 +803,10 @@ export class WorldBike {
    // CBmx adds its pedal impulse before the wheels. CBike then applies
    // transmission thrust, rolling resistance and side grip at the contacts.
    linear.x+=pedalImpulse*direction.x;linear.y+=pedalImpulse*direction.y;linear.z+=pedalImpulse*direction.z;
-   const motion=this.stepBicycleTyres(dt,q,forward,tyres,linear,yaw,steerAngle,(want-speed)/50,
-    nativeBrake,this.brake||!!input.disabled,player,hasDriver&&accelerate!==0);
+   const motion=this.stepBikeTyres(dt,q,forward,
+    {linear:nativeBikeSpeed(linear),angular:{x:0,y:0,z:Math.fround(yaw/50)}},nativeBikeVector(rotate(q,this.body.localCom())),
+    tyres,{steering:steerAngle,thrust:(want-speed)/50,brake:nativeBrake,handbrake:this.brake||!!input.disabled,
+     player,accelerating:hasDriver&&accelerate!==0});
    Object.assign(linear,browserBikeSpeed(motion.linear));
    yaw=motion.angular.z*50;
    // CBike applies wheelie steering after tyre forces. The rear wheel
@@ -801,11 +823,14 @@ export class WorldBike {
   }else if(!preserveMomentum){
    linear.x=forward.x*want;linear.z=forward.z*want;
   }
-  if(!springContacts&&(!tyres||rearTyre)&&!this.onGhostRoad&&gas>.05&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot)){
+  if(!springContacts&&(!tyres||rearTyre)&&!this.onGhostRoad&&(gas>.05||sideLift>0)&&speed>-.5&&!this.quad&&(this.occupied||this.autopilot)){
    // A successful kerb lift replaces the tyre's contact with the step.
    // The solver can no longer stop that fall. Carrying the downward speed
    // through successive lifts pins a slow bicycle against the kerb.
-   if(this.stepUp(forward,Math.max(0,speed)*dt)&&bicycle)linear.y=Math.max(0,linear.y);
+   if(sideLift>0){
+    this.body.setTranslation({x:at.x,y:at.y+sideLift,z:at.z},true);
+    linear.y=Math.max(0,linear.y);
+   }else if(this.stepUp(forward,Math.max(0,speed)*dt)&&bicycle)linear.y=Math.max(0,linear.y);
   }
   const roll=!this.quad&&!this.wrecked&&(this.occupied||this.autopilot)?uprightRollRate(q,forward):0;
   const angular={x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
@@ -846,9 +871,9 @@ export class WorldBike {
     // Suspension travel alone is not a cornering force.
     beforeTyres=motion.linear;
     // CBike applies both tyre forces to the motion already updated by the springs.
-    const drivenLinear=drivenMotorcycle?this.stepMotorcycleTyres(dt,q,nativeBikeVector(forward),motion,centerOfMass,
-     drivenMotorcycle,steerAngle,thrust,nativeBrake,this.brake||!!input.disabled,burnout&&!this.brake,player):motion.linear;
-    Object.assign(linear,browserBikeSpeed(drivenLinear));
+    if(drivenMotorcycle)motion=this.stepBikeTyres(dt,q,forward,motion,centerOfMass,drivenMotorcycle,
+     {steering:steerAngle,thrust,brake:nativeBrake,handbrake:this.brake||!!input.disabled,burnout:burnout&&!this.brake,player});
+    Object.assign(linear,browserBikeSpeed(motion.linear));
    }
   }
   this.body.setLinvel(linear,!this.onGhostRoad);
@@ -1045,75 +1070,54 @@ export class WorldBike {
   return f(f(f(f(grip*adhesive)*wet)*(this.audio.burst[axle]?f(.4):1))*bias);
  }
 
- /** The sphere contacts support the bicycle vertically. Solve slip at
-  * each wheel in its road plane, keeping balance and pitch with the rider. */
- private stepBicycleTyres(dt:number,q:RAPIER.Rotation,forward:WorldPoint,
-  tyres:{front?:BicycleContact;rear?:BicycleContact},linear:WorldPoint,yaw:number,steering:number,thrust:number,
-  brake:number,handbrake:boolean,player:boolean,accelerating:boolean){
+ /** CBike resolves the front contact first. Its impulse changes the
+  * speed seen by the rear wheel. Only the contact geometry and service
+  * brake allocation differ for the bicycle's sphere supports. */
+ private stepBikeTyres(dt:number,q:RAPIER.Rotation,forward:WorldPoint,motion:MotorcycleMotion,centerOfMass:WorldPoint,
+  frame:BicycleTyres|NonNullable<WorldBike['bikeContactFrame']>,
+  input:{steering:number;thrust:number;brake:number;handbrake:boolean;player:boolean;burnout?:boolean;accelerating?:boolean}){
+  const bicycle=!('ratios' in frame);
   const f=Math.fround,h=this.assets.handling.values,timeStep=f(dt*50);
   const chassis={forward:nativeBikeVector(forward),right:nativeBikeVector(rotate(q,{x:1,y:0,z:0}))};
-  const centerOfMass=nativeBikeVector(rotate(q,this.body.localCom()));
-  const service=f(f(f(brake)*h.brakeDeceleration)*timeStep);
-  let motion:MotorcycleMotion={linear:nativeBikeSpeed(linear),angular:{x:0,y:0,z:f(yaw/50)}};
-  let skidding=false;
+  const service=f(f(f(input.brake)*h.brakeDeceleration)*timeStep)*(bicycle?.5:1);
+  // Carry each wheel's previous state only. Sharing a skid across
+  // axles or vehicles reduces grip for unrelated riders indefinitely.
   for(const axle of [0,1] as const){
-   const rear=axle===1,contact=rear?tyres.rear:tyres.front;
-   if(!contact){this.tyreStates[axle]=0;continue;}
-   const {center,radius}=this.wheelSupports[axle];
-   const normal=nativeBikeVector(contact);
-   // Use the leading front and trailing rear suspension line for the
-   // moment arm. The support sphere sits one radius above the road.
-   const point=nativeBikeVector(rotate(q,{x:0,y:center.z-radius,z:-(center.y+(rear?-.5:.5)*radius)}));
-   const bias=player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
-   const result=stepMotorcycleTyre({
-    ...motorcycleWheelBasis(chassis,normal,rear?0:steering),chassis,motion,point,centerOfMass,
-    relativeSpeed:motorcycleWheelSpeed(motion,point,centerOfMass,contact.groundSpeed),
-    mass:h.mass,turnMass:h.turnMass,rear,gas:f(this.gasPedal),thrust:rear?thrust:0,
-    brake:f((rear&&handbrake?20000:service*.5)*bias),adhesion:this.wheelAdhesion(axle,this.lineMaterials[2*axle],player),
-    tractionLoss:h.tractionLoss,sideGrip:1,timeStep,coastScale:dt*30,bicycle:true,accelerating,
-    previousState:this.tyreStates[axle],skidding,mode:axle,burstRoll:this.audio.burst[axle]?motorcycleBurstRoll:undefined,
-   });
-   motion=result.motion;this.tyreStates[axle]=result.state;skidding=result.skidding;
+   const rear=axle===1,index=axle*2;
+   let point:WorldPoint,normal:WorldPoint,groundSpeed:WorldPoint,material:number;
+   // Both chassis use the leading front and trailing rear suspension line.
+   if(bicycle){
+    const tyre=frame[BICYCLE_AXLES[axle]];
+    if(!tyre){this.tyreStates[axle]=0;continue;}
+    const {center,radius}=this.wheelSupports[axle];
+    point=nativeBikeVector(rotate(q,{x:0,y:center.z-radius,z:-(center.y+(rear?-.5:.5)*radius)}));
+    normal=nativeBikeVector(tyre);groundSpeed=tyre.groundSpeed;material=this.lineMaterials[index];
+   }else{
+    const tyre=this.tyreContacts[axle];
+    if(!tyre)continue;
+    const line=this.suspensionLines[rear?3:0],ratio=Math.min(frame.ratios[index],frame.ratios[index+1]);
+    const z=f(f(line.z-f(ratio*this.suspensionTravel))-f(this.wheelSupports[axle].radius));
+    point=nativeBikeVector(rotate(q,{x:0,y:z,z:-line.y}));
+    ({normal,groundSpeed,material}=tyre);
+   }
+   const burnout=rear&&input.burnout;
+   const brakeBias=input.player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
+   const basis=motorcycleWheelBasis(chassis,normal,rear?0:input.steering);
+   const result=stepMotorcycleTyre({...basis,chassis,motion,point,centerOfMass,
+    relativeSpeed:motorcycleWheelSpeed(motion,point,centerOfMass,groundSpeed),
+    mass:h.mass,turnMass:h.turnMass,rear,gas:f(this.gasPedal),thrust:rear?input.thrust:0,
+    brake:f((rear&&input.handbrake?20000:burnout?0:service)*brakeBias),
+    adhesion:burnout?0:this.wheelAdhesion(axle,material,input.player),
+    tractionLoss:h.tractionLoss,sideGrip:1,timeStep,coastScale:dt*30,bicycle,accelerating:input.accelerating,
+    previousState:this.tyreStates[axle],skidding:false,mode:axle,burstRoll:this.audio.burst[axle]?motorcycleBurstRoll:undefined});
+   motion=result.motion;this.tyreStates[axle]=result.state;
   }
   return motion;
- }
-
- /** The rear tyre samples the motion after the front tyre's impulse, as it does in CBike::ProcessControl. */
- private stepMotorcycleTyres(dt:number,q:RAPIER.Rotation,forward:WorldPoint,motion:MotorcycleMotion,centerOfMass:WorldPoint,
-  frame:NonNullable<WorldBike['bikeContactFrame']>,steering:number,thrust:number,pedalBrake:number,handbrake:boolean,burnout:boolean,player:boolean){
-  if(!this.tyreContacts[0]&&!this.tyreContacts[1])return motion.linear;
-  const f=Math.fround,h=this.assets.handling.values,timeStep=f(dt*50),gas=f(this.gasPedal);
-  const chassis={right:nativeBikeVector(rotate(q,{x:1,y:0,z:0})),forward};
-  const brake=f(f(f(pedalBrake)*h.brakeDeceleration)*timeStep);
-  let skidding=motorcycleSkidding.has(this.sim);
-  for(const axle of [0,1] as const){
-   const tyre=this.tyreContacts[axle];
-   if(!tyre)continue;
-   const rear=axle===1,index=axle*2;
-   const burst=this.audio.burst[axle];
-   const adhesion=rear&&burnout?0:this.wheelAdhesion(axle,tyre.material,player);
-   const brakeBias=player?f(2*(rear?f(1-h.brakeBias):h.brakeBias)):1;
-
-   // The native contact lever uses the leading line at the front and the trailing line at the rear.
-   const line=this.suspensionLines[rear?3:0],ratio=Math.min(frame.ratios[index],frame.ratios[index+1]);
-   const z=f(f(line.z-f(ratio*this.suspensionTravel))-f(this.wheelSupports[axle].radius));
-   const point=nativeBikeVector(rotate(q,{x:0,y:z,z:-line.y}));
-   const basis=motorcycleWheelBasis(chassis,tyre.normal,rear?0:steering);
-   const result=stepMotorcycleTyre({...basis,chassis,motion,point,centerOfMass,
-    relativeSpeed:motorcycleWheelSpeed(motion,point,centerOfMass,tyre.groundSpeed),
-    mass:h.mass,turnMass:h.turnMass,rear,gas,thrust:rear?thrust:0,
-    brake:f((rear&&handbrake?20000:rear&&burnout?0:brake)*brakeBias),
-    adhesion,tractionLoss:h.tractionLoss,sideGrip:1,timeStep,coastScale:dt*30,
-    previousState:this.tyreStates[axle],skidding,mode:axle,burstRoll:burst?motorcycleBurstRoll:undefined});
-   motion=result.motion;this.tyreStates[axle]=result.state;skidding=result.skidding;
-  }
-  if(skidding)motorcycleSkidding.add(this.sim);
-  return motion.linear;
  }
  /** The sphere-supported bicycle controller lifts across low steps, including the collision mesh seam near Market Station. */
  private stepUp(forward:{x:number;y:number;z:number},ahead:number){
   // The road it stands on, straight down from the body (the collision bounds reach below the tyres).
-  const MAX_STEP=.35,p=this.body.translation(),b=this.assets.collision.bounds;
+  const p=this.body.translation(),b=this.assets.collision.bounds;
   const under=this.sim.world.castRayAndGetNormal(new RAPIER.Ray({x:p.x,y:p.y,z:p.z},{x:0,y:-1,z:0}),1.5,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   if(!under||under.normal.y<=.5)return;
   const bottom=p.y-under.timeOfImpact;
@@ -1124,14 +1128,14 @@ export class WorldBike {
   // A face near vertical is a step; a hill's road is not.
   const low=ray(bottom+.05);
   if(!low){
-   if(!this.motorbike)return this.stepOverOpenEdge(fx,fz,MAX_STEP);
+   if(!this.motorbike)return this.stepOverOpenEdge(fx,fz);
    return;
   }
   if(Math.abs(low.normal.y)>.5)return;
   // How high it reaches: the forward ray raised five hundredths at a time until it passes over (a sliver has no top
-  // face to find from above); still blocked at MAX_STEP, it is a wall.
+  // face to find from above); still blocked at MAX_KERB_HEIGHT, it is a wall.
   let lift=0;
-  for(let rise=.1;rise<=MAX_STEP+1e-6;rise+=.05){const r=ray(bottom+rise);if(!r||r.timeOfImpact>low.timeOfImpact+.2){lift=rise;break;}}
+  for(let rise=.1;rise<=MAX_KERB_HEIGHT+1e-6;rise+=.05){const r=ray(bottom+rise);if(!r||r.timeOfImpact>low.timeOfImpact+.2){lift=rise;break;}}
   if(!lift)return;
   // The same face stays in reach across many ticks. Raise the lowest tyre
   // to the step's absolute height once, accounting for any existing gap.
@@ -1144,38 +1148,46 @@ export class WorldBike {
   const target=bottom+lift+.02+clearance;
   // At a ramp lip the rear wheel can be far below the road under the
   // frame. Never use that drop to lift the whole bike over a tall face.
-  if(target<=p.y||target-p.y>MAX_STEP+.02)return;
+  if(target<=p.y||target-p.y>MAX_KERB_HEIGHT+.02)return;
   this.body.setTranslation({x:p.x,y:target,z:p.z},true);
   return true;
  }
  /** Some road meshes have separate road and pavement triangles with no
   * vertical face between them. A tyre sphere can still jam on the edge.
   * Compare the surfaces at each axle and just beyond its leading edge. */
- private stepOverOpenEdge(fx:number,fz:number,maxStep:number){
+ private stepOverOpenEdge(fx:number,fz:number){
   const p=this.body.translation(),q=this.body.rotation();
-  const sample=(x:number,z:number)=>this.sim.world.castRayAndGetNormal(
-   new RAPIER.Ray({x,y:p.y+maxStep,z},{x:0,y:-1,z:0}),1.5,true,
-   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   let lift=0;
-  for(const {center,radius} of this.wheelSupports){
-   const offset=rotate(q,{x:center.x,y:center.z,z:-center.y});
-   const x=p.x+offset.x,z=p.z+offset.z,reach=radius+.06;
-   const top=sample(x+fx*reach,z+fz*reach);
-   if(!top||top.normal.y<=.5)continue;
-   const clearance=maxStep-top.timeOfImpact-offset.y+radius;
-   if(clearance<=.02||clearance>maxStep)continue;
-   const base=sample(x,z);
-   if(!base||base.normal.y<=.5)continue;
-   const rise=base.timeOfImpact-top.timeOfImpact;
-   // A continuous slope can have the same rise. Only bridge a jump
-   // beyond what either surface's grade accounts for.
-   const grade=(n:typeof top.normal)=>-(fx*n.x+fz*n.z)/n.y;
-   if(rise>maxStep||rise<=.05+reach*Math.max(0,grade(base.normal),grade(top.normal)))continue;
-   lift=Math.max(lift,clearance+.02);
+  for(let i=0;i<this.wheelSupports.length;i++){
+   const edge=this.pavementEdge(p,q,i,fx,fz,false);
+   if(edge)lift=Math.max(lift,edge.clearance+.02);
   }
   if(!lift)return;
   this.body.setTranslation({x:p.x,y:p.y+lift,z:p.z},true);
   return true;
+ }
+ private pavementEdge(p:WorldPoint,q:RAPIER.Rotation,index:number,fx:number,fz:number,sideways:boolean){
+  const sample=(x:number,z:number)=>this.sim.world.castRayAndGetNormal(
+   new RAPIER.Ray({x,y:p.y+MAX_KERB_HEIGHT,z},{x:0,y:-1,z:0}),1.5,true,
+   RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+  const {center,radius}=this.wheelSupports[index];
+  const offset=rotate(q,{x:center.x,y:center.z,z:-center.y});
+  const x=p.x+offset.x,z=p.z+offset.z,reach=sideways?radius:radius+.06;
+  const top=sample(x+fx*reach,z+fz*reach);
+  if(!top||top.normal.y<=.5)return;
+  const clearance=MAX_KERB_HEIGHT-top.timeOfImpact-offset.y+radius;
+  // The raised frame sits 2 cm above the higher wheel contact. Allow
+  // the lower contact another 4 cm of travel across a sloping edge.
+  // Only the part above the 2 cm gap can lift the frame.
+  if(clearance<=(sideways?-.06:.02)||clearance>MAX_KERB_HEIGHT)return;
+  const base=sample(x,z);
+  if(!base||base.normal.y<=.5)return;
+  const rise=base.timeOfImpact-top.timeOfImpact;
+  // A continuous slope can have the same rise. Only bridge a jump
+  // beyond what either surface's grade accounts for.
+  const grade=(n:typeof top.normal)=>-(fx*n.x+fz*n.z)/n.y;
+  if(rise>MAX_KERB_HEIGHT||rise<=.05+reach*Math.max(0,grade(base.normal),grade(top.normal)))return;
+  return {clearance,normal:{x:top.normal.x,y:top.normal.y,z:top.normal.z}};
  }
  /** Whether the ground is under the bike (a short ray down from the body), `along` units ahead of its centre. */
  /** CBike::ProcessControl's fake physics (iOS 0x100451b3c, its limits at 0x100595eb0), as CAutomobile's: a bike that is

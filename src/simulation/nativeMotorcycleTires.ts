@@ -57,8 +57,8 @@ export function motorcycleWheelSpeed(motion:MotorcycleMotion,point:Vec3,center:V
 /** CVehicle::ProcessBikeWheel, 0x100477a78–0x100477cf8. Both contacts
  * share the same brake, coasting and traction rules. The caller supplies
  * the lateral slip impulse and the time-scaled adhesion limit. */
-export function bikeWheelForces(input:Pick<MotorcycleTyreInput,'gas'|'brake'|'thrust'|'tractionLoss'|'mass'|'sideGrip'|'coastScale'> &
- {bicycle?:boolean;accelerating?:boolean},forwardSpeed:number,side:number,limit:number,skidding:boolean){
+export function bikeWheelForces(input:Pick<MotorcycleTyreInput,'gas'|'brake'|'thrust'|'tractionLoss'|'mass'|'sideGrip'|'coastScale'|'bicycle'|'accelerating'>,
+ forwardSpeed:number,side:number,limit:number,skidding:boolean){
  const driving=!input.brake&&input.thrust!==0,sideGripScale=input.sideGrip;
  let forward=0,state:MotorcycleTyreState=0;
  let coasting=false;
