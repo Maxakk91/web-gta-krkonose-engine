@@ -7,10 +7,11 @@ import { startNewGame } from './start-game.mjs';
 import { touchRideInput } from './touch-ride-input.mjs';
 
 const landing = process.argv[3] === '--landing';
+const pedal = process.argv[3] === '--pedal';
 const port = Number(process.argv[2]),
-  trials = landing ? 3 : Number(process.argv[3] ?? 8);
+  trials = landing ? 3 : Number(process.argv[pedal ? 4 : 3] ?? 8);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(trials) || trials < 1)
-  throw Error('Expected port [trials | --landing]');
+  throw Error('Expected port [trials | --pedal [trials] | --landing]');
 const { endStoryMission } = await withSources((load) => load('/tests/browser/freeRoam.ts'));
 const browser = await chromium.launch(
   process.env.PW_CHROMIUM_EXECUTABLE
@@ -27,11 +28,12 @@ try {
     });
     try {
       const omit = landing ? [null, 0, 15][i] : null;
-      const dir = 'artifacts/gameplay-audit/bowl-hops/' + (landing ? 'landing-' + (omit ?? 'both') : i);
+      const trial = landing ? 'landing-' + (omit ?? 'both') : pedal ? 'pedal-' + i : i;
+      const dir = 'artifacts/gameplay-audit/bowl-hops/' + trial;
       mkdirSync(dir, { recursive: true });
       await stage(page);
       if (landing) await replayLanding(page, dir, omit);
-      else await ride(page, dir, 1909 + (i % 4));
+      else await ride(page, dir, pedal ? null : 1909 + (i % 4));
     } finally {
       await page.close();
     }
@@ -78,7 +80,12 @@ async function ride(page, dir, takeoff) {
       b = g.fleet().occupiedBike,
       orig = b.beforeStep,
       rows = (window.bankRows = []);
-    let launch;
+    let launch, drive;
+    const contact = b.rearPedalContact;
+    b.rearPedalContact = function (...args) {
+      drive = contact.apply(this, args);
+      return drive;
+    };
     const hop = b.launchBunnyHop;
     b.launchBunnyHop = function (charge) {
       const wheels = b.wheelContacts(),
@@ -93,9 +100,11 @@ async function ride(page, dir, takeoff) {
         v = b.body.linvel(),
         av = b.body.angvel(),
         q = b.body.rotation();
+      drive = undefined;
       const r = orig.apply(this, args);
       rows.push({
         launch,
+        drive,
         axles: b.wheelContacts(),
         p,
         v,
@@ -133,16 +142,16 @@ async function ride(page, dir, takeoff) {
   await press('KeyS');
   await wait(3700);
   const floor = await position();
-  // Hold Gas, charge a hop approaching the lip, then let go.
+  // The pedal-only comparison holds Gas through the same approach.
   await press('KeyW');
-  const reach = async (x) =>
-    page.waitForFunction((x) => window.__game.fleet().occupiedBike.body.translation().x >= x, x, {
+  if (takeoff !== null) {
+    await page.waitForFunction((x) => window.__game.fleet().occupiedBike.body.translation().x >= x, takeoff, {
       timeout: 4000,
     });
-  await reach(takeoff);
-  await press('KeyW', 'ControlLeft');
-  await wait(340);
-  await press('KeyW');
+    await press('KeyW', 'ControlLeft');
+    await wait(340);
+    await press('KeyW');
+  }
   const exit = await page.evaluate(async () => {
     const g = window.__game,
       start = g.gameTimeMs(),
@@ -159,9 +168,11 @@ async function ride(page, dir, takeoff) {
   await press();
   writeFileSync(dir + '/data.json', JSON.stringify(rows));
   const launch = rows.find((row) => row.launch)?.launch;
-  if (!launch) throw Error('Hop callback never ran');
-  const { v, after } = launch;
-  const impulse = Math.hypot(after.x - v.x, after.y - v.y, after.z - v.z);
+  if (!launch && takeoff !== null) throw Error('Hop callback never ran');
+  if (launch && takeoff === null) throw Error('Unexpected hop during pedal-only approach');
+  const impulse = launch
+    ? Math.hypot(launch.after.x - launch.v.x, launch.after.y - launch.v.y, launch.after.z - launch.v.z)
+    : 0;
   const cleared = exit.at.x > 1921 && exit.at.y > 12.8 && exit.mounted && !exit.airborne;
   const summary = { takeoff, bank, floor, launch, impulse, exit, cleared };
   writeFileSync(dir + '/result.json', JSON.stringify(summary, null, 2));
@@ -180,7 +191,7 @@ async function replayLanding(page, dir, omit) {
       body = b.body,
       rows = [];
     const sources = g.terrainForProfiling()?.sources;
-    if (body.numColliders() !== 16 || !b.wheelColliders.has(body.collider(15).handle))
+    if (body.numColliders() !== 16 || !b.isTyreCollider(body.collider(15).handle))
       throw Error('Unexpected BMX shapes');
     b.beforeStep = function (dt, input, ...rest) {
       if (!rows.length) {
@@ -202,7 +213,7 @@ async function replayLanding(page, dir, omit) {
             for (let j = 0; j < m.numContacts(); j++) {
               hits.push({
                 i,
-                wheel: b.wheelColliders.has(c.handle),
+                wheel: b.isTyreCollider(c.handle),
                 model: sources?.get(other.handle)?.modelName,
                 normal: m.normal(),
                 distance: m.contactDist(j),

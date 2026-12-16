@@ -91,10 +91,13 @@ const SIDE_STAND_LEAN=.2617994,SIDE_STAND_KEEP=.97,SIDE_STAND_ROLL=.35,SIDE_STAN
 const SIDE_STAND_SPEED=5;
 const BIKE_PHYSICS_RADIUS=250;
 const MAX_KERB_HEIGHT=.35;
+// Minimum upward component for a rigid tyre to bear weight. Vertical
+// sides are obstacles. Allow 2 mm of separation at a solver contact.
+const BANK_SUPPORT_Y=.35,TYRE_CONTACT_MARGIN=.002;
 const BICYCLE_AXLES=['front','rear'] as const;
 type WorldPoint={x:number;y:number;z:number};
 type RoadMaterials=Pick<Awaited<ReturnType<typeof loadWorldRoadMaterials>>,'records'|'rows'>;
-type BicycleContact=WorldPoint&{groundSpeed:WorldPoint};
+type BicycleContact=WorldPoint&{groundSpeed:WorldPoint;driveContact?:boolean};
 type BicycleTyres={front?:BicycleContact;rear?:BicycleContact};
 type MotorcycleContact=BikeSuspensionContact&{material:number};
 const MOTORCYCLE_WHEEL_STATES=['normal','spinning','skidding','fixed'] as const;
@@ -356,8 +359,11 @@ export class WorldBike extends DrivableVehicle {
  private parkedBeforeStep=false;
  private stepVelocity?:{x:number;y:number;z:number};
  /** The wheel support spheres used by the bicycle and quad adapters. */
- private readonly wheelColliders=new Set<number>();
- isTyreCollider(handle:number){return this.wheelColliders.has(handle);}
+ private readonly solidWheels:RAPIER.Collider[]=[];
+ isTyreCollider(handle:number){
+  for(const wheel of this.solidWheels)if(wheel.handle===handle)return true;
+  return false;
+ }
  private readonly wheelSupports:ReturnType<typeof bikeWheelSupports>;
  private readonly suspensionLines:readonly {x:number;y:number;z:number;length:number}[];
  private readonly suspensionTravel:number;
@@ -376,7 +382,7 @@ export class WorldBike extends DrivableVehicle {
   const light=this.collisionLighting;
   return nativeWheelContactBrightness(light[0],light[1],light[2],light[3],night);
  }
- private readonly rearPedalRays?:ReturnType<typeof bikeWheelSuspensionRays>;
+ private readonly bicycleRays:readonly ReturnType<typeof bikeWheelSuspensionRays>[];
  private stepTurn?:{x:number;y:number;z:number};
  /** OBJECT.DAT props the bike can damage and uproot (CPhysical::ApplyCollision's static-object branch, triple
   * damage for the motorcycle subtype only). */
@@ -417,13 +423,12 @@ export class WorldBike extends DrivableVehicle {
    return [{x,y:forward,z,length},{x,y:backward,z,length}];
   }):[];
   if(this.suspensionLines.length||!this.motorbike)this.bikeAirResistance=nativeCarAirResistance(assets.handling.values.dragMultiplier);
-  const rearWheel=this.wheelSupports.at(-1);
-  if(!this.motorbike&&assets.wheelFrames.rear.length&&rearWheel){
-   this.rearPedalRays=bikeWheelSuspensionRays(rearWheel,suspensionUpperLimit,suspensionLowerLimit);
-  }
+  this.bicycleRays=this.motorbike?[]:this.wheelSupports.map(w=>bikeWheelSuspensionRays(w,suspensionUpperLimit,suspensionLowerLimit));
   this.roadClearance=-bikeSupportBottom(this.wheelSupports,assets.collision.bounds.min[2]);
-  if(!this.suspensionLines.length)for(const w of this.wheelSupports)
-   this.wheelColliders.add(sim.world.createCollider(RAPIER.ColliderDesc.ball(w.radius).setTranslation(w.center.x,w.center.z,-w.center.y).setDensity(0).setFriction(0).setRestitution(.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),this.body).handle);
+  if(!this.suspensionLines.length)for(const w of this.wheelSupports){
+   const wheel=sim.world.createCollider(RAPIER.ColliderDesc.ball(w.radius).setTranslation(w.center.x,w.center.z,-w.center.y).setDensity(0).setFriction(0).setRestitution(.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),this.body);
+   this.solidWheels.push(wheel);
+  }
   // A car's solver group: peds are kinematic capsules that would stop the bike dead, so, as for cars, the ped strike
   // pass (CPhysical::ApplyCollision between the two) settles a bike meeting a ped instead of the solver.
   for(let i=0;i<this.body.numColliders();i++){const c=this.body.collider(i);configureVehicleCollider(c);}
@@ -789,7 +794,7 @@ export class WorldBike extends DrivableVehicle {
   // CBmx::ProcessAI applies its extra pedal impulse before CBike resolves
   // each wheel. A held handbrake acts on that impulse too.
   let pedalImpulse=0;
-  if(rearTyre&&hasDriver&&!poseBlocksPower&&this.pedalCoefficient>5&&this.rearPedalContact(at,q)){
+  if(rearTyre&&hasDriver&&!poseBlocksPower&&this.pedalCoefficient>5&&this.rearPedalContact(at,q,rearTyre)){
    const power=playerPedalling?(WorldBike.playerPedalPower?.()??bmxPlayerPedalPower(0,100,0,0)):this.useCarCheats?1.25:1;
    const delta=bmxPedalVelocityDelta({x:direction.x,y:-direction.z,z:direction.y},{x:v.x/50,y:-v.z/50,z:v.y/50},this.assets.handling.maxFlatVelocity,h.mass,dt*50,power);
    pedalImpulse=(delta.x*direction.x-delta.y*direction.z+delta.z*direction.y)*50;
@@ -1291,7 +1296,7 @@ export class WorldBike extends DrivableVehicle {
  }
  /** Sample the actual wheel supports at the current pose, including on slopes. */
  private tyreOnGround(along=0){return !!this.tyreSupport(along);}
- private tyreSupport(along=0,sources?:ReadonlyMap<number,InstalledCollisionSource>){
+ private tyreSupport(along=0,sources?:ReadonlyMap<number,InstalledCollisionSource>):BicycleContact|undefined{
   // The wheels from the body's own pose: a collider's world place lags a body just set down until the next step.
   const p=this.body.translation(),q=this.body.rotation();
   // A vertical ray misses even a resting wheel on a steep bank. Trace
@@ -1308,7 +1313,16 @@ export class WorldBike extends DrivableVehicle {
    // is on the ground too.
    const {center,radius:r}=wheel,o=rotate(q,{x:center.x,y:center.z,z:-center.y}),t={x:p.x+o.x,y:p.y+o.y,z:p.z+o.z};
    const start={x:t.x-down.x*r,y:t.y-down.y*r,z:t.z-down.z*r};
-   const hit=this.sim.world.castRayAndGetNormal(new RAPIER.Ray(start,down),2*r+.15,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
+   let ray=new RAPIER.Ray(start,down);
+   let hit=this.sim.world.castRayAndGetNormal(ray,2*r+.15,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
+   // At a crest either suspension line can bear weight
+   // while the axle is still over open air. Keep the actual hit for
+   // drive, material, ground velocity and the hop contact timer.
+   let driveContact=false;
+   if(this.bicycleRays[i]&&up.y>.35&&(!hit||hit.normal.y<=0)){
+    const load=this.bicycleSuspensionHit(i,p,q)??this.bankContact(i,t,r);
+    if(load){ray=load.ray;hit=load.hit;driveContact=true;}
+   }
    if(hit&&hit.normal.y>0){
     if(sources){
      const source=sources.get(hit.collider.handle)?.source;
@@ -1317,11 +1331,8 @@ export class WorldBike extends DrivableVehicle {
      if(surface)this.collisionLighting[i*2]=this.collisionLighting[i*2+1]=surface.light;
     }
     const ground=hit.collider.parent();
-    const offset=hit.timeOfImpact-r;
-    const groundSpeed=ground&&!ground.isFixed()?nativeBikeSpeed(ground.velocityAtPoint({
-     x:t.x+down.x*offset,y:t.y+down.y*offset,z:t.z+down.z*offset,
-    })):{x:0,y:0,z:0};
-    return {x:hit.normal.x,y:hit.normal.y,z:hit.normal.z,groundSpeed};
+    const groundSpeed=ground&&!ground.isFixed()?nativeBikeSpeed(ground.velocityAtPoint(ray.pointAt(hit.timeOfImpact))):{x:0,y:0,z:0};
+    return {x:hit.normal.x,y:hit.normal.y,z:hit.normal.z,groundSpeed,driveContact};
    }
   }
   return undefined;
@@ -1335,17 +1346,57 @@ export class WorldBike extends DrivableVehicle {
   const hit=this.sim.world.castRay(new RAPIER.Ray({x:p.x+f.x*along,y:p.y+.2+f.y*along,z:p.z+f.z*along},{x:0,y:-1,z:0}),1.4,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
   return !!hit;
  }
- /** Either of the rear suspension lines can transmit the burst. */
- private rearPedalContact(position:RAPIER.Vector,rotation:RAPIER.Rotation){
-  const rays=this.rearPedalRays;if(!rays)return false;
+ /** The two native suspension lines straddle the centre of each wheel. */
+ private bicycleSuspensionHit(index:number,position:RAPIER.Vector,rotation:RAPIER.Rotation){
+  const rays=this.bicycleRays[index];if(!rays)return;
   const down=rotate(rotation,{x:0,y:-1,z:0});
   const touches=(y:number)=>{
    const offset=rotate(rotation,{x:rays.x,y:rays.z,z:-y});
-   const hit=this.sim.world.castRay(new RAPIER.Ray({x:position.x+offset.x,y:position.y+offset.y,z:position.z+offset.z},down),rays.length,true,
+   const ray=new RAPIER.Ray({x:position.x+offset.x,y:position.y+offset.y,z:position.z+offset.z},down);
+   const hit=this.sim.world.castRayAndGetNormal(ray,rays.length,true,
     RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
-   return hit!==null&&hit.timeOfImpact<rays.length;
+   if(hit&&hit.timeOfImpact<rays.length&&hit.normal.y>0)return {ray,hit};
   };
-  return touches(rays.forward)||touches(rays.backward);
+  return touches(rays.forward)??touches(rays.backward);
+ }
+ private rearPedalContact(position:RAPIER.Vector,rotation:RAPIER.Rotation,support:BicycleContact){
+  if(support.driveContact||this.bicycleSuspensionHit(this.wheelSupports.length-1,position,rotation))return true;
+  // Unlike the line suspension, the rigid wheel holds the axle one
+  // radius from a bank even across the slope. Both vertical distances
+  // can exceed full travel. Confirm contact along the ground normal,
+  // without extending either suspension line across a gap or a wall.
+  if(support.y<=BANK_SUPPORT_Y)return false;
+  const wheel=this.wheelSupports.at(-1);if(!wheel)return false;
+  const {center,radius}=wheel;
+  const offset=rotate(rotation,{x:center.x,y:center.z,z:-center.y});
+  const axle={x:position.x+offset.x,y:position.y+offset.y,z:position.z+offset.z};
+  return !!this.tyreBankHit(axle,radius,support);
+ }
+ /** A wheel can rest across the slope outside both suspension lines.
+  * Use the solver only to find a direction. Its contacts can be from
+  * the previous pose, so check the distance again at the current axle. */
+ private bankContact(index:number,axle:WorldPoint,radius:number){
+  const wheel=this.solidWheels[index],world=this.sim.world;
+  let normal:WorldPoint|undefined;
+  // Before the first integration there are no wheel pairs to reuse.
+  if(!this.stepPairsRead&&!this.stepTurn&&!this.occupied)return;
+  for(const [part,other] of this.contactPairs()){
+   if(part.handle!==wheel.handle||!other.isValid()||other.isSensor()||!bikeGround(other))continue;
+   world.contactPair(wheel,other,(m,flipped)=>{
+    const n=m.normal(),sign=flipped?1:-1;
+    if(n.y*sign<=(normal?.y??BANK_SUPPORT_Y))return;
+    for(let i=0;i<m.numContacts();i++)if(m.contactDist(i)<=TYRE_CONTACT_MARGIN){
+     normal={x:n.x*sign,y:n.y*sign,z:n.z*sign};break;
+    }
+   });
+  }
+  return normal&&this.tyreBankHit(axle,radius,normal);
+ }
+ private tyreBankHit(axle:WorldPoint,radius:number,support:WorldPoint){
+  const ray=new RAPIER.Ray(axle,{x:-support.x,y:-support.y,z:-support.z});
+  const hit=this.sim.world.castRayAndGetNormal(ray,radius+TYRE_CONTACT_MARGIN,true,
+   RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,VEHICLE_COLLISION_GROUPS,this.sim.playerCollider,this.body,bikeGround);
+  if(hit&&hit.normal.y>BANK_SUPPORT_Y)return {ray,hit};
  }
  assertTerrainSupport(handles:Iterable<number>){
   return assertNativeVehicleTerrainSupport(this.sim.world,handles,this.body,
@@ -1353,6 +1404,9 @@ export class WorldBike extends DrivableVehicle {
  }
  /** Pin the embarked player to the bike; knock-offs eject through the reversed force formula. */
  afterStep(){
+  // Wheel roll, prop damage and the following control step share the
+  // contacts from this integration. Invalidate before any wheel query.
+  this.stepPairsRead=false;
   // A parked bike can be struck after controls have been skipped. Only
   // skip contact scans and wheel animation if it stayed asleep.
   const active=this.body.isEnabled()&&!(this.parkedBeforeStep&&this.body.isSleeping());
@@ -1381,8 +1435,6 @@ export class WorldBike extends DrivableVehicle {
     }
    }
   }
-  // A new step: its pairs are read when first asked for (a resting bike with no step speed has no props pass).
-  this.stepPairsRead=false;
   let impactOverrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined;
   if(active){
    const props=!!this.propFor&&!!this.stepVelocity&&!!this.stepTurn&&!this.wrecked;
@@ -1464,7 +1516,7 @@ export class WorldBike extends DrivableVehicle {
     if(!m.numContacts())return;
     const n=m.normal(),sign=flipped?1:-1,up=n.y*sign;
     const target=other.parent();
-    if(!this.wheelColliders.has(wheel.handle)||target&&!target.isFixed()||other.shapeType()!==RAPIER.ShapeType.TriMesh||up<.8){
+    if(!this.isTyreCollider(wheel.handle)||target&&!target.isFixed()||other.shapeType()!==RAPIER.ShapeType.TriMesh||up<.8){
      obstacle=true;return;
     }
     if(up>.999){
@@ -1534,7 +1586,7 @@ export class WorldBike extends DrivableVehicle {
    if((other as {removed?:boolean}).removed||other.isSensor()||other.handle===this.sim.playerCollider.handle)continue;
    const target=other.parent(),owner=target?.handle;
    if(owner===this.body.handle)continue;
-   const wheel=this.wheelColliders.has(collider.handle);
+   const wheel=this.isTyreCollider(collider.handle);
    const replacement=owner===undefined?undefined:impactOverrides?.get(owner);
    if(replacement!==undefined){
     // A smashed object left no damage record. An uprooted one exchanged
