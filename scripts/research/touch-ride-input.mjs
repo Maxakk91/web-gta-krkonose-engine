@@ -7,6 +7,7 @@ export async function touchRideInput(page, dir) {
   const tap = (name) => button(name).tap({ timeout: 8000 });
   const labels = {
     KeyW: 'Gas',
+    ControlLeft: 'Bunny hop',
     KeyS: 'Brake',
     Space: 'H-brake',
     ArrowLeft: 'Steer left',
