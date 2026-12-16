@@ -32,10 +32,11 @@ npm run dev -- --port 5392 --strictPort
 ```
 
 ```sh
-node scripts/research/first-load.mjs http://127.0.0.1:5394/web-gta/
-node scripts/research/first-load.mjs http://127.0.0.1:5392/ --local
+node scripts/research/first-load.mjs http://127.0.0.1:5394/web-gta/ --compare http://127.0.0.1:5392/
 npx playwright test tests/browser/new-game.spec.ts --workers=1
 npx playwright test tests/browser/safehouse-save-flow.spec.ts -g 'eighth slot'
 ```
+
+The comparison opens each site in a fresh browser profile. It checks the initial menu, the expanded campaign menu, the [first steering choice](vehicle-choice.md), the save slots, map controls after rotation and the loaded slot. A difference in a recorded label, enabled state or button rectangle fails the command.
 
 The Playwright server explicitly enables a development shortcut for existing simulation fixtures. The campaign tests bypass that shortcut with ?campaign. Four historical probes that require automatic saves opt in with ?direct-play. Use an isolated browser profile for these fixtures. They share the development origin's storage.

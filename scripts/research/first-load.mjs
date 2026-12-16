@@ -5,9 +5,28 @@ import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 const url=new URL(process.argv[2]??'http://127.0.0.1:5394/web-gta/');
 const local=process.argv.includes('--local');
-const browser=await chromium.launch(process.env.PW_CHROMIUM_EXECUTABLE
+const compare=process.argv.indexOf('--compare');
+if(compare!==-1){
+ assert.ok(!local&&process.argv[compare+1],'Use first-load.mjs PREVIEW_URL --compare DEV_URL');
+ const dev=new URL(process.argv[compare+1]);
+ const published=await firstLoad(url,false);
+ assert.deepEqual(await firstLoad(dev,true),published);
+ console.log('Matched',Object.keys(published).length,'menu and load records');
+}else await firstLoad(url,local);
+
+async function firstLoad(url,local){
+ const browser=await chromium.launch(process.env.PW_CHROMIUM_EXECUTABLE
   ? {executablePath:process.env.PW_CHROMIUM_EXECUTABLE} : {channel:'chrome'});
-try{
+ try{return await checkSession(browser,url,local);}
+ finally{await browser.close();}
+}
+
+async function checkSession(browser,url,local){
+ const records={};
+ function recordMenu(key,value){
+  records[key]=value;
+  console.log(key,JSON.stringify(value));
+ }
  const context=await browser.newContext({viewport:{width:667,height:375},hasTouch:true,isMobile:true});
  // The normal browser suite deliberately disables shell registration.
  await context.addInitScript(()=>{
@@ -40,13 +59,17 @@ try{
   if(visit==='first')await page.screenshot({path:dir+'/start.png'});
  }
  const origin=await page.evaluate(()=>performance.timeOrigin);
- await page.locator('#play').tap();
- assert.ok(await page.locator('#campaign-load').isDisabled());
  const buttonsIn=selector=>page.locator(selector+' button:visible').evaluateAll(buttons=>buttons.map(button=>{
   const {x,y,width,height}=button.getBoundingClientRect();
   return [button.getAttribute('aria-label')??button.textContent,button.disabled,x,y,width,height];
  }));
- console.log('menu',JSON.stringify(await buttonsIn('#game-menu')));
+ recordMenu('menu-start',await buttonsIn('#game-menu'));
+ await page.locator('#play').tap();
+ assert.ok(await page.locator('#campaign-load').isDisabled());
+ const menu=await buttonsIn('#game-menu');
+ assert.deepEqual(menu.filter(([name])=>name==='New Game'||name==='Load Game').map(row=>row.slice(0,2)),
+  [['New Game',false],['Load Game',true]]);
+ recordMenu('menu',menu);
  await page.screenshot({path:dir+'/campaign.png'});
  await page.locator('#campaign-new').tap();
  await page.getByRole('button',{name:'Start new game',exact:true}).tap();
@@ -95,8 +118,11 @@ try{
  await button('Gas').waitFor({state:'visible',timeout:5000});
  const options=await buttonsIn('.touch-controls [role="dialog"]');
  assert.deepEqual(options.map(row=>row[0]),['Stick','Arrows','Tilt']);
- console.log('menu-bike',JSON.stringify({art,options}));
+ recordMenu('menu-bike',{art,options});
  await page.screenshot({path:dir+'/first-steering.png'});
+ await button('Arrows').tap();
+ await steering.waitFor({state:'hidden',timeout:5000});
+ for(const name of ['Steer left','Steer right','Gas'])await button(name).waitFor({state:'visible',timeout:5000});
  // Check slot selection on the built site too. This context is isolated
  // from the user's saves, and the first slot is intentionally empty.
  const slot='web-gta.progress.v1.slot4';
@@ -108,7 +134,7 @@ try{
  const slots=await buttonsIn('dialog[open]');
  assert.equal(slots.length,9);
  assert.deepEqual(slots.filter(row=>!row[1]).map(row=>row[0]),['Slot 4 Saved game','Back']);
- console.log('menu-load',JSON.stringify(slots));
+ recordMenu('menu-load',slots);
  await page.getByRole('button',{name:'Slot 4 Saved game'}).tap();
  await Promise.all([
   page.waitForEvent('domcontentloaded'),
@@ -126,7 +152,7 @@ try{
  assert.equal(await page.locator('.map-aircraft,.map-fly').count(),0);
  const mapButtons=await buttonsIn('.world-map-panel');
  assert.equal(mapButtons.length,2);
- console.log('menu-map',JSON.stringify(mapButtons));
+ recordMenu('menu-map',mapButtons);
  await page.screenshot({path:dir+'/map.png'});
  const alpha=await page.locator('.map-close').evaluate(button=>{
   let opacity=1;
@@ -140,11 +166,12 @@ try{
   const buttons=await buttonsIn('.world-map-panel');
   assert.equal(buttons.length,2,'Map closed on rotation to '+width);
   assert.ok(buttons.every(([,disabled,x,y,w,h])=>!disabled&&x>=0&&y>=0&&x+w<=width&&y+h<=height&&h>=44));
-  console.log('menu-map-'+width,JSON.stringify(buttons));
+  recordMenu('menu-map-'+width,buttons);
   await page.screenshot({path:dir+'/map-'+width+'.png'});
  }
  await page.locator('.map-close').tap();
  await page.locator('.world-map-panel').waitFor({state:'hidden'});
- console.log('loaded',JSON.stringify({slot:4,errors}));
- if(errors.length)process.exitCode=1;
-}finally{await browser.close();}
+ recordMenu('loaded',{slot:4,errors});
+ assert.deepEqual(errors,[]);
+ return records;
+}
