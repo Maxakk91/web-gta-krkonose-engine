@@ -1,5 +1,7 @@
 # Command review
 
+[Restaurant speech](restaurant-speech.md) updates the baseline SET_CHAR_SAY_CONTEXT and SET_CHAR_SAY_CONTEXT_IMPORTANT rows. Scripted reactions with matching voice banks are now supported. Conversational lines remain incomplete.
+
 [Door camera and vehicle checks](doors-and-vehicles.md) cover the house exit, V02 and V03, and collision queries immediately after a vehicle moves.
 
 [Territory and checkpoint checks](territory-checkpoints.md) cover the opening radar, mission cleanup and saves through Reuniting the Families.

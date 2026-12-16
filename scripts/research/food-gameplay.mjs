@@ -58,6 +58,13 @@ try {
     window.foodHours = b.stats.player.hunger;
     const buy = b.shopping.buy;
     window.sales = [];
+    window.foodSpeech = [];
+    const world = g.missionForProfiling().runtime.world, say = world.pedSayContext;
+    world.pedSayContext = function(handle, phrase) {
+      const result = say.call(this, handle, phrase);
+      window.foodSpeech.push({ms:g.gameTimeMs(),handle,phrase,result});
+      return result;
+    };
     b.shopping.buy = function (s, key) {
       const price = this.price(key);
       buy.call(this, s, key);
@@ -82,6 +89,8 @@ try {
         total: stats.get(62),
         hours: window.foodHours?.hoursDidntEat,
         count: m.runtime.globals.getInt32(2696, true),
+        speech: window.foodSpeech.slice(),
+        cries: g.state().audio.native?.painCries,
         offsets: m.runtime.active
           .filter((a) => ['VENDING', 'JFUD'].includes(a.thread.name))
           .map((a) => [a.thread.name, a.thread.ip - a.thread.base]),
