@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[Population timing and the first bicycle](population-clock.md) covers pedestrians disappearing during a map pause, repeated updates at high refresh rates, missed updates at low rates and parked cars during the opening film.
+
 [Braking and the house tutorial](pedals-and-door.md) follows the first ride from overlapping Gas and Brake inputs through the return to player control at the save point. It also covers a failed ride and a separate test for backing away from a fence.
 
 [Pausing during the opening ride](pausing.md) covers an unintended BMX dismount on keyboard and controller, 100 ms of play on unloaded terrain and the rooftop test that sampled the landing too early.
@@ -34,7 +36,7 @@ The production build passed. The latest Vitest run reported 20,065 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `1c527417` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,351 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 97 earlier files with changed measurements. A dash means no value. The scan counts 17,174 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `bead0f14` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,366 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 97 earlier files with changed measurements. A dash means no value. The scan counts 17,176 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

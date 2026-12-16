@@ -38,7 +38,7 @@ src/input/TouchControls.ts	903	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11331	AST	2392	11	976-987,1218,2892,4670-4672,5250,5923,6567,7739,9201,9231,10877
+src/main.ts	11340	AST	2393	11	976-987,1218,2891,4669-4671,5249,5928,6576,7748,9210,9240,10886
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
@@ -69,7 +69,7 @@ src/simulation/VehiclePool.ts	54	AST	8	0	-
 src/simulation/WorldBike.ts	1638	AST	149	6	80,203,293-295,342-344,346-348,467-471
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2076	AST	216	5	85,201-203,338-339,764-768,1026
-src/simulation/WorldFleet.ts	1580	AST	277	1	1007
+src/simulation/WorldFleet.ts	1586	AST	278	1	1007
 src/simulation/WorldPedestrians.ts	8148	AST	835	25	457-458,570-572,590,595-596,611,642,662,887-888,895-896,1005-1006,1029,1541,1553,1782-1784,1805-1810,1838,3210-3213,3299-3304,4098-4104,5272,5422-5429,5749-5750,6557,7353,7958-7961
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
 src/simulation/WorldPlane.ts	906	AST	137	2	605-607,702-705

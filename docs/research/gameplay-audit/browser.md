@@ -97,6 +97,8 @@ Two [respray arrivals](../../../tests/browser/sweet4-respray.spec.ts#L13) failed
 
 ### B16 · Grove Street population test waits during the opening
 
+**Rechecked December 16.** The [Grove Street test](../../../tests/browser/street-life.spec.ts) now enters free roam and moves to the street before looking for civilians. It passed twice alongside the isolated pedestrian test, which also needed a vehicle value for the new scanner. See [population timing](population-clock.md). The following describes the original sweep.
+
 [The test](../../../tests/browser/street-life.spec.ts#L62) launches the story, then waits 45 seconds for at least three pedestrians. Both attempts reported zero. Neither reached the pause check. A temporary copy that called [endStoryMission](../../../tests/browser/freeRoam.ts#L5) immediately after clicking Explore passed in 5.4 seconds, including the pause and resume checks. This changes the starting scenario. Use explicit free roam to test normal civilian activity and keep a separate assertion for [INTRO population](opening.md).
 
 The other three population failures in the quiet project, [passengers](../../../tests/browser/passengers.spec.ts#L3) and both [recruitment cases](../../../tests/browser/recruit.spec.ts#L4), also failed in a standalone run with one worker. The temporary zone controls in B02 passed all three.
