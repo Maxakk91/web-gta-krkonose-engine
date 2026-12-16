@@ -8,6 +8,7 @@
 // --incidents records bicycle exits, damage to nearby and distant cars and changes to the wanted level.
 // --pass-traffic compares early steering around oncoming and stopped cars with the usual fixed route.
 // --crossings adds a brake check for moving cross traffic to --pass-traffic.
+// --arrive-late brakes on the final straight until the marked rider stops inside the midpoint.
 // --regroup brakes for a trailing companion before leaving radar range on the trip home.
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
@@ -28,6 +29,7 @@ const full = process.argv.includes('--full');
 const watch = process.argv.includes('--watch');
 const ryder = process.argv.includes('--ryder');
 const follow = process.argv.includes('--follow');
+const arriveLate = process.argv.includes('--arrive-late');
 const regroup = process.argv.includes('--regroup');
 const crossings = process.argv.includes('--crossings');
 const passTraffic = crossings || process.argv.includes('--pass-traffic');
@@ -607,6 +609,7 @@ try {
   }
   console.log('House');
   const deadline = Date.now() + (watch ? 900000 : 480000);
+  let brakingAt, stoppedAt, arrivedLate = false;
   let stagedAt, awayAt, heldAt, heldPosition, returnedAt, waitingAt;
   for (;;) {
     const s = await page.evaluate(observe);
@@ -831,6 +834,27 @@ try {
       if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(bowlLaunchUntil ? [] : [reverseTurn]));
     }
     if (passTraffic && riding && !returning) steerClear(s, keys);
+    // Test the player arriving second. Keep the rider in streaming range,
+    // but stay outside the gate until the bike has settled.
+    // The script can briefly yield in its failure check (22211) here.
+    if (arriveLate && route === outbound && !arrivedLate && s.control && s.ride && !s.scene &&
+        (s.ip === 7319 || s.ip === 22211) && (brakingAt !== undefined || s.ride.x >= 1592)) {
+      brakingAt ??= s.ms;
+      const [x,y] = outbound.at(-1);
+      const {position, speed} = s.rider ?? {};
+      if (position && Math.abs(position.x-x)<10 && Math.abs(position.z+y)<12 && Math.hypot(speed.x,speed.z)<.5)
+        stoppedAt ??= s.ms;
+      else stoppedAt = undefined;
+      if (s.ms-brakingAt > 30000) throw Error('Rider did not settle at the checkpoint');
+      if (stoppedAt !== undefined && s.ms-stoppedAt >= 1500) {
+        console.log('Rider stopped inside checkpoint',s.ms,position,'player',s.ride.x,s.ride.y);
+        arrivedLate = true;
+      } else {
+        keys.splice(0,keys.length,...(s.ride.speed > .5 ? ['Space'] : []));
+        stalledAt = undefined;
+        reverseUntil = 0;
+      }
+    }
     // React to the friendly marker, leaving room to slow down before
     // the script freezes the companion. Never move either bike directly.
     if (regroup && riding && route === home) {
@@ -857,6 +881,7 @@ try {
     }
     await page.waitForTimeout(90);
   }
+  if (arriveLate && !arrivedLate) throw Error('Did not exercise delayed arrival');
   if (stageHold && !returnedAt) throw Error('Distance check never exercised a hold');
   if (errors.length) throw Error(errors.join('\n'));
 } finally {
