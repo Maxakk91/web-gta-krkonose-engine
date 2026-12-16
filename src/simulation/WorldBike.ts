@@ -1424,12 +1424,54 @@ export class WorldBike extends DrivableVehicle {
   this.leave(spot);
   this.sim.collisionPush={x:v.x*.2,z:v.z*.2};this.sim.player.verticalSpeed=0;this.sim.player.grounded=false;this.sim.player.speed=0;
  }
+ /** A rigid tyre can strike the edge of the next road mesh while the
+  * old face still supports it. Confirm both contacts at the same axle
+  * and check the actual surface across the joint before discarding a
+  * spurious launch. A rise, wall, vehicle or frame hit stays physical. */
+ private levelTyreSeam(before:WorldPoint){
+  const supported=new Set<number>();
+  let edge:number|undefined;
+  for(const [wheel,other] of this.contactPairs()){
+   if((other as {removed?:boolean}).removed||other.isSensor()||other.handle===this.sim.playerCollider.handle)continue;
+   let obstacle=false;
+   this.sim.world.contactPair(wheel,other,(m,flipped)=>{
+    if(!m.numContacts())return;
+    const n=m.normal(),sign=flipped?1:-1,up=n.y*sign;
+    const target=other.parent();
+    if(!this.wheelColliders.has(wheel.handle)||target&&!target.isFixed()||other.shapeType()!==RAPIER.ShapeType.TriMesh||up<.8){
+     obstacle=true;return;
+    }
+    if(up>.999){
+     if(m.contactDist(0)<=.01)supported.add(wheel.handle);
+     return;
+    }
+    if((before.x*n.x+before.z*n.z)*sign>=0)return;
+    const centre=wheel.translation(),offset=wheel.translationWrtParent();
+    if(!offset){obstacle=true;return;}
+    const bottom=this.previous.y+rotate(this.previousRotation,offset).y-wheel.radius();
+    const top=other.castRayAndGetNormal(new RAPIER.Ray(centre,{x:0,y:-1,z:0}),wheel.radius()+.2,true);
+    if(!top||top.normal.y<.999||Math.abs(centre.y-top.timeOfImpact-bottom)>.01){obstacle=true;return;}
+    if(edge!==undefined&&edge!==wheel.handle){obstacle=true;return;}
+    edge=wheel.handle;
+   });
+   if(obstacle)return false;
+  }
+  return edge!==undefined&&supported.has(edge);
+ }
  /** Knock-off from the velocity change the contact solver applied during the world step. */
  private collisionKnockOff(impactOverrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
   const before=this.stepVelocity;this.stepVelocity=undefined;
   if(!before||!this.body.isEnabled())return;
   const v=this.body.linvel(),dx=v.x-before.x,dy=v.y-before.y,dz=v.z-before.z,change=Math.hypot(dx,dy,dz);
   if(change<.5)return;
+  // Check only unexpected upward impulses from near-level riding.
+  // Keep this step's drive, braking and steering, including gravity's
+  // cancellation by the level road. Never reposition the body here.
+  if(!this.motorbike&&!this.riderForward&&this.stepTurn&&v.y>1&&Math.abs(before.y)<.6&&this.levelTyreSeam(before)){
+   this.body.setLinvel({x:before.x,y:0,z:before.z},true);
+   this.body.setAngvel(this.stepTurn,true);
+   return;
+  }
   this.lastCollisionSeconds=0;
   const hit=this.strongestCollision(impactOverrides,before);
   // CBike::VehicleDamage (iOS 0x100450e04): a collision of 1 or more, which ScalePlayerVehicleDamage leaves as it is for

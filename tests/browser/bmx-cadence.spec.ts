@@ -32,15 +32,17 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
    draw(40);
    const key=(code:string,down:boolean)=>document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code,key:code.slice(-1).toLowerCase(),bubbles:true}));
    const start=g.gameTimeMs(),tick=g.state().tick,frame=g.gameFrame(),p=b.body.translation(),before=c.clock;
+   let upward=0;
    const read=()=>{
     const q=b.body.translation();
-    return {tick:g.state().tick-tick,frame:g.gameFrame()-frame,ms:g.gameTimeMs()-start,ped:(c.clock-before)*1000,travel:Math.hypot(q.x-p.x,q.z-p.z),speed:b.speed(),occupied:b.occupied,health:g.sim.player.health};
+    return {tick:g.state().tick-tick,frame:g.gameFrame()-frame,ms:g.gameTimeMs()-start,ped:(c.clock-before)*1000,travel:Math.hypot(q.x-p.x,q.z-p.z),speed:b.speed(),upward,occupied:b.occupied,health:g.sim.player.health};
    };
    const series=[read()];
    // Accelerate for 1.5 seconds and brake for half a second.
    key('KeyW',true);
    for(let i=1;i<=hz*2;i++){
     draw(1000/hz);
+    upward=Math.max(upward,b.body.linvel().y);
     if(i===1.5*hz){key('KeyW',false);key('KeyS',true);series.push(read());}
    }
    key('KeyS',false);
@@ -60,6 +62,9 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
  // Allow for the small roll while the bike settles on the alley slope.
  expect(Math.abs(fast.travel-14.36)).toBeLessThan(.5);
  expect(Math.abs(braking.travel-20.23)).toBeLessThan(.5);
+ // The two level alley meshes meet immediately before braking.
+ // Their overlapping edges used to kick the front wheel up at 3.2 m/s.
+ expect(fast.upward).toBeLessThan(1);
  expect(fast.speed).toBeGreaterThan(16);
  expect(braking.speed).toBeGreaterThan(6);
  expect(braking.speed).toBeLessThan(9);
