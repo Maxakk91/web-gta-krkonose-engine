@@ -140,6 +140,13 @@ export class Hud {
     const fist=this.element.querySelector('.status svg.weapon')!,slot=document.createElement('div');slot.className='weapon-slot';
     fist.replaceWith(slot);this.ammoText.className='weapon-ammo';this.ammoText.hidden=true;slot.append(fist,this.weaponIcon,this.ammoText);
     this.menuDialog = this.menu.querySelector('.menu')!;
+    // Enter activates a button on keydown. After focus moves to the next
+    // menu or a confirmation, key repeats must not activate that button.
+    this.element.addEventListener('keydown', e => {
+      if (e.repeat && e.key === 'Enter' && e.target instanceof Element && e.target.closest('.menu button')) {
+        e.preventDefault();
+      }
+    }, { capture: true });
     // Keep browser navigation within the menu and forward Escape to the pause handler.
     this.menu.addEventListener('keydown', e => {
       if (e.code === 'Escape') return;

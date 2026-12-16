@@ -28,6 +28,28 @@ test('a first visit offers New Game, keeps empty slots disabled and supports Bac
  expect(await page.evaluate(key=>localStorage.getItem(key),first)).toBeNull();
 });
 
+test('holding Enter activates only one title or confirmation button',async({page})=>{
+ await page.goto('/?campaign');
+ const start=button(page,'Start Game'),fresh=button(page,'New Game');
+ await expect(start).toBeEnabled({timeout:90000});
+ await page.keyboard.press('Tab');
+ await expect(start).toBeFocused();
+ const hold=async()=>{
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+ };
+ await hold();
+ await expect(fresh).toBeFocused();
+ await expect(page.getByRole('dialog',{name:'New Game'})).toBeHidden();
+ await hold();
+ await expect(button(page,'No')).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(fresh).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(start).toBeFocused();
+});
+
 test('New Game enters the prologue without a second page load or a change to existing saves',async({page})=>{
  test.setTimeout(120000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));

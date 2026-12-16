@@ -12,6 +12,7 @@ The development server and the production build now open the same campaign menu.
 | The old development reset erased progress. | Removed the destructive New Game path. Only confirmed deletion resets a slot. Another tab changing a record makes the original confirmation fail. |
 | The published New Game navigated to a second copy of the page. | Confirming a normal new game uses the existing clean session. The browser time origin stays unchanged and no further start pack request is made. Explicit loads still navigate to initialize selected save state. |
 | First refresh downloaded the terrain again. | The first download predates service worker installation. The page now saves the decoded pack's original compressed response and validators in the worker's data cache. Service worker registration waits for that write to settle. Play and streaming remain independent of it. The preview's first refresh went from HTTP 200 with 9,459,895 bytes to HTTP 304 with zero response body bytes. |
+| Holding Enter repeatedly opened and dismissed the confirmation as focus moved. | Each press activates one menu button. Keyboard tests reach Start Game with Tab and return through both levels with Escape. |
 | The last row or Back could be out of view in landscape. | The slot list overflowed by 91 px at 568 × 320, 43 px at 667 × 375 and 28 px at 844 × 390. Two rows now fit all three, while 390 × 844 keeps four rows. All nine buttons fit and measure at least 44 × 44 px in those cases. |
 
 ## How this was measured
