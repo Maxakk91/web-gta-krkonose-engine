@@ -55,7 +55,7 @@ src/render/nativeCarFrames.ts	26	AST	3	0	-
 src/render/nativeWheelAnimation.ts	36	AST	5	0	-
 src/render/nativeWheelRestPose.ts	15	AST	1	1	4-5
 src/render/terrainGroups.ts	81	AST	4	0	-
-src/simulation/BicycleEscort.ts	200	AST	9	0	-
+src/simulation/BicycleEscort.ts	204	AST	9	0	-
 src/simulation/BikeApproach.ts	62	AST	4	0	-
 src/simulation/BikeMount.ts	260	AST	46	0	-
 src/simulation/CarEntry.ts	1003	AST	158	5	32,79-84,290,474,907
@@ -69,7 +69,7 @@ src/simulation/ScriptCarMissions.ts	1198	AST	97	1	833-838
 src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
 src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/VehiclePool.ts	54	AST	8	0	-
-src/simulation/WorldBike.ts	1656	AST	149	6	80,203,293-295,342-344,346-348,467-471
+src/simulation/WorldBike.ts	1703	AST	151	6	80,203,293-295,342-344,346-348,467-471
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
 src/simulation/WorldFleet.ts	1586	AST	278	1	1007

@@ -1,5 +1,7 @@
 # Touch steering, crossing traffic and the skate bowl · December 16
 
+The [next two rides](bicycle-gears.md#two-continuous-phone-rides) passed the skate park on the pavement. The deep bowl remains a separate recovery test.
+
 ## What a first-time player could feel
 
 * **A thumb slide could brake and accelerate at once.** Sliding from Gas to Brake and left to right before physics ran left both pedals at 1, the steering neutral and all four buttons down in the script. In `182771d2` the old button relinquishes the pointer immediately. A genuine short tap is still buffered. Two fingers and an independent controller can still press different buttons together.
