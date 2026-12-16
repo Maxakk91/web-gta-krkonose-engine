@@ -1,8 +1,28 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {endStoryMission} from './freeRoam';
 
-test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',async({page})=>{
+test('passenger animation blocks cover the action loop in the published world',async({page})=>{
+ await page.goto('/models.html');
+ const blocks=await page.evaluate(async()=>{
+  const file='/src/assets/vehicleAnimations.ts';
+  const {VehicleAnimationLibrary}=await import(/* @vite-ignore */file);
+  const library=new VehicleAnimationLibrary(new URL('/play/world/',location.href).href);
+  const result:Record<string,number[]>={};
+  for(const name of ['drivebys','bike_dbz','cop_dvbyz']){
+   const block=await library.block(name);
+   result[name]=Array.from(block.values(),(clip:any)=>clip.duration);
+  }
+  return result;
+ });
+ console.log('passenger durations',JSON.stringify(blocks));
+ for(const [name,clips] of Object.entries(blocks)){
+  expect(clips.length,name).toBeGreaterThanOrEqual(4);
+  for(const duration of clips)expect(duration,name).toBeGreaterThanOrEqual(.4333);
+ }
+});
+
+async function introPassenger(page:Page){
  test.setTimeout(150000);
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
@@ -20,6 +40,56 @@ test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',a
  },car);
  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().peds.entity(h),ped);
  await page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.world.givePedWeapon(h,28,30000),ped);
+ return {car,ped};
+}
+
+test('the waiting INTRO1 passenger holds one pose without replacing the seated character',async({page})=>{
+ const {car,ped}=await introPassenger(page);
+ await page.waitForFunction(h=>{
+  const g=(window as any).__game,r=g.missionForProfiling().peds.entity(h);
+  return !!r.weapon?.asset&&g.occupants().views.has(`script:${r.car.car.body.handle}:${r.seat}`);
+ },ped);
+ const result=await page.evaluate(async({car,ped})=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,b=m.vehicles.entity(car);
+  const r=m.peds.entity(ped),key=`script:${b.car.body.handle}:${r.seat}`;
+  const seats=g.occupants(),original=seats.views.get(key).view,update=seats.update;
+  const times:number[]=[];
+  let prop:any,same=true,first:number|undefined,entry:number|undefined;
+  seats.update=function(poses:any[]){
+   update.call(this,poses);
+   const item=poses.find(p=>p.key===key),view=this.views.get(key);
+   same&&=view?.view===original;
+   if(view?.gun)prop=view.gun.root;
+   if(item?.clip==='gang_drivebyrhs'){
+    first??=Number(g.gameTimeMs());
+    entry??=item.seconds;
+    if(g.gameTimeMs()-first>300)times.push(item.seconds);
+   }
+  };
+  const at=b.worldPoint({x:10,y:0,z:.75});
+  const started=g.gameTimeMs();
+  const until=async(ms:number)=>{while(g.gameTimeMs()<started+ms)await new Promise(requestAnimationFrame);};
+  try{
+   // Frequency zero keeps the actor waiting for the full observation.
+   w.givePedScriptedTask(ped,{kind:'driveBy',targetPed:-1,targetVehicle:-1,x:at.x,y:-at.z,z:at.y,
+    radius:100,type:4,rightHandCarSeat:true,fireRate:0},0x0713);
+   await until(2400);
+   const attached=!!prop?.parent;
+   w.clearPedTasks(ped);
+   await until(2650);
+   return {same,entry,attached,detached:prop?.parent===null,frames:times.length,min:Math.min(...times),max:Math.max(...times)};
+  }finally{seats.update=update;}
+ },{car,ped});
+ console.log('waiting passenger',JSON.stringify(result));
+ expect(result.frames).toBeGreaterThan(5);
+ expect(result.entry).toBeLessThan(.2667);
+ expect.soft(result.min).toBeCloseTo(.2667,3);
+ expect.soft(result.max).toBeCloseTo(.2667,3);
+ expect(result).toMatchObject({same:true,attached:true,detached:true});
+});
+
+test('INTRO1 Voodoo switches between its passenger window and cross-roof pose',async({page})=>{
+ const {car,ped}=await introPassenger(page);
  for(const [x,clip] of [[-10,'gang_drivebytop_rhs'],[10,'gang_drivebyrhs']] as const){
   await page.evaluate(({car,ped,x})=>{
    const g=(window as any).__game,m=g.missionForProfiling(),w=m.runtime.world,b=m.vehicles.entity(car),p=b.worldPoint({x,y:0,z:.75});

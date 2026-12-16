@@ -185,7 +185,7 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
    if(seat&&d&&aim){
     const b=bike.car.body.translation(),q=bike.car.body.rotation(),f=new Vector3(0,0,-1).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w));
     const lean=pillionDriveByClip(Math.atan2(-f.x,-f.z),Math.atan2(-(aim.x-b.x),-(aim.z-b.z))),anim=lean?bikeClip?.('bike_dbz',lean):undefined;
-    if(lean&&anim&&anim.duration>0){add({key:`script:${bike.car.body.handle}:pillion`,car:bike as import('./render/VehicleOccupants').OccupantVehicle,model:rider.model,local:seat,clip:lean,seconds:d.seconds%anim.duration,animation:anim,gun:rider.weapon?.asset});continue;}
+    if(lean&&anim&&anim.duration>0){add({key:`script:${bike.car.body.handle}:pillion`,car:bike as import('./render/VehicleOccupants').OccupantVehicle,model:rider.model,local:seat,clip:lean,seconds:Math.min(d.poseSeconds,anim.duration),animation:anim,gun:rider.weapon?.asset});continue;}
    }
    const motion=seatedMotion(clip?{clip:name,seconds:clip.duration,animation:clip}:undefined,played);
    if(seat&&motion)add({key:scriptRiderPoseKey(rider),car:rider.car,model:rider.model,local:seat,...motion});
@@ -216,9 +216,9 @@ function scriptOccupantPoses(driveBy?:{clip:(name:string)=>import('./assets/ifp'
     clip:shuffle.key,animation:clip,seconds:shuffle.reverse?clip.duration-elapsed:elapsed});
    continue;
   }
-  const d=rider.driveBy,clipName=d&&scriptDriveByCarClip(d),clip=clipName?driveBy?.clip(clipName):undefined;
+  const d=rider.driveBy,clipName=d&&(d.style!==4||d.aimSide)?scriptDriveByCarClip(d):undefined,clip=clipName?driveBy?.clip(clipName):undefined;
   if(d&&clip&&clip.duration>0&&!rider.offset){
-   add({key:`script:${rider.car.car.body.handle}:${rider.seat}`,car:rider.car,model:rider.model,...seatFrame,clip:clipName!,seconds:d.seconds%clip.duration,animation:clip,gun:rider.weapon?.asset});
+   add({key:`script:${rider.car.car.body.handle}:${rider.seat}`,car:rider.car,model:rider.model,...seatFrame,clip:clipName!,seconds:Math.min(d.poseSeconds,clip.duration),animation:clip,gun:rider.weapon?.asset});
    continue;
   }
   add({key:scriptRiderPoseKey(rider),car:rider.car,
@@ -6696,7 +6696,7 @@ async function boot() {
       target:()=>new Vector3(scripted.target.x,scripted.target.y,scripted.target.z),roll:'roll' in scripted?scripted.roll:undefined,fov:'fov' in scripted?scripted.fov:undefined};}
      else if(scriptFixedCamera&&render.fixedCamera===scriptFixedCamera){render.fixedCamera=undefined;scriptFixedCamera=undefined;}
     }
-    occupants.update([...occupants.drivers(fleet?.cars??[],car=>policeCars.has(car)||!!driveby?.covers(car)||!!emergency?.covers(car)),...occupants.motorcyclists(fleet?.bikes??[],(block,name)=>carEntry.clips.peek(block,name)),...leavingAll.map(({pose:leaving,clip:leavingClip})=>({key:`leaving:${leaving.car.car.body.handle}:${leaving.seat}`,car:leaving.car,model:leaving.who?.model??occupants.driverModel(leaving.car),local:leaving.local,clip:leaving.clip,seconds:leaving.seconds,animation:leavingClip.clip,renderWithVehicle:false,insideVehicle:leaving.insideVehicle,scorched:leaving.who?.scorched})),...(police?.poses().map(p=>({...p,key:`police:${p.car.car.body.handle}:${p.seat}`}))??[]),...(emergency?.poses().map(p=>({...p,key:`emergency:${p.car.car.body.handle}:${p.seat}`}))??[]),...(driveby?.poses()??[]),...carEntry.passengerPoses(d=>{const name=`gang_driveby${d.side==='left'?'lhs':'rhs'}`,clip=driveby?.clip(name);return clip&&clip.duration>0?{clip:name,seconds:d.seconds%clip.duration,animation:clip,gun:driveby?.gun?.asset}:undefined;}),...carEntry.leavingPoses(),...scriptOccupantPoses(driveby,(block,name)=>carEntry.clips.peek(block,name),gameTimeMs)]);
+    occupants.update([...occupants.drivers(fleet?.cars??[],car=>policeCars.has(car)||!!driveby?.covers(car)||!!emergency?.covers(car)),...occupants.motorcyclists(fleet?.bikes??[],(block,name)=>carEntry.clips.peek(block,name)),...leavingAll.map(({pose:leaving,clip:leavingClip})=>({key:`leaving:${leaving.car.car.body.handle}:${leaving.seat}`,car:leaving.car,model:leaving.who?.model??occupants.driverModel(leaving.car),local:leaving.local,clip:leaving.clip,seconds:leaving.seconds,animation:leavingClip.clip,renderWithVehicle:false,insideVehicle:leaving.insideVehicle,scorched:leaving.who?.scorched})),...(police?.poses().map(p=>({...p,key:`police:${p.car.car.body.handle}:${p.seat}`}))??[]),...(emergency?.poses().map(p=>({...p,key:`emergency:${p.car.car.body.handle}:${p.seat}`}))??[]),...(driveby?.poses()??[]),...carEntry.passengerPoses(d=>{const name=`gang_driveby${d.side==='left'?'lhs':'rhs'}`,clip=driveby?.clip(name);return clip&&clip.duration>0?{clip:name,seconds:Math.min(d.poseSeconds,clip.duration),animation:clip,gun:driveby?.gun?.asset}:undefined;}),...carEntry.leavingPoses(),...scriptOccupantPoses(driveby,(block,name)=>carEntry.clips.peek(block,name),gameTimeMs)]);
     const entryPose=carEntry.pose(),entryClips=entryPose&&carEntry.requiredClips();
     const entryPlane=fleet?.entryPlane;
     if(entryClips&&render.nativeCharacter)render.nativeCharacter.installVehicleClips(entryClips,['car_rollout_lhs','car_rollout_rhs']);
@@ -8589,24 +8589,24 @@ async function boot() {
               footSpeed:foot?Math.hypot(foot.x,foot.y,foot.z)/50:0,
               position:{x:p.x,y:p.y,z:p.z},vehicle:v&&q?{speed:Math.hypot(v.x,v.y,v.z)/50,upsideDown:1-2*(q.x*q.x+q.z*q.z)<=-.9}:undefined};
             };
-            const mountedPoliceTasks=new WeakMap<import('./simulation/WorldBike').WorldBike,{task:ReturnType<typeof newScriptDriveBy>;animationTime:number}>();
+            const mountedPoliceTasks=new WeakMap<import('./simulation/WorldBike').WorldBike,ReturnType<typeof newScriptDriveBy>>();
             const dismountedPoliceSources=new WeakMap<object,{position:()=>{x:number;y:number;z:number}|undefined}>();
             let policeSidearm:import('./weapons/assets').WeaponAssets['asset'],policeSidearmLoading=false;
             occupants.motorcycleAttackPose=bike=>{
-             const attack=mountedPoliceTasks.get(bike),aim=attack?.task.aimPoint;
+             const attack=mountedPoliceTasks.get(bike),aim=attack?.aimPoint;
              if(!attack||!aim)return;
              const p=bike.body.translation(),clip=copBikeDriveByClip(bike.heading(),Math.atan2(p.x-aim.x,p.z-aim.z));
              const animation=clip&&carEntry.clips.peek('cop_dvbyz',clip);
-             if(clip&&animation)return {clip,animation,seconds:Math.min(attack.animationTime,animation.duration),gun:policeSidearm};
+             if(clip&&animation)return {clip,animation,seconds:Math.min(attack.poseSeconds,animation.duration),gun:policeSidearm};
             };
             traffic.policeBikeDriveBy=(bike,dt,engaged,shooter)=>{
              if(!engaged||!shooter||sim.player.health<=0){mountedPoliceTasks.delete(bike);return 0;}
              const data=weapons.native,info=data&&nativeWeaponInfo(data,23);
              if(!data||info?.fire!=='instant')return 0;
-             let attack=mountedPoliceTasks.get(bike);
-             if(!attack||attack.task.finished){
-              attack={task:newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},50,50,false,8),animationTime:.2667};
-              mountedPoliceTasks.set(bike,attack);
+             let task=mountedPoliceTasks.get(bike);
+             if(!task||task.finished){
+              task=newScriptDriveBy({kind:'ped',handle:1,offset:{x:0,y:0,z:0}},50,50,false,8);
+              mountedPoliceTasks.set(bike,task);
              }
              if(!policeSidearm&&!policeSidearmLoading){
               policeSidearmLoading=true;
@@ -8614,16 +8614,12 @@ async function boot() {
                .then(catalog=>catalog.load(23)).then(({asset})=>{policeSidearm=asset;})
                .catch(error=>{if(alive)hud.message(`Mounted police weapon could not load: ${String(error)}`);});
              }
-             const {task}=attack;
              const identity=shooter.damageSource;
              stepScriptDriveBy(task,bike,info,nativeWeaponReloadMs(data,info)/1000,dt,scriptDriveByWorld,
               {...shooter,accuracy:60,mountedPosition:()=>{
                const dismounted=identity&&dismountedPoliceSources.get(identity);
                return dismounted?dismounted.position():shooter.mountedPosition?.();
               }});
-             if(task.shotThisStep)attack.animationTime=.3;
-             else if(!task.firing||attack.animationTime+dt>=.4333)attack.animationTime=.2667;
-             else attack.animationTime+=dt;
              return task.shotThisStep?1:0;
             };
             traffic.onMotorcyclistLeaves=(bike,rider,identity)=>{
@@ -8735,7 +8731,7 @@ async function boot() {
               const local=bike.riderPose().seat;if(!local)continue;
               const key=`motorcyclist:${bike.body.handle}`;
               const attack=mountedPoliceTasks.get(bike);
-              out.push({car:bike,bike:true,seat:0,local,kind:'motorcyclist',activeDriveBy:!!attack&&!attack.task.finished,pedType:bike.modelId===COP_BIKE_MODEL?'COP':pedestrians?.pedModelStats(occupants.driverModel(bike))?.pedType,
+              out.push({car:bike,bike:true,seat:0,local,kind:'motorcyclist',activeDriveBy:!!attack&&!attack.finished,pedType:bike.modelId===COP_BIKE_MODEL?'COP':pedestrians?.pedModelStats(occupants.driverModel(bike))?.pedType,
                head:bikesOnly?undefined:occupants.headOf(key),hitSpheres:()=>occupants.hitSpheresOf(key),hitOrigin:()=>occupants.positionOf(key)});
              }
              // A script's peds in every native seat. The shooter's own

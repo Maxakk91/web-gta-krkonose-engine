@@ -26,6 +26,8 @@ export interface ScriptDriveBy {
  target:DriveByTarget;radius:number;fireRate:number;style:number;
  /** The seat flag and, for AI_SIDE, the independently selected firing face. */
  side:DriveBySide;aimSide?:DriveBySide;gun:DriveByGun;gunType?:number;seconds:number;aimPoint?:{x:number;y:number;z:number};shots:number;shotThisStep:boolean;
+ /** Seconds within the seated animation, independent of the task lifetime. */
+ poseSeconds:number;
  reachedAbortRange:boolean;finished:boolean;
  sight?:{checkAfterMs:number;clear:boolean};
  /** Whether the burst the gun is in (or about to start) was taken, by the fire rate. */
@@ -89,7 +91,17 @@ export function scriptDriveByCarClip(d:ScriptDriveBy){
 /** The task as given; its magazine fills at the first step, once the weapon is known. */
 export function newScriptDriveBy(target:DriveByTarget,radius:number,fireRate:number,rightSide:boolean,style=8):ScriptDriveBy{
  return {target,radius,fireRate:Math.max(0,Math.min(100,fireRate)),style,side:rightSide?'right':'left',gun:{rounds:0,reload:0,burstLeft:0},seconds:0,shots:0,shotThisStep:false,firing:false,
-  reachedAbortRange:false,finished:false};
+  poseSeconds:0,reachedAbortRange:false,finished:false};
+}
+// CTaskSimpleGangDriveBy::ProcessPed stops the entry at the aim frame.
+// A marker starts the short action loop. Playing the whole clip repeatedly
+// would include the return to the seat even while the actor is waiting.
+const POSE_HOLD=.2667,POSE_MARKER=.3,POSE_END=.4333;
+export function stepPassengerPose(seconds:number,dt:number,marker:boolean){
+ if(marker)return POSE_MARKER;
+ const next=seconds+dt;
+ if(seconds<=POSE_HOLD)return Math.min(next,POSE_HOLD);
+ return next>=POSE_END?POSE_HOLD:next;
 }
 /** The attack style selects the allowed sectors relative to the vehicle's forward axis. */
 function driveByWithinArc(style:number,angle:number){
@@ -192,12 +204,16 @@ export function stepScriptDriveBy(d:ScriptDriveBy,car:WorldCar|WorldBike,info:Na
   const absAngle=Math.abs(angle);
   const chosen=d.aimSide?(sector===1?'left':sector===3?'right':undefined)
    :absAngle>Math.PI/12&&absAngle<11*Math.PI/12?(angle>0?'left':'right'):undefined;
-  if(chosen)d.aimSide=chosen;
+  if(chosen){
+   if(d.aimSide&&d.aimSide!==chosen)d.poseSeconds=POSE_HOLD;
+   d.aimSide=chosen;
+  }
   inArc&&=chosen!==undefined;
  }
  const inRange=(weapon?.ammo??1)>0&&inArc
   &&(live?dist<=Math.min(d.radius,info.weaponRange):dist<info.weaponRange);
  const fire=stepDriveByBurst(d.gun,info.clip,d.fireRate,reloadSeconds,dt,inRange,world.random);
+ if(d.style!==4||d.aimSide)d.poseSeconds=stepPassengerPose(d.poseSeconds,dt,fire);
  d.firing=inRange&&(fire||d.gun.burstLeft>0);
  if(d.firing)d.aimPoint={...aim};
  if(fire){

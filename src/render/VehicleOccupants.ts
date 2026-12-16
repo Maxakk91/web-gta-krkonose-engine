@@ -110,9 +110,8 @@ export class VehicleOccupants {
   for(const [key,entry] of this.views)if(!keys.has(key)){entry.gun?.dispose();entry.view.dispose();this.views.delete(key);}
   for(const pose of poses){
    let entry=this.views.get(pose.key);
-   const contact=entry?.model===pose.model?entry.contact:undefined;
-   if(entry&&(entry.model!==pose.model||(entry.gun?.model??null)!==(pose.gun?.model??null))){entry.gun?.dispose();entry.view.dispose();this.views.delete(pose.key);entry=undefined;}
-   if(!entry){const source=this.source(pose.model);if(!source)continue;const view=new NativeCharacter(source);view.installVehicleClips(Object.fromEntries(['car_sit','car_sitp','car_lsit','car_sitplo'].filter(n=>catalog.animations[n]).map(n=>[n,catalog.animations[n]])));this.scene.add(view.root);entry={view,model:pose.model,contact};this.views.set(pose.key,entry);}
+   if(entry&&entry.model!==pose.model){entry.gun?.dispose();entry.view.dispose();this.views.delete(pose.key);entry=undefined;}
+   if(!entry){const source=this.source(pose.model);if(!source)continue;const view=new NativeCharacter(source);view.installVehicleClips(Object.fromEntries(['car_sit','car_sitp','car_lsit','car_sitplo'].filter(n=>catalog.animations[n]).map(n=>[n,catalog.animations[n]])));this.scene.add(view.root);entry={view,model:pose.model};this.views.set(pose.key,entry);}
    entry.contactVehicle=pose.insideVehicle===false?undefined:pose.car;
    const {view}=entry;view.setScorched(!!pose.scorched);
    const install=(layer:{clip:string;animation?:NativeAnimation})=>{
@@ -122,12 +121,14 @@ export class VehicleOccupants {
    };
    install(pose);
    if(pose.base)install(pose.base);
-   // Drive-by shooters keep their gun in the firing hand (officer pattern).
+   // A prop change should keep the seated skeleton, lighting and clip
+   // bindings. The prop owns its model and detaches itself on disposal.
+   if(entry.gun&&entry.gun.model!==pose.gun?.model){entry.gun.dispose();entry.gun=undefined;}
    if(pose.gun&&!entry.gun){
     const gun=modelObject(pose.gun.model,pose.gun.textures);gun.root.rotation.set(0,0,0);
     gun.root.traverse(obj=>{const i=obj.userData.nativeFrame;if(i!==undefined&&pose.gun!.model.frames[i].parent<0)obj.matrix.identity();delete obj.userData.nativeFrame;});
     view.hand()?.add(gun.root);entry.gun={model:pose.gun.model,root:gun.root,dispose:()=>gun.dispose()};
-   }else if(!pose.gun&&entry.gun){entry.gun.dispose();entry.gun=undefined;}
+   }
    if(pose.partials)view.installVehicleClips(Object.fromEntries(pose.partials.map(layer=>[layer.clip,layer.animation])));
    view.updateVehicle({vehicle:pose.car.car.root,local:pose.local,headingOffset:pose.headingOffset,renderWithVehicle:pose.renderWithVehicle},{clip:pose.clip,seconds:pose.seconds,base:pose.base,partials:pose.partials});
   }

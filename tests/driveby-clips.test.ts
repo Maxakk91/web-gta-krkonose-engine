@@ -21,3 +21,22 @@ test('player drive-by poses ship in the verified archive', async () => {
     ['plyr_drivebybwd', 'plyr_drivebyfwd', 'plyr_drivebylhs', 'plyr_drivebyrhs'].sort(),
   );
 });
+
+test('the passenger enters once, waits, plays the action segment and settles back into the hold',async()=>{
+ const {stepPassengerPose}=await import('../src/simulation/scriptDriveBy');
+ for(const hz of [20,30,60,120]){
+  const dt=1/hz;
+  let time=0;
+  for(let n=0;n<hz*3;n++){
+   time=stepPassengerPose(time,dt,false);
+   expect(time).toBeCloseTo(Math.min(.2667,(n+1)/hz),5);
+  }
+  time=stepPassengerPose(time,dt,true);
+  expect(time).toBe(.3);
+  for(let i=1;i<=hz;i++){
+   time=stepPassengerPose(time,dt,false);
+   const sample=.3+i/hz;
+   expect(time).toBeCloseTo(sample<.4333?sample:.2667,5);
+  }
+ }
+});

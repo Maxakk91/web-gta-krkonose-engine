@@ -218,6 +218,20 @@ function observe(keepDamage = false) {
     abandoned: m.gaveUp,
     skipped: [...m.skipped.values()],
   };
+  // INTRO1 local 52 is the passenger in the pursuing car. A new pose
+  // should keep the character visible and preserve the same skeleton.
+  const passenger = local(52) > 0 && m.peds.entity(local(52));
+  if (passenger?.car?.car && !passenger.gone) {
+    const key = `script:${passenger.car.car.body.handle}:${passenger.seat}`;
+    const view = g.occupants().views.get(key)?.view;
+    row.passenger = {
+      id: view?.root.id,
+      clip: view?.vehicleClip,
+      task: passenger.driveBy?.seconds,
+      pose: passenger.driveBy?.poseSeconds,
+      events: passenger.driveBy?.shots,
+    };
+  }
   if (bike > 0 && m.vehicles.entity(bike)) row.target = w.vehiclePosition(bike);
   if (b) {
     const p = b.body.translation(),
