@@ -536,3 +536,26 @@ test('only a click after Enter interrupts the walk to the tutorial bicycle',asyn
     return !!(g.fleet().occupiedBike||g.bikeMount().active);
   })).toBe(false);
 });
+
+test('clearing a skipped prologue retires its active subtitle before the alley fade',async({page})=>{
+ await start(page);
+ const line=await page.waitForFunction(()=>{
+  const game=(window as any).__game?.missionForProfiling()?.runtime.game;
+  const brief=game?.messages.briefs[0],text=document.querySelector('.prompt')?.textContent;
+  return game?.cutscene.running&&brief&&text&&{key:brief.key,text};
+ },undefined,{timeout:60000});
+ const before=await line.jsonValue();
+ await page.keyboard.press('Space');
+ await page.waitForFunction(()=>{
+  const cs=(window as any).__game.missionForProfiling().runtime.game.cutscene;
+  return cs.wasSkipped&&cs.status===0;
+ });
+ const after=await page.evaluate(()=>{
+  const game=(window as any).__game.missionForProfiling().runtime.game;
+  return {key:game.messages.briefs[0]?.key,text:document.querySelector('.prompt')?.textContent};
+ });
+ console.log('Skipped subtitle',before,after);
+ expect(after.key).toBeUndefined();
+ expect(after.text).toBe('');
+ await tutorial(page);
+});

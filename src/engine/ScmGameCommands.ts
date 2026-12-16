@@ -1,5 +1,4 @@
 import {iosPrintReleasesPlayerControls} from './iosMissionHacks';
-import {CUTSCENE_NONE} from './ScmCutscene';
 import type {ScmInstruction,ScmParameter} from '../assets/scm';
 import {nativeScriptLineIntersection} from './nativeScriptLineIntersection';
 import {CHEAT_ALL_TAXIS_NITRO,CHEAT_PROSTITUTES_PAY_YOU} from './ScmCheats';
@@ -1392,9 +1391,8 @@ const handlers:Record<string,ScmCommandHandler>={
   // with the widescreen off. Then the pad's safe-for-cutscene bit and ms_cutsceneProcessing go, and
   // CPlayerInfo::MakePlayerSafe(false, 10000) gives the player his pad back: SWEET3 sets no control after SWEET2B,
   // and the chase that follows is driven on the control the clear restored.
-  const g=game(t,i),previous=g.cutscene.previousDensity,loaded=g.cutscene.status!==CUTSCENE_NONE;
-  if(loaded&&previous){g.carDensityMultiplier=previous.car;g.pedDensityMultiplier=previous.ped;}
-  g.cutscene.previousDensity=undefined;g.cutscene.clear();t.host?.world?.clearCutscene?.();
+  const g=game(t,i),loaded=g.clearCutsceneData();
+  t.host?.world?.clearCutscene?.();
   if(!loaded)return;
   g.camera.restoreWithJumpCut(world(t,i,'playerCameraState')());g.widescreenOn=false;
   g.pads.setSafeForCutscene(0,false);g.playerInfo.cutsceneProcessing=false;

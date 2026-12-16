@@ -36,7 +36,7 @@ import {ScmPlayerInfo} from './ScmPlayerInfo';
 import {ScmMissionAudio} from './ScmMissionAudio';
 import {ScmDecisionMakers} from './ScmDecisionMakers';
 import {ScmConversations} from './ScmConversations';
-import {ScmCutscene,ScmSpecialCharacters} from './ScmCutscene';
+import {CUTSCENE_NONE,ScmCutscene,ScmSpecialCharacters} from './ScmCutscene';
 import {ScmCheckpoints} from './ScmCheckpoints';
 import {NativeWanted} from '../simulation/nativeWanted';
 
@@ -335,6 +335,18 @@ export class ScmGameState {
  readonly conversations=new ScmConversations();
  /** The cutscene a script loads and runs, and the special-character slots it fills. */
  readonly cutscene=new ScmCutscene();
+ /** DeleteCutsceneData runs on script cleanup and when a mission loses its scene.
+  * ClearMessages(false) drops pending dialogue but preserves the player's brief history. */
+ clearCutsceneData(){
+  const loaded=this.cutscene.status!==CUTSCENE_NONE,previous=this.cutscene.previousDensity;
+  if(loaded){
+   if(previous){this.carDensityMultiplier=previous.car;this.pedDensityMultiplier=previous.ped;}
+   this.messages.clearMessages(false);
+  }
+  this.cutscene.previousDensity=undefined;
+  this.cutscene.clear();
+  return loaded;
+ }
  /** The checkpoints a script places. */
  readonly checkpoints=new ScmCheckpoints();
  /** The vehicle models the script suppresses, and the respect a mission awarded. */

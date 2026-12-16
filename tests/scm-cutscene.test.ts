@@ -177,3 +177,17 @@ test.each([false,true])('a direct Skip poll offers one frame of input, respectin
   expect(thread.offersSceneSkip).toBe(and?before&&after:!before&&!after);
  }
 });
+
+test('clearing a loaded scene drops its dialogue and big messages but keeps the brief history',()=>{
+ const game=new ScmGameState();
+ run(game,{},instruction(op('LOAD_CUTSCENE'),['PROLOG1']));
+ game.messages.addMessageJump('LINE1',3000,1,true,0);
+ game.messages.addBigMessage2('TITLE',3000,1,true,0);
+ run(game,{},instruction(op('CLEAR_CUTSCENE'),[]));
+ expect(game.messages.briefs[0]).toBeUndefined();
+ expect(game.messages.big[1][0]).toBeUndefined();
+ expect(game.messages.previousBriefs[0]?.key).toBe('LINE1');
+ game.messages.addMessageJump('NEXT',1000,1,true,0);
+ run(game,{},instruction(op('CLEAR_CUTSCENE'),[]));
+ expect(game.messages.briefs[0]?.key).toBe('NEXT');
+});

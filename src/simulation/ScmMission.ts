@@ -1207,9 +1207,8 @@ export class ScmMission {
  /** The loaded cutscene is the host's to play (loadCutscene answered true), and the thread that loaded it. */
  private cutscenePlays=false;private cutsceneOwner?:unknown;
  private abandonCutscene(){
-  const game=this.runtime.game,previous=game.cutscene.previousDensity,hosted=this.cutscenePlays;
-  if(previous){game.carDensityMultiplier=previous.car;game.pedDensityMultiplier=previous.ped;}
-  game.cutscene.previousDensity=undefined;game.cutscene.clear();game.widescreenOn=false;
+  const game=this.runtime.game,hosted=this.cutscenePlays;
+  game.clearCutsceneData();game.widescreenOn=false;
   this.cutscenePlays=false;this.cutsceneThread=undefined;this.cutsceneOwner=undefined;if(hosted)this.world.clearCutscene?.();
   game.camera.restoreWithJumpCut(this.world.playerCameraState());game.pads.setSafeForCutscene(0,false);game.playerInfo.cutsceneProcessing=false;
   this.world.makePlayerSafe(false,10000);

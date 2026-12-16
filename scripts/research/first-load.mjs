@@ -72,6 +72,31 @@ try{
  });
  console.log('opening',JSON.stringify({stats,errors}));
  await page.screenshot({path:dir+'/opening.png'});
+ // Use the displayed controls alone so the same check can run against
+ // the production bundle. One tap from the alley must start the walk.
+ const button=name=>page.getByRole('button',{name,exact:true});
+ await button('Skip').tap({timeout:60000});
+ const enter=button('Enter');
+ // Playwright treats a control under a fully transparent parent as visible.
+ // Wait for the camera fade to reveal the action a player would see.
+ await page.waitForFunction(()=>{
+  const button=document.querySelector('.touch-controls button[aria-label="Enter"]');
+  if(!button?.offsetWidth)return false;
+  let opacity=1;
+  for(let el=button;el;el=el.parentElement)opacity*=Number(getComputedStyle(el).opacity);
+  return opacity>=.8;
+ },undefined,{timeout:60000});
+ const art=await enter.locator('.widget-art').getAttribute('data-art');
+ assert.equal(art,'hud_bicycle');
+ await page.screenshot({path:dir+'/first-enter.png'});
+ await enter.tap();
+ const steering=page.getByRole('dialog',{name:'Choose steering'});
+ await steering.waitFor({state:'visible',timeout:15000});
+ await button('Gas').waitFor({state:'visible',timeout:5000});
+ const options=await buttonsIn('.touch-controls [role="dialog"]');
+ assert.deepEqual(options.map(row=>row[0]),['Stick','Arrows','Tilt']);
+ console.log('menu-bike',JSON.stringify({art,options}));
+ await page.screenshot({path:dir+'/first-steering.png'});
  // Check slot selection on the built site too. This context is isolated
  // from the user's saves, and the first slot is intentionally empty.
  const slot='web-gta.progress.v1.slot4';
