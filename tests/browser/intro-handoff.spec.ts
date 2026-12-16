@@ -214,8 +214,9 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     expect(attempts).toBeGreaterThanOrEqual(2); // failed rendezvous and successful retry
     await page.getByRole('button',{name:'Save checkpoint',exact:true}).click({timeout:20000});
     await expect(page.locator('.prompt')).toContainText('Game saved.');
-    expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro))
-     .toEqual({passes:after.passes,progress:1,respect:after.respect,tutorial:2,attempts,lastPassed:'INTRO_1'});
+    const checkpoint=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
+    expect(checkpoint).toMatchObject({passes:after.passes,progress:1,respect:after.respect,tutorial:2,attempts,lastPassed:'INTRO_1'});
+    expect(checkpoint.flags).toContain('pedalling');
     await page.reload();
     await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
     await settledArea(3);

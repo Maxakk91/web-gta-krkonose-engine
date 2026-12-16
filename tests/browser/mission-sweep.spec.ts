@@ -243,16 +243,18 @@ test(earlySweetChain?'INTRO2 and SWEET1 advance the original Sweet contact':intr
   });
   const save=page.getByRole('button',{name:'Save checkpoint',exact:true});
   await save.waitFor({timeout:25000});
-  const calls=await page.evaluate(()=>{
+  const completedFlags=await page.evaluate(()=>{
    const r=(window as any).__game.missionForProfiling().runtime;
-   return [['call19',5388],['call9',5396]].filter(([,offset])=>r.globals.getInt32(offset,true)===1).map(([name])=>name);
+   return [['call19',5388],['call9',5396],['hospitalTutorial',119*4],['stationTutorial',126*4],['chatBack',125*4],
+    ['pedalling',21*4],['bikeControls',82*4],['carControls',85*4],['driveByTutorial',83*4],['sprayTutorial',410*4],
+    ['phoneSkipTutorial',1418*4]].filter(([,offset])=>r.globals.getInt32(offset,true)===1).map(([name])=>name);
   });
   await save.click();
   const intro=await page.evaluate(()=>JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation.intro);
   const attempts=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.stats.get(146));
   const lastPassed=expected.stage===2?'INTRO_2':'SWEET_1';
   expect(attempts).toBeGreaterThan(0);
-  expect(intro).toEqual({tutorial:3,...expected,attempts,lastPassed,...(calls.length?{flags:calls}:{})});
+  expect(intro).toEqual({tutorial:3,...expected,attempts,lastPassed,...(completedFlags.length?{flags:completedFlags}:{})});
   await page.reload();
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:120000});
   await page.waitForFunction(()=>{

@@ -890,3 +890,35 @@ test('discarded story data leaves a visible location-only checkpoint warning',()
   expect(load({}).storyUnavailable).toBeUndefined();
  }finally{sim.dispose();}
 });
+
+test('the HELP thread resumes its optional lessons and removes only finished recovery pickups',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const {runtime}=ScmRuntime.load(file),g=new DataView(runtime.scriptSpace.buffer);
+ for(const [id,n] of [[65,3],[448,2],[452,1],[21,1],[82,1],[85,1],[119,1],[248,4],[410,1],[1418,1]])g.setInt32(id*4,n,true);
+ const stats=runtime.game.stats;
+ stats.set(STAT_MISSIONS_PASSED,3);stats.set(STAT_PROGRESS_MADE,3);stats.set(STAT_RESPECT_MISSION,9);
+ const saved=readIntroCheckpoint(JSON.parse(JSON.stringify(captureIntroCheckpoint(runtime,true))))!;
+ const {runtime:loaded}=ScmRuntime.load(file),pickups=loaded.game.pickups,restored=new DataView(loaded.scriptSpace.buffer);
+ const handles=[669,670,671].map(slot=>{
+  const handle=pickups.createPickup(-1,3,{x:0,y:0,z:0});
+  restored.setInt32(slot*4,handle,true);return handle;
+ });
+ restoreIntroCheckpoint(loaded,saved);
+ const get=(id:number)=>restored.getInt32(id*4,true);
+ expect([21,54,82,83,84,85,119,126,248,410,1418].map(get)).toEqual([1,2,1,0,1,1,1,0,4,1,1]);
+ expect(handles.map(handle=>pickups.exists(handle))).toEqual([false,false,true]);
+ expect(captureIntroCheckpoint(loaded,true)).toEqual(saved);
+});
+
+test('the first story save retires alley directions but leaves optional lessons available',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const legacy={tutorial:2,passes:1,progress:1,respect:3};
+ const {runtime}=ScmRuntime.load(file);
+ restoreIntroCheckpoint(runtime,readIntroCheckpoint(legacy)!);
+ const restored=new DataView(runtime.scriptSpace.buffer);
+ const get=(id:number)=>restored.getInt32(id*4,true);
+ expect([54,84,21,82,85,119,248].map(get)).toEqual([2,1,0,0,0,0,0]);
+ for(const swimmingLesson of [9,1.1,-1,'4',null]){
+  expect(readIntroCheckpoint({...legacy,swimmingLesson,flags:['bikeControls','sprayTutorial','unknown']})).toEqual(legacy);
+ }
+});

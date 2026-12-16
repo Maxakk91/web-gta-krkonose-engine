@@ -11,7 +11,10 @@ const OPENING_FLAGS={
  ryderFailed:6056,dobermanIntro:9652,dobermanTurf:9656,homeInvasionTutorial:11520,
  ogLocSkipHelp:10820,grayImportsDrive:26812,maddDoggDrive:27608,greenSabreDrive:21152,
  call19:5388,call9:5396,housePartyCall:5368,gymTour:5392,crashContact:5372,cesarContact:5376,
- stationTutorial:504,chatBack:500,dobermanCall:5384,girlfriendTutorial:204,
+ // MAIN's HELP thread stores these bits in global *slots*. This table uses byte offsets.
+ hospitalTutorial:119*4,stationTutorial:126*4,chatBack:125*4,
+ pedalling:21*4,bikeControls:82*4,carControls:85*4,driveByTutorial:83*4,sprayTutorial:410*4,phoneSkipTutorial:1418*4,
+ dobermanCall:5384,girlfriendTutorial:204,
  oystersAwarded:6064,horseshoesAwarded:6068,snapshotsAwarded:6072,tagsAwarded:6076,
  runningDogFailed:116,runningDogCall:5488,raceAttempted:7384,raceCall:5484,raceWon:1828,finaleContact:228,
  badlandsDrive:8832,catalinaContact:5424,countrysideCall:5436,
@@ -21,6 +24,7 @@ const flagNames=Object.keys(OPENING_FLAGS) as (keyof typeof OPENING_FLAGS)[];
 
 export interface IntroCheckpoint {
  flags?:OpeningFlag[];
+ swimmingLesson?:number;
  ogLocDrive?:1|2;
  stage?:1|2|3|4|5|6|7|8|9|10|11|12|13|14;
  attempts?:number;
@@ -96,7 +100,7 @@ export function hasIntroStoryProgress(runtime:ScmRuntime){
 
 export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
  if(!value||typeof value!=='object')return;
- const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,tutorial,passes,progress,respect,flags,streetRespect,territory}=value as Partial<IntroCheckpoint>;
+ const {stage,ryder,smoke,loc,crash,attempts,lastPassed,ogLocDrive:drive,tutorial,passes,progress,respect,flags,swimmingLesson,streetRespect,territory}=value as Partial<IntroCheckpoint>;
  const completed=stage===undefined?1:stage;
  const turf=completed>=10?readTerritory(territory):undefined;
  if(completed>=10&&(!crash||!turf))return;
@@ -126,7 +130,9 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
   dobermanIntro:doberman,dobermanTurf:doberman&&flags.includes('dobermanIntro'),
   ogLocSkipHelp:!!ogLocDrive,grayImportsDrive:crash===1,maddDoggDrive:loc===1,greenSabreDrive:completed===12,
   finaleContact:allBranches,badlandsDrive:completed===13,catalinaContact:completed===14,countrysideCall:completed===14,
-  stationTutorial:true,chatBack:true,
+  hospitalTutorial:true,stationTutorial:true,chatBack:true,
+  pedalling:true,bikeControls:Array.isArray(flags)&&flags.includes('pedalling'),
+  carControls:true,driveByTutorial:Array.isArray(flags)&&flags.includes('carControls'),sprayTutorial:completed>=3,phoneSkipTutorial:true,
   dobermanCall:!!crash&&completed>=9,girlfriendTutorial:!!crash,denisePending:!!crash,
   oystersAwarded:true,horseshoesAwarded:true,snapshotsAwarded:true,tagsAwarded:true,
   call19:tutorial===3,call9:completed>=3,housePartyCall:(loc??0)>=4,gymTour:completed>=5,
@@ -145,6 +151,8 @@ export function readIntroCheckpoint(value:unknown):IntroCheckpoint|undefined{
   ...(kept.length?{flags:kept}:{}),
   ...(ryder?{ryder}:{}),...(smoke?{smoke}:{}),...(loc?{loc}:{}),...(crash?{crash}:{}),
  };
+ // MAIN 92937–93462 advances the swimming lesson after each card, from zero through seven.
+ if(typeof swimmingLesson==='number'&&Number.isInteger(swimmingLesson)&&swimmingLesson>=1&&swimmingLesson<=7)saved.swimmingLesson=swimmingLesson;
  if(typeof attempts==='number'&&Number.isInteger(attempts)&&attempts>0&&attempts<=0x7fffffff)saved.attempts=attempts;
  if(passedTitle(saved,lastPassed))saved.lastPassed=lastPassed;
  return saved;
@@ -173,7 +181,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
  const flags:OpeningFlag[]=flagNames.filter(key=>g.getInt32(OPENING_FLAGS[key],true)===1);
  // CRASH_1 sets one pending event bit. Other events share this word.
  if(g.getUint32(1624,true)&1)flags.push('denisePending');
- return readIntroCheckpoint({flags,attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
+ return readIntroCheckpoint({flags,swimmingLesson:g.getInt32(248*4,true),attempts:stats.get(STAT_MISSION_ATTEMPTS),lastPassed:runtime.game.missionPassedKey,
   ogLocDrive:g.getInt32(OG_LOC_DRIVE,true),crash:crash||undefined,streetRespect:stats.get(68),
   territory:stage>=10?captureTerritory(runtime,nextAttackMs):undefined,stage:stage===1?undefined:stage,ryder:ryder||undefined,smoke:smoke||undefined,loc:loc||undefined,
   tutorial:g.getInt32(65*4,true),passes:stats.get(STAT_MISSIONS_PASSED),
@@ -277,7 +285,10 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
   const marker=radar.setCoordBlip(BLIP_CONTACT_POINT,at(coord,coord+1,coord+2),display);
   radar.setSprite(marker,g.getInt32(sprite*4,true));put(blip,marker);
  };
- put(24,1);put(54,1);put(65,saved.tutorial);put(448,Math.min(stage,2));put(452,Math.min(9,Math.max(0,stage-2)));put(458,Math.min(2,Math.max(0,stage-11)));
+ // A story checkpoint starts after the ride home. MAIN 93568 and 93773 would
+ // otherwise send the player back to CJ's marker over INTROST's directions to Ryder.
+ put(24,1);put(84,1);put(54,2);put(248,saved.swimmingLesson??0);
+ put(65,saved.tutorial);put(448,Math.min(stage,2));put(452,Math.min(9,Math.max(0,stage-2)));put(458,Math.min(2,Math.max(0,stage-11)));
  if(saved.attempts!==undefined)stats.set(STAT_MISSION_ATTEMPTS,saved.attempts);
  runtime.game.missionPassedKey=saved.lastPassed;
  stats.set(STAT_MISSIONS_PASSED,saved.passes);
@@ -290,6 +301,13 @@ export function restoreIntroCheckpoint(runtime:ScmRuntime,saved:IntroCheckpoint,
   if(key==='denisePending')g.setUint32(1624,g.getUint32(1624,true)|1,true);
   else g.setInt32(OPENING_FLAGS[key],1,true);
  }
+ // MAIN creates new handles on every launch. Mirror HELP's REMOVE_PICKUP for
+ // completed encounters, leaving both hospitals available until the first visit.
+ if(flags.has('hospitalTutorial')){
+  runtime.game.pickups.remove(g.getInt32(669*4,true));
+  runtime.game.pickups.remove(g.getInt32(670*4,true));
+ }
+ if(flags.has('stationTutorial'))runtime.game.pickups.remove(g.getInt32(671*4,true));
  if(saved.ogLocDrive)g.setInt32(OG_LOC_DRIVE,saved.ogLocDrive,true);
  put(456,saved.crash??0);
  for(const unlock of mainUnlocks)unlock();
