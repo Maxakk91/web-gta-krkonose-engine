@@ -444,6 +444,7 @@ import {bindLocalWater} from './ui/localWater';
 import { NativeAmbienceTracks } from './audio/NativeAmbienceTracks';
 import { painVoice } from './audio/native/painSpeech';
 import { AudioSystem } from './audio/AudioSystem';
+import { showTitleIntro } from './ui/titleIntro';
 import { GAME_FRAME_MS, FixedClock, NATIVE_MAX_FRAME_SECONDS } from './core/FixedClock';
 import { Input } from './input/Input';
 import { GamepadInput } from './input/GamepadInput';
@@ -553,6 +554,7 @@ if(wantsTouchControls())offerInstall(hud.button('install'));
 // What the game keeps on the device, and a way to clear it, under the Controls page's settings (ui/storagePanel.ts).
 {const storage=storagePanel(navigator.storage,typeof caches==='undefined'?undefined:caches);hud.element.querySelector('.controls-panel')!.append(storage.element);hud.button('controls').addEventListener('click',()=>void storage.refresh());}
 let cleanup = () => {};
+class StartupModuleError extends Error {}
 
 async function boot() {
   const parameters = new URLSearchParams(location.search);
@@ -573,22 +575,28 @@ async function boot() {
   // the package is installed, below.
   /** `useEarly`: the first attempt reads the response index.html started (a retry from the menu fetches afresh). */
   // The start package's download as it goes, in the menu: on a phone's connection it is most of the wait.
-  const startDownload={received:0,total:undefined as number|undefined,done:false,shownAt:0};
+  const startDownload={received:0,total:undefined as number|undefined,done:false,shownAt:0,cancelled:false};
+  const early=(window as {__startScenePack?:{url:string}&import('./assets/scenePack').PreloadedScenePack}).__startScenePack;
   const showStartDownload=(force=false)=>{
-   const now=performance.now();if(startDownload.done||!force&&now-startDownload.shownAt<100)return;startDownload.shownAt=now;
+   const now=performance.now();if(startDownload.cancelled||startDownload.done||!force&&now-startDownload.shownAt<100)return;startDownload.shownAt=now;
    const mb=(n:number)=>(n/1048576).toFixed(1),{received,total}=startDownload;
    hud.menuMessage(`Downloading ${WORLD_START.name}…${received?` ${total?`${mb(received)} of ${mb(total)}`:mb(received)} MB.`:''}`);
   };
   let savingTerrain:Promise<void>|undefined;
   const readStartPack=(useEarly:boolean)=>import('./assets/scenePack').then(({readScenePack})=>{
-      const url=new URL(`${import.meta.env.BASE_URL}play/${WORLD_START.file}`,location.href).href,early=(window as {__startScenePack?:{url:string}&import('./assets/scenePack').PreloadedScenePack}).__startScenePack;
+      const url=new URL(`${import.meta.env.BASE_URL}play/${WORLD_START.file}`,location.href).href;
       // A download that fails (a dropped connection, a busy server) is tried twice more, after 1 and 3 s, before the
       // menu reports it: the first attempt reads the response index.html started, the others fetch afresh.
       const progress=(received:number,total:number|undefined)=>{startDownload.received=received;startDownload.total=total;showStartDownload();};
       const writer=initialSceneWriter(import.meta.env.PROD,navigator);
       const keep=writer?(url:string,response:Response)=>savingTerrain=writer(url,response).catch(()=>{}):undefined;
       const attempt=(tries:number):ReturnType<typeof readScenePack>=>readScenePack(url,useEarly&&tries===0&&early?.url===url?early:undefined,progress,keep)
-        .catch(async error=>{if(tries>=2)throw error;await new Promise(resolve=>setTimeout(resolve,1000*3**tries));return attempt(tries+1);});
+        .catch(async error=>{
+          if(startDownload.cancelled||tries>=2)throw error;
+          await new Promise(resolve=>setTimeout(resolve,1000*3**tries));
+          if(startDownload.cancelled)throw error;
+          return attempt(tries+1);
+        });
       startDownload.done=false;
       return attempt(0).finally(()=>{startDownload.done=true;});
     });
@@ -616,7 +624,9 @@ async function boot() {
   // settle before the offline shell begins downloading its cache entries.
   // Avoid claiming the page before the first cache entry is readable.
   // Only registration waits for storage. Playing and streaming can start immediately.
-  void afterStartPackage.then(() => savingTerrain).then(() => registerShell(navigator, window, import.meta.env.PROD, import.meta.env.BASE_URL));
+  void afterStartPackage.then(() => savingTerrain).then(() => {
+    if(!startDownload.cancelled)registerShell(navigator, window, import.meta.env.PROD, import.meta.env.BASE_URL);
+  });
   /** Settles once the first scene is installed (or has failed) and the menu's button is up: what play needs only after
    * the button (the radar's map, the streamed scripts) waits for it, rather than sharing a phone's connection with what
    * the button waits on (the start package, then the footstep banks). */
@@ -633,7 +643,11 @@ async function boot() {
     }),
     import('./simulation/nativeContactLighting'),
     import('./simulation/fixedGround'),
-  ]);
+  ]).catch(cause=>{
+    startDownload.cancelled=true;
+    early?.controller.abort();
+    throw new StartupModuleError('Game code could not load.',{cause});
+  });
   // A removed body or collider answers as a tombstone instead of trapping Rapier for the rest of the session.
   installRapierTombstones(RAPIER);
   installRapierUnfilteredQueries(RAPIER);
@@ -4522,9 +4536,23 @@ async function boot() {
     const trigger=campaignSlotTitle.textContent==='Load Game'?campaignLoad:campaignSlotTitle.textContent==='Delete Game'?campaignDelete:hud.button('campaign-new');
     (trigger.disabled?hud.button('campaign-new'):trigger).focus({preventScroll:true});
   });
+  let titleIntro:HTMLDialogElement|undefined;
+  let introSeen=false;
   function showCampaignActions(open:boolean){
+    if(open&&!introSeen&&import.meta.env.TITLE_MOVIES.length){
+      introSeen=true;
+      const base=new URL(`${import.meta.env.BASE_URL}play/movies/`,location.href);
+      titleIntro=showTitleIntro(import.meta.env.TITLE_MOVIES.map((name:string)=>new URL(name,base)),sound.settings,()=>{
+        titleIntro=undefined;
+        showCampaignActions(true);
+      });
+      return;
+    }
     campaignActions.hidden=!open;
-    if(open)updateCampaignSlots();
+    if(open){
+      updateCampaignSlots();
+      if(!document.hidden)void sound.startTitleMusic(new URL(`${import.meta.env.BASE_URL}play/audio/title/`,location.href));
+    }else sound.stopTitleMusic();
     hud.button('play').setAttribute('aria-expanded',String(open));
     (open?hud.button('campaign-new'):hud.button('play')).focus({preventScroll:true});
   }
@@ -4536,6 +4564,7 @@ async function boot() {
   }
   // Escape closes the map, leaves the pause menu as the original's does when the game can be resumed, and otherwise pauses.
   const input = new Input(canvas, () => {
+    if(titleIntro){titleIntro.close();return;}
     if(saveDialog.open){saveDialog.close();return;}
     if(campaignDialog.open){campaignDialog.close();return;}
     if(!started&&!campaignActions.hidden){showCampaignActions(false);return;}
@@ -4576,6 +4605,7 @@ async function boot() {
   let namingPad:'playstation'|'xbox'|undefined,namingFlying=false,namingBicycle=false,namingJetpack=false,namingMenu=false;
   /** The D-pad moves between the open menu's controls (the arsenal's, the map's, or the pause menu's) and cross presses. */
   const padMenu=(move:number,select:boolean)=>{
+   if(titleIntro){if(select)titleIntro.close();return;}
    const root=saveDialog.open?saveDialog:campaignDialog.open?campaignDialog:arsenal.open?arsenal.element:navigation?.open?hud.element.querySelector<HTMLElement>('.world-map-panel'):hud.menu;if(!root)return;
    const controls=[...root.querySelectorAll<HTMLElement>('button,select,input,a[href]')].filter(c=>c.offsetParent!==null&&!(c as HTMLButtonElement).disabled);
    if(!controls.length)return;
@@ -4902,7 +4932,7 @@ async function boot() {
   updatePlayButton(); hud.button('play').textContent = 'Begin game'; hud.button('play').onclick = play;
   // A phone switching apps hides the page, and may kill it later without the pagehide that saves: the progress is
   // saved as it goes.
-  const onVisibility = () => { if (document.hidden) { pause(); saveProgress(); } };
+  const onVisibility = () => { if (document.hidden) { titleIntro?.close(); sound.stopTitleMusic(); pause(); saveProgress(); } };
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pagehide',saveProgress);
   const onBlur = () => pause(); window.addEventListener('blur', onBlur);
@@ -8242,6 +8272,9 @@ async function boot() {
         sim.world.step();
         sim.respawn = importedSpawn(sim.world, data.parts, new Set(importedScene.sources.keys()), sim.playerCollider, data.preferredSpawn); sim.resetPlayer();
         render.yaw = sim.player.heading + Math.PI; sound.reset(sim);
+        // The title may have used up its redraws while the first terrain
+        // package was downloading. Show the installed street immediately.
+        redrawHeld();
         const playButton=hud.button('play');
         playButton.hidden=false;
         playButton.textContent=campaign?'Start Game':walkDemo?`Explore ${WORLD_START.name}`:'Walk imported scene';
@@ -11421,5 +11454,19 @@ async function boot() {
     document.removeEventListener('pointerlockchange', onLockChange); canvas.removeEventListener('webglcontextlost', onContextLost); canvas.removeEventListener('webglcontextrestored', onContextRestored);
   };
 }
-boot().catch(error => { console.error(error); hud.button('play').textContent = 'Unable to start'; hud.menuMessage(`The game needs a browser with WebGL2 enabled. ${error instanceof Error ? error.message : ''}`); });
+boot().catch(error => {
+  console.error(error);
+  const button=hud.button('play');
+  if(error instanceof StartupModuleError){
+    // Failed module imports can stay rejected for this document's lifetime.
+    // A manual reload retries them without an automatic download loop.
+    button.hidden=button.disabled=false;
+    button.textContent='Retry startup';
+    button.onclick=()=>{button.disabled=true;location.reload();};
+    hud.menuMessage('Game code could not load. Check your connection and try again.');
+    return;
+  }
+  button.textContent = 'Unable to start';
+  hud.menuMessage(`The game needs a browser with WebGL2 enabled. ${error instanceof Error ? error.message : ''}`);
+});
 if (import.meta.hot) import.meta.hot.dispose(() => { cleanup(); app.replaceChildren(); });

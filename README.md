@@ -17,6 +17,8 @@ Weapons reload automatically. Use the map to set a waypoint. In flight, W/S chan
 
 Choose **Start Game → New Game** to play the opening. Existing saves are kept. At a save point, choose one of eight slots and confirm. To continue, choose **Start Game → Load Game** and select your save. Saves belong to this browser and site.
 
+Start Game also plays one of the original loading cues. The [startup media guide](docs/ASSETS.md#startup-movies-and-music) explains how to use local copies of the optional logo and title movies.
+
 ## Playing on a phone or tablet
 
 - Walk with the left stick and drag on the right to look. Tap the weapon icon to cycle forward or swipe left to cycle back.

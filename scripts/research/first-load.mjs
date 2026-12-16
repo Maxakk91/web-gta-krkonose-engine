@@ -171,6 +171,21 @@ async function checkSession(browser,url,local){
  }
  await page.locator('.map-close').tap();
  await page.locator('.world-map-panel').waitFor({state:'hidden'});
+ if(!local){
+  // Leave the running world before cutting the network. A new navigation
+  // must rebuild the menu and saved-slot list from the installed files.
+  await page.goto('about:blank');
+  await page.setViewportSize({width:667,height:375});
+  await context.setOffline(true);
+  const response=await page.goto(url.href,{waitUntil:'commit'});
+  assert.ok(response?.fromServiceWorker()&&response.ok());
+  await page.locator('#play:enabled').tap({timeout:30000});
+  assert.ok(await page.locator('#campaign-new').isEnabled());
+  await page.locator('#campaign-load').tap();
+  assert.deepEqual(await buttonsIn('dialog[open]'),slots);
+  assert.equal(await page.evaluate(slot=>localStorage.getItem(slot),slot),record);
+  console.log('Offline menu matched saved slots');
+ }
  recordMenu('loaded',{slot:4,errors});
  assert.deepEqual(errors,[]);
  return records;

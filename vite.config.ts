@@ -113,6 +113,11 @@ const worldPackedOnly = (): Plugin => {
 
 export default defineConfig({
   base: process.env.BASE_PATH || '/',
+  // Only offer the movie when the owner has provided a local copy.
+  define: {
+    'import.meta.env.TITLE_MOVIES': JSON.stringify(['Logo.mp4', 'GTAtitles.mp4']
+      .filter(name => existsSync(resolve('public/play/movies', name)))),
+  },
   plugins: [localWorkshopLinks(), rapierWasmFile(), serviceWorker(), worldPackedOnly()],
   // Browser runs must not reload mid-scenario or share optimizer state with another server.
   ...(process.env.PLAYWRIGHT_TEST ? {

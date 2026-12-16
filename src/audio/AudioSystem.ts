@@ -21,6 +21,7 @@ import type { Simulation } from '../simulation/Simulation';
 import { SoundEvents, type SoundEvent } from './events';
 import { parseAudioSettings, readAudioSettings, saveAudioSettings, type AudioSettings } from './settings';
 import { resumeAfterInterruption, useAmbientAudioSession } from './audioSession';
+import { decodeAudioWithDeadline } from './decodeAudioWithDeadline';
 
 export class AudioSystem {
   settings = readAudioSettings();
@@ -35,6 +36,8 @@ export class AudioSystem {
   /** A context a call or another app's audio suspended, started again at the next touch or key (audioSession.ts). */
   private recovery?: ReturnType<typeof resumeAfterInterruption>;
   private playing = false;
+  private titleCue?: number;
+  private title?: { request: AbortController; source?: AudioBufferSourceNode; gain?: GainNode };
   private disposed = false;
   private loaded = false;
   private failed = 0;
@@ -304,6 +307,52 @@ export class AudioSystem {
     if (this.disposed || this.context || this.unavailable) return;
     this.createContext();
   }
+  // The loading bank contains four stereo pairs. Play one cue per visit
+  // without waking the game's effects or waiting for music to start play.
+  async startTitleMusic(base: URL) {
+    if (this.title || this.disposed || this.playing || this.settings.muted || !this.settings.master) return;
+    this.unlock();
+    const ctx = this.context;
+    if (!ctx) return;
+    const request = new AbortController();
+    this.title = { request };
+    const timeout = setTimeout(() => request.abort(), 10000);
+    try {
+      const cue = this.titleCue ??= Math.floor(Math.random() * 4);
+      const response = await fetch(new URL(cue + '.m4a', base), {signal: request.signal});
+      if (!response.ok) throw Error('Title music unavailable');
+      const data = await response.arrayBuffer();
+      if (request.signal.aborted) return;
+      const buffer = await decodeAudioWithDeadline(ctx.decodeAudioData(data));
+      if (request.signal.aborted) return;
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      source.connect(gain).connect(this.analyser);
+      gain.gain.value = this.settings.master * nativeHeadroomGain(200);
+      source.onended = () => this.stopTitleMusic();
+      source.start();
+      this.title = {request,source,gain};
+    } catch {
+      // The campaign menu remains usable offline and without an AAC decoder.
+    } finally {
+      clearTimeout(timeout);
+      if (this.title?.request === request && (!this.title.source || request.signal.aborted)) this.stopTitleMusic();
+    }
+  }
+  stopTitleMusic() {
+    const title = this.title;
+    if (!title) return;
+    this.title = undefined;
+    title.request.abort();
+    if (title.source) {
+      title.source.onended = null;
+      title.source.stop();
+      title.source.disconnect();
+    }
+    title.gain?.disconnect();
+    this.reconcile();
+  }
   /** Called synchronously by Play/Continue so the browser sees a user gesture. */
   unlock() {
     if (this.disposed) return;
@@ -314,7 +363,7 @@ export class AudioSystem {
     try {
       if (typeof navigator !== 'undefined') useAmbientAudioSession(navigator as { audioSession?: { type: string } });
       const ctx = this.context = new AudioContext({ latencyHint: 'interactive' });
-      if (typeof window !== 'undefined') this.recovery = resumeAfterInterruption(ctx, () => this.playing && !this.disposed, () => this.unlock(), window);
+      if (typeof window !== 'undefined') this.recovery = resumeAfterInterruption(ctx, () => (this.playing || !!this.title) && !this.disposed, () => this.unlock(), window);
       this.master = ctx.createGain(); this.master.gain.value = 0;
       this.effects = ctx.createGain();
       const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -6; limiter.knee.value = 12;
@@ -333,20 +382,24 @@ export class AudioSystem {
     this.stateQueue = this.stateQueue.then(async () => {
       const ctx = this.context;
       if (!ctx || this.disposed || ctx.state === 'closed') return;
-      if (this.playing && ctx.state !== 'running') await ctx.resume();
-      else if (!this.playing && ctx.state === 'running') await ctx.suspend();
+      if (this.playing || this.title) {
+        if (ctx.state !== 'running') await ctx.resume();
+      } else if (ctx.state === 'running') await ctx.suspend();
     }).catch(() => {});
     // A resume the browser holds back (no gesture behind it, an interruption not over) waits for the next touch.
     this.recovery?.check();
   }
   setPlaying(playing: boolean) {
     this.playing = playing;
+    this.stopTitleMusic();
     if (playing) this.unlock();
     else { this.stopShots();  }
     this.applySettings(); this.reconcile();
   }
   setSettings(settings: AudioSettings) {
     this.settings = parseAudioSettings(settings); saveAudioSettings(this.settings);
+    if (this.settings.muted || !this.settings.master) this.stopTitleMusic();
+    else if (this.title?.gain) this.title.gain.gain.value = this.settings.master * nativeHeadroomGain(200);
     if(this.settings.muted||this.settings.master===0||this.settings.effects===0)this.stopShots();
     this.applySettings();
   }
@@ -419,6 +472,7 @@ export class AudioSystem {
       native:this.native?{...this.native.snapshot(),frames:this.nativeFrames}:null,nativeCombatBanks:this.combatBanks.size,combatShots:this.combatShots,nativeFootstepBanks:this.nativeFeet?.length??0,nativeShotsPlayed:this.nativeShotsPlayed,speechPlayed:this.speechPlayed,tracksPlayed:this.tracksPlayed,trackPlaying:!!this.track,ambiencePlayed:this.ambiencePlayed,ambienceGain:this.ambience?+this.ambience.gain.gain.value.toFixed(4):null,ambienceRate:this.ambience?this.ambienceRate:null,speechVoices:this.speechVoices.size,buffers: this.nativeBuffers.size, voices: this.voices.size, shotsPlayed: this.shotsPlayed, rms, settings: { ...this.settings } };
   }
   dispose() {
+    this.stopTitleMusic();
     this.nativeLoad++;this.nativeFeet=undefined;this.native?.reset();this.nativeChannels?.dispose();this.combatBanks.clear();this.nativeBuffers.clear();
     for(const slot of [...this.speechVoices.keys()])this.stopSpeech(slot);
     this.stopTrack();this.stopAmbience();
