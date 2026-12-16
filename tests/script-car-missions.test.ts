@@ -1510,6 +1510,28 @@ test.each([[-2,-1],[2,1]])('a braking escort clears a pedalling bicycle at z=%i 
  expect(missions.mission(driver.car)).toBe('escort');
 });
 
+test.each([30,60,120])('a stalled side escort does not pulse the throttle into the rider at %i Hz',hz=>{
+ const ai=new ScriptCarMissions(()=>undefined),car=sized(0,0),bike=sized(1.57,-.4);
+ Object.assign(bike.raw,{modelId:481,gasPedal:1});
+ ai.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ ai.carMission(car.car,{mission:29,target:bike.car,cruise:30,style:3});
+ const step=(z:number)=>{
+  bike.at.z=z;
+  ai.step(1/hz);
+  return car.car.autopilot!.native!;
+ };
+ // Crossing the half-metre threshold normally starts the car.
+ expect(step(-.6).gas).toBeGreaterThan(0);
+ car.contacts.add(bike.car);
+ for(let i=0;i<hz;i++){
+  const pedals=step(i%2?-.6:-.4);
+  expect(pedals.gas).toBe(0);
+  expect(pedals.brake).toBeGreaterThan(0);
+ }
+ step(-.6);
+ expect(step(-.6).gas).toBeLessThan(0);
+});
+
 test('pedal taps count towards clearing an escort, a sustained release cancels the request',()=>{
  const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,2);
  Object.assign(bike.raw,{modelId:481,gasPedal:0});

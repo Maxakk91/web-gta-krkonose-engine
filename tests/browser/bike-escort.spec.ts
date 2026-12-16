@@ -6,6 +6,8 @@ for (const [scenario, title] of [
   ['pinned', 'a rider can back away from a pinned escort and steer past its rear bumper'],
   ['crossing', 'a joining escort yields at the BMX crossing'],
   ['overlap', 'a rider can pedal out of an initial overlap with a stopped escort'],
+  ['sideLeft', 'an escort releases a rider turning into its left station'],
+  ['sideRight', 'an escort releases a rider turning into its right station'],
   ['stopped', 'a stopped escort gives a pedalling BMX room to move'],
   ['turn', 'a parallel escort leaves the braking rider room to turn left'],
   ['mirror', 'a parallel escort leaves the braking rider room to turn right'],
@@ -19,7 +21,8 @@ for (const [scenario, title] of [
         crossing = scenario === 'crossing',
         turn = scenario === 'turn' || scenario === 'mirror',
         drift = scenario === 'drift' || scenario === 'driftRight',
-        side = scenario === 'mirror' || scenario === 'driftRight' ? -1 : 1;
+        wedged = scenario === 'sideLeft' || scenario === 'sideRight',
+        side = scenario === 'sideRight' || scenario === 'mirror' || scenario === 'driftRight' ? -1 : 1;
       const [
         { openStaticWorld },
         { openStaticWorldVehicles },
@@ -63,13 +66,15 @@ for (const [scenario, title] of [
         scene,
         await loadFixedWorldBike(catalog, { modelId: 481, primaryColor: -1, secondaryColor: -1 }),
         { x: 0, y: 1.5, z: 0 },
-        pinned ? -1.213 : 0,
+        pinned ? -1.213 : wedged ? -.05 * side : 0,
       );
       const car = new WorldCar(
         sim,
         scene,
         await loadFixedWorldCar(catalog, { modelId: 412, primaryColor: 53, secondaryColor: 0 }),
-        pinned ? { x: 1.54, y: 1.3, z: 3.31 } : crossing
+        pinned ? { x: 1.54, y: 1.3, z: 3.31 } : wedged
+          ? { x: -1.57 * side, y: 1.3, z: .4 }
+          : crossing
           ? { x: -11, y: 1.3, z: -15.5 }
           : drift
             ? { x: -2.2 * side, y: 1.3, z: 0.2 }
@@ -95,6 +100,9 @@ for (const [scenario, title] of [
         for (let i = 0; i < 60; i++) step(0);
         if (!bike.interact()) throw Error('BMX unavailable');
         for (let i = 0; i < 60; i++) step(0);
+        // At 201.416 s in the touch run the rider is 0.4 m ahead of
+        // center, steering towards the car with both wheels down.
+        if (wedged) bike.body.setLinvel({ x: 0, y: 0, z: -.4 }, true);
         if (pinned) bike.body.setLinvel({ x: 0.38, y: 0, z: -0.14 }, true);
         if (crossing) {
           bike.body.setLinvel({ x: 0, y: 0, z: -19.9 }, true);
@@ -127,7 +135,8 @@ for (const [scenario, title] of [
           released = false;
         for (let i = 0; i < (crossing ? 90 : turn ? 140 : pinned ? 390 : 300); i++) {
           const blocked=car.frontBlocked;
-          if (turn) step(i >= 70 ? 1 : 0, i >= 72 && i < 112 ? -side : 0, i < 31);
+          if (wedged) step(1, i < 120 ? -.9 * side : 0);
+          else if (turn) step(i >= 70 ? 1 : 0, i >= 72 && i < 112 ? -side : 0, i < 31);
           else if (pinned) {
             if (i < 145) step(1, 1);
             else if (i < 215) step(-1, i >= 180 ? 1 : 0);
@@ -171,6 +180,11 @@ for (const [scenario, title] of [
       expect(result.gasAgainstWall).toBe(0);
       expect(-result.across).toBeGreaterThan(2);
       expect(result.travel).toBeGreaterThan(4);
+    } else if (scenario === 'sideLeft' || scenario === 'sideRight') {
+      console.log('Side contact', scenario, JSON.stringify(result));
+      expect(result.contactFrames).toBeGreaterThan(0);
+      expect(result.maxStop).toBeLessThan(90);
+      expect(result.travel).toBeGreaterThan(20);
     } else if (scenario === 'drift' || scenario === 'driftRight') {
       expect(result.contactFrames, JSON.stringify(result)).toBe(0);
       expect(result.travel).toBeGreaterThan(65);

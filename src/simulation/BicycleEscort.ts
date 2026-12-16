@@ -178,15 +178,18 @@ export class BicycleEscort{
   // a brief contact gap or a pedal tap interrupt the wait without resetting it.
   const pressure=rider.pedals;
   const pedalling=!bike.brake&&!(pressure?.reverse)&&((pressure?.accelerate??0)>0||(bike.gasPedal??0)>0);
-  if(!pedalling||pedals.brake<=0||!car.hasBodyContact(bike)){
+  // A small change in the bicycle's heading can put the station just
+  // ahead again. Don't pulse the throttle into the rider during a stop.
+  const holding=block&&block.release===undefined&&now-block.last<=.25;
+  if(!pedalling||(!holding&&pedals.brake<=0)||!car.hasBodyContact(bike)){
    if(block&&now-block.last>.25)this.blockedRider=undefined;
    return pedals;
   }
-  if(!block||block.release!==undefined||now-block.last>.25){
+  if(!holding){
    this.blockedRider={since:now,last:now};return pedals;
   }
   block.last=now;
-  if(now-block.since<1)return pedals;
+  if(now-block.since<1)return pedals.brake>0?pedals:{...COAST,brake:.1};
   block.release=now;block.direction=away;
   if(away>0&&beside(side)){
    const f=rider.forward,alignment=f.x*state.forward.x+f.y*state.forward.y;
