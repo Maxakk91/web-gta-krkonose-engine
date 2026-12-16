@@ -551,8 +551,8 @@ test('assigning a leader keeps the temporary action and uses the truncated follo
  missions.player=player;
  missions.step(.02);
  expect(pedals()?.gas).toBeCloseTo(.3);
- expect(leadPosition).toHaveBeenCalledTimes(2);
- expect(ownPosition).toHaveBeenCalledTimes(2);
+ expect(leadPosition).toHaveBeenCalledTimes(1);
+ expect(ownPosition).toHaveBeenCalledTimes(1);
  expect(player).not.toHaveBeenCalled();
 });
 
@@ -1734,4 +1734,30 @@ test('a stationary bicycle formation waits at the wall without probing or revers
   expect(car.autopilot!.native!.gas).toBe(0);
  }
  expect(rear).not.toHaveBeenCalled();
+});
+
+test('the side escort reads both positions once per tick and follows fresh positions next tick',()=>{
+ const missions=new ScriptCarMissions(()=>undefined),driver=sized(-4,0),bike=sized(0,0);
+ Object.assign(bike.raw,{modelId:481});
+ missions.player=()=>({position:bike.at,vehicle:bike.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:29,target:bike.car,cruise:30,style:3});
+ const reads=[driver,bike].map(({raw})=>vi.spyOn(raw.car.body,'translation'));
+ for(const z of [0,-8,0]){
+  bike.at.z=z;
+  missions.step(1/60);
+  expect(driver.car.autopilot!.native!.gas>0).toBe(z<0);
+  expect.soft(reads.map(read=>read.mock.calls.length)).toEqual([1,1]);
+  for(const read of reads)read.mockClear();
+ }
+});
+
+test('an escort switches to the road using the player even when its leader stays close',()=>{
+ const missions=coordinateMissions(),driver=sized(0,0),leader=sized(0,-8),player=sized(0,40);
+ missions.player=()=>({position:leader.at,vehicle:player.car,velocity:{x:0,y:0,z:0}});
+ missions.carMission(driver.car,{mission:29,target:leader.car,cruise:30,style:3});
+ missions.step(1/60);
+ expect(missions.mission(driver.car)).toBe('escortFar');
+ player.at.z=-10;
+ missions.step(1/60);
+ expect(missions.mission(driver.car)).toBe('escort');
 });

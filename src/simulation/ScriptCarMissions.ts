@@ -604,9 +604,9 @@ export class ScriptCarMissions{
    case 'ramCarClose':{const t=targetNative();return t?steerHeadingForTarget(state,t.at,m.cruise,weave):undefined;}
    case 'killPedClose':return steerHeadingForTarget(state,toNative(m.goal),m.cruise,weave);
    case 'followCarClose':{
-    const t=targetNative();if(!t||!m.target)return undefined;
-    const a=state.position,b=t.at;
-    return followCarClosePedals(steerHeadingForTarget(state,t.at,m.cruise,weave),Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),m.followDistance??0,Math.hypot(t.speed.x,t.speed.y),Math.hypot(state.moveSpeed.x,state.moveSpeed.y));
+    if(!m.target)return undefined;
+    const a=state.position,b=toNative(m.goal),speed=speedOf(m.target);
+    return followCarClosePedals(steerHeadingForTarget(state,b,m.cruise,weave),Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),m.followDistance??0,Math.hypot(speed.x,speed.y),Math.hypot(state.moveSpeed.x,state.moveSpeed.y));
    }
    // MISSION_DO_DRIVEBY_CLOSE (iOS 0x100199968): heading for the point 10 units off the target square to the line from
    // the car (CVector::Normalise, x 1 when there is no line), on the side the low bit of the car's seed picks.
@@ -633,7 +633,7 @@ export class ScriptCarMissions{
    }
    case 'escort':{
     const target=m.target;if(!target?.nativeBody)return undefined;
-    const body=target.car.body,p=body.translation(),r=body.rotation(),v=body.linvel();
+    const body=target.car.body,p=m.goal,r=body.rotation(),v=body.linvel();
     const q=new Quaternion(r.x,r.y,r.z,r.w),forward=toNative(new Vector3(0,0,-1).applyQuaternion(q));
     const right=toNative(new Vector3(1,0,0).applyQuaternion(q)),moveSpeed={x:v.x/50,y:-v.z/50,z:v.y/50};
     const b=target.nativeBody.boundsMax,o=car.nativeBody.boundsMax;
@@ -745,7 +745,7 @@ export class ScriptCarMissions{
     m.link=joinCarWithRoadSystem(paths.areas,toNative(p),this.forward(car));
    }
    const ghost=remote&&!!m.link;
-   car.autopilot=this.drive(car,m,dt,signalMs,previousMs,ghost);
+   car.autopilot=this.drive(car,m,p,dt,signalMs,previousMs,ghost);
    const parking=m.parking;
    if(parking&&!car.waitingForCollision&&car.needsGhostRoad?.()!==true){
     if(parking.phase==='stopping')this.finishParking(car,m);
@@ -767,7 +767,10 @@ export class ScriptCarMissions{
   const response=m.occupantResponse;
   const target=pedTarget??this.targetPosition(m,player);
   if(!target){m.kind='none';return;}
-  const reference=escort&&player?(player.vehicle?.car.body.translation()??player.position):target;
+  // Steering and the near/far test share this tick's Rapier read when
+  // the player rides the leader. A separate player vehicle can be elsewhere.
+  const reference=escort&&player&&player.vehicle!==m.target
+   ?player.vehicle?.car.body.translation()??player.position:target;
   const d2=(reference.x-p.x)**2+(reference.z-p.z)**2,close=m.straightLineDistance,far=car.lawEnforcer?50:close+5;
   let rejoin=false;
   switch(m.kind){
@@ -815,6 +818,9 @@ export class ScriptCarMissions{
     }
     break;
   }
+  // Close followers also steer at the current leader. Refresh on
+  // every tick, including the one that leaves the far road mission.
+  if(m.kind==='escort'||m.kind==='followCarClose')m.goal=target;
   if(ROAD_KINDS.has(m.kind)){
    m.goal=target;
    if(rejoin)m.joinedAt=this.seconds;
@@ -914,13 +920,13 @@ export class ScriptCarMissions{
   m.temp={action:TEMPACT[recovery.action],until:this.seconds+recovery.ms/1000,recoveryMode:clock.recoveryMode};
   if(recovery.horn)car.playCarHorn?.();
  }
- private drive(car:ScriptDrivable,m:Mission,dt:number,signalMs:number,previousMs:number,ghost:boolean):WorldCar['autopilot']{
+ private drive(car:ScriptDrivable,m:Mission,p:Mission['goal'],dt:number,signalMs:number,previousMs:number,ghost:boolean):WorldCar['autopilot']{
   // SteerAICarWithPhysics clears the old reference before dispatching the mission (iOS 0x100198534).
   car.obstructingEntity=undefined;
   if(car.honkAtPed!==undefined)car.honkAtPed=false;
   if(car.stoppedForLight!==undefined)car.stoppedForLight=false;
   if(m.parking?.phase==='stopping')return nativeAutopilot(HOLD);
-  const p=car.car.body.translation(),v=car.car.body.linvel(),forward3=this.forward3(car),l=Math.hypot(forward3.x,forward3.y)||1;
+  const v=car.car.body.linvel(),forward3=this.forward3(car),l=Math.hypot(forward3.x,forward3.y)||1;
   const f={x:forward3.x/l,y:forward3.y/l};
   const bicycle=car.modelId!==undefined&&BMX_MODELS.has(car.modelId);
   const state={position:toNative(p),forward:f,moveSpeed:{x:v.x/50,y:-v.z/50,z:v.y/50},forward3,bicycle};
