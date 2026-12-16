@@ -432,7 +432,12 @@ export class WorldFleet {
    if(id===undefined||id<400||id>611)return undefined;
    return {
     id,
-    retain:(owner:object)=>this.catalogReady.then(catalog=>catalog.retainModel(id,owner)),
+    resident:()=>{
+     if(this.catalog?.retainedModelReady(id))return true;
+     for(const {vehicle} of this.nativeVehicles())if(vehicle.modelId===id)return true;
+     return false;
+    },
+    retain:(owner:object)=>this.catalog?this.catalog.retainModel(id,owner):this.catalogReady.then(catalog=>catalog.retainModel(id,owner)),
     release:(owner:object)=>{
      if(this.catalog)this.catalog.releaseModel(id,owner);
      else void this.catalogReady.then(catalog=>catalog.releaseModel(id,owner),()=>{});

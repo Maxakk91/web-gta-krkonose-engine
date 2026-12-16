@@ -132,7 +132,7 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
   const positions=asset.model.geometries.flatMap(g=>[...g.positions]);
   return boxCollisionFallback(name,new Float32Array(positions));
  }
- const retainedModels=new Map<number,{read:ReturnType<typeof readVehicleModel>;owners:Set<object|undefined>}>();
+ const retainedModels=new Map<number,{read:ReturnType<typeof readVehicleModel>;owners:Set<object|undefined>;ready:boolean}>();
  return {definitions,handling,colors,flyingHandling,carGroups,colourRotation,lightsOnTexture,plateBackground,upgrades,rawPopulationCycle,populationCycle,populationCarModelsAt(zoneType:number,day:number,hour:number){return populationCarModels(populationCycleAt(populationCycle,zoneType,day,hour),carGroups);},
  pendingVehicleModels:()=>pendingVehicleModels.size,
  collisionBounds(modelId:number){
@@ -144,12 +144,16 @@ export async function openStaticWorldVehicles(source:Awaited<ReturnType<typeof o
   void task.catch(()=>{if(boxes.get(modelId)===task)boxes.delete(modelId);});
   return task;
  },
+ retainedModelReady:(modelId:number)=>retainedModels.get(modelId)?.ready===true,
  retainModel(modelId:number,owner?:object){
   const cached=retainedModels.get(modelId);
   if(cached){cached.owners.add(owner);return cached.read;}
   const vehicle=definitions.find(v=>v.id===modelId);requireAsset(vehicle,'Vehicle ID is missing.');
-  const pending=readVehicleModel(vehicle!);retainedModels.set(modelId,{read:pending,owners:new Set([owner])});
-  void pending.catch(()=>{if(retainedModels.get(modelId)?.read===pending)retainedModels.delete(modelId);});
+  const pending=readVehicleModel(vehicle!),entry={read:pending,owners:new Set([owner]),ready:false};
+  retainedModels.set(modelId,entry);
+  void pending.then(()=>{entry.ready=true;},()=>{
+   if(retainedModels.get(modelId)===entry)retainedModels.delete(modelId);
+  });
   return pending;
  },
  releaseModel(modelId:number,owner?:object){

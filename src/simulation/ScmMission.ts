@@ -2626,8 +2626,12 @@ export class ScmMission {
     if(dependency&&load)this.runtime.game.animBlocks.requestModelAnimation(dependency.id,dependency.block,name=>load.call(this.world,name),this.runtime.currentThread);
    },
    hasModelLoaded:model=>{
-    const id=typeof model==='number'?model:this.world.scriptModel?.(model)?.id;
-    if(id!==undefined&&!this.runtime.game.modelRequests.ready(id))return false;
+    const named=typeof model==='string'?this.world.scriptModel?.(model):undefined;
+    const id=typeof model==='number'?model:named?.id;
+    if(id!==undefined){
+     const ready=this.runtime.game.modelRequests.ready(id)??(named??this.world.scriptModel?.(id))?.resident?.();
+     if(ready===false)return false;
+    }
     const dependency=this.world.scriptModelAnimation?.(model);
     return !dependency||this.runtime.game.animBlocks.modelAnimationReady(dependency.id);
    },
@@ -3416,6 +3420,7 @@ export class ScmMission {
   this.adapterRef=adapter;
   const {runtime,header}=ScmRuntime.load(script,adapter,this.random);
   this.runtime=runtime;
+  if(this.world.loadScriptAnimationBlock)runtime.game.animBlocks.stream=name=>this.world.loadScriptAnimationBlock!(name);
   runtime.game.specialCharacters.stream=(id,name)=>this.world.scriptModel?.(id,name);
   // CAECutsceneTrackManager's channel: the beat tracks and the mission-passed tune are heard through the host.
   runtime.game.cutsceneTrack.stream=this.world.beatTracks;runtime.game.cutsceneTrack.audio=this.world.trackAudio;

@@ -153,6 +153,83 @@ describe('the animation blocks a script holds',()=>{
   expect(blocks.modelAnimationReady(510)).toBe(true);
   expect(blocks.flushRequested()).toBeUndefined();
  });
+ test('a model releasing a shared animation leaves the explicit script read in flight',async()=>{
+  const game=new ScmGameState(),blocks=game.animBlocks,mission={},model={};
+  let finish!:(value:boolean)=>void;
+  const stream=vi.fn(()=>new Promise<boolean>(resolve=>{finish=resolve;}));
+  blocks.stream=stream;
+  blocks.request('SHOP',mission);
+  blocks.requestModelAnimation(10,'shop',stream,model);
+  blocks.releaseThread(model);
+  blocks.service(200);
+  await Promise.resolve();
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(blocks.hasLoaded('shop')).toBe(false);
+  const flush=blocks.flushRequested();
+  expect(flush).toBeDefined();
+  finish(true);
+  await flush;
+  expect(blocks.hasLoaded('shop')).toBe(true);
+  blocks.releaseThread(mission);
+  expect(blocks.hasLoaded('shop')).toBe(false);
+ });
+
+ test('a late animation cannot unblock a new request for the same name',async()=>{
+  const blocks=new ScmGameState().animBlocks,first={},second={};
+  let finish!:(value:boolean)=>void;
+  blocks.stream=()=>new Promise<boolean>(resolve=>{finish=resolve;});
+  blocks.request('FOOD',first);
+  const old=blocks.flushRequested();
+  await Promise.resolve();
+  const finishOld=finish;
+  blocks.releaseThread(first);
+  blocks.request('food',second);
+  finishOld(true);
+  await old;
+  expect(blocks.hasLoaded('FOOD')).toBe(false);
+  finish(true);
+  await blocks.flushRequested();
+  expect(blocks.hasLoaded('FOOD')).toBe(true);
+ });
+
+ test('a failed explicit request holds the script until the retry succeeds',async()=>{
+  const game=new ScmGameState(),blocks=game.animBlocks;
+  const stream=vi.fn<(name:string)=>Promise<boolean>>().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(true);
+  blocks.stream=stream;
+  const poll=()=>run(withName(scmOpcode('HAS_ANIMATION_LOADED'),'MISC'),game).condition;
+  run(withName(scmOpcode('REQUEST_ANIMATION'),'MISC'),game);
+  await expect(blocks.flushRequested()).rejects.toThrow('Animation download failed');
+  expect(poll()).toBe(false);
+  await blocks.flushRequested();
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(poll()).toBe(true);
+ });
+
+ test('blocking loads surface a failed decode even when it settled before the flush',async()=>{
+  const blocks=new ScmGameState().animBlocks;
+  blocks.stream=async()=>{throw new Error('Bad animation header');};
+  blocks.request('SHOP',{});
+  await new Promise<void>(resolve=>setTimeout(resolve,0));
+  await expect(blocks.flushRequested()).rejects.toThrow('Animation download failed: SHOP');
+  expect(blocks.scriptReady('SHOP')).toBe(false);
+ });
+
+ test('confirmed absence allows the optional script fallback without publishing clips',async()=>{
+  const game=new ScmGameState(),blocks=game.animBlocks,owner={};
+  blocks.stream=async()=>false;
+  blocks.request('ABSENT',owner);
+  const poll=()=>run(withName(scmOpcode('HAS_ANIMATION_LOADED'),'ABSENT'),game).condition;
+  expect(poll()).toBe(false);
+  await blocks.flushRequested();
+  expect(poll()).toBe(true);
+  expect(blocks.hasLoaded('ABSENT')).toBe(false);
+  blocks.requestModelAnimation(1,'absent',blocks.stream,owner);
+  expect(poll()).toBe(false);
+  await expect(blocks.flushRequested()).rejects.toThrow('Missing model animation');
+  blocks.releaseThread(owner);
+  expect(poll()).toBe(false);
+ });
+
  test('a held dependency retries after a transient download failure at the streaming cadence',async()=>{
   const blocks=new ScmGameState().animBlocks;
   const load=vi.fn<(name:string)=>Promise<boolean>>().mockRejectedValueOnce(new WorldDownloadError('offline')).mockResolvedValue(true);

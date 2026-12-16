@@ -669,7 +669,7 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  // --- Animation blocks (iOS 0x1001e3148, 0x1001e41b8 and 0x1001e3358).
  REQUEST_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.request(t.text(p[0]),t);},
- HAS_ANIMATION_LOADED:(t,p,i)=>{t.updateCompareFlag(game(t,i).animBlocks.hasLoaded(t.text(p[0])),negated(i));},
+ HAS_ANIMATION_LOADED:(t,p,i)=>{t.updateCompareFlag(game(t,i).animBlocks.scriptReady(t.text(p[0])),negated(i));},
  REMOVE_ANIMATION:(t,p,i)=>{game(t,i).animBlocks.remove(t.text(p[0]),t);},
  // --- CVehicleRecording (VehicleRecording.cpp is reversed; these dispatches are not, and each names the
  // routine it reaches). Reading the file and driving the car are the host's.

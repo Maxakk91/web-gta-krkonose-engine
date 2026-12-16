@@ -84,7 +84,7 @@ export class ScmSpecialCharacters {
  }
  loaded(slotId:number){
   const index=this.index(slotId);
-  return this.slots[index]!==undefined&&this.models.ready(SPECIAL_MODELS_RESOURCE_ID+index);
+  return this.slots[index]!==undefined&&this.models.ready(SPECIAL_MODELS_RESOURCE_ID+index)!==false;
  }
  at(slotId:number){return this.slots[this.index(slotId)];}
  get count(){return this.slots.filter(Boolean).length;}

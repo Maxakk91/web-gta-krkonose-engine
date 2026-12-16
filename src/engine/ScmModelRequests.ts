@@ -2,6 +2,7 @@ import {assetConnectionRetryMs} from '../assets/assetConnectionRetry';
 
 export interface ScriptModel {
  id:number;
+ resident?():boolean;
  retain(owner:object):Promise<unknown>;
  release(owner:object):void;
 }
@@ -40,7 +41,8 @@ export class ScmModelRequests {
   }).finally(()=>{request.reading=undefined;});
  }
  requested(id:number){return this.requests.has(id);}
- ready(id:number){return this.requests.get(id)?.ready??true;}
+ /** An unrequested asset can still be resident in the world. */
+ ready(id:number){return this.requests.get(id)?.ready;}
  release(id:number,thread?:object){
   const request=this.requests.get(id);
   if(!request?.threads.delete(thread)||request.threads.size)return;

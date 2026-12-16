@@ -1,3 +1,4 @@
+import {SPECIAL_MODELS_RESOURCE_ID,SPECIAL_PED_MODELS} from '../engine/ScmCutscene';
 import {inArea} from '../engine/areaCode';
 import {createPartnerChat,stepPartnerChat,type PartnerChatState} from './nativePartnerChat';
 import type {NativePointLights} from '../world/nativePointLights';
@@ -3324,14 +3325,21 @@ export class WorldPedestrians {
   * archive name and can be reassigned while the old read is in flight. */
  scriptPedestrianModel(model:number|string,specialName?:string){
   const id=typeof model==='number'?model:this.catalog?.pedModelId(model);
-  if(id===undefined||id<=0||id>=300||id>=290&&!specialName)return undefined;
+  if(id===undefined||id<=0||id>=SPECIAL_MODELS_RESOURCE_ID+SPECIAL_PED_MODELS)return undefined;
   let held:{catalog:Catalog;name:string}|undefined,cancelled=false;
   return {
    id,
+   resident:()=>{
+    const name=specialName??this.catalog?.pedModelName(id);
+    return !!name&&(!!this.catalog?.loadedCharacter(name)||this.hasPopulationModelReference(name));
+   },
    retain:async(owner:object)=>{
     const catalog=this.catalog??await this.catalogLoad;
     if(cancelled)return;
-    const name=specialName?.toLowerCase()??catalog?.pedModelName(id);
+    // A direct numeric request can precede any slot binding. Use the resident
+    // roster entry spawnScripted will select without assigning a name to the slot.
+    const name=specialName?.toLowerCase()??(catalog&&id>=SPECIAL_MODELS_RESOURCE_ID
+     ?catalog.modelNames[id%catalog.modelNames.length]:catalog?.pedModelName(id));
     if(!catalog||!name)throw new Error('Missing script pedestrian model '+id);
     held={catalog,name};
     await catalog.retainCharacter(name,owner);
