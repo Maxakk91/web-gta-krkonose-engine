@@ -65,6 +65,9 @@ test('BMX contact uses the pedestrian impact before reporting a crime or chargin
     if(player)bike.finishEnter();
     const origin=bike.body.translation();
     bike.body.setLinvel({x:0,y:0,z:-speed},true);
+    // Isolate damage reporting. A separate evasive dive by an officer
+    // registers its own two events even if the bike misses completely.
+    crowd.damageRandom.next=()=>16000;
     // Approach the pedestrian in short steps. Stop at the first actual contact.
     let contacts=0;
     const probe=new RAPIER.Capsule(.6,.42);
@@ -92,4 +95,58 @@ test('BMX contact uses the pedestrian impact before reporting a crime or chargin
  expect(result.emptyHit).toEqual(result.light);
  expect(result.playerHit).toEqual(result.firm);
  expect(result.fast).toMatchObject({health:0,armour:0,crimes:[11],stars:1});
+});
+
+test('pedestrians see a ridden BMX before impact, with a single position read per step',async({page})=>{
+ await page.goto('/models.html');
+ const results=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{WorldPedestrians},
+   {Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/WorldPedestrians.ts',
+   '/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const base=new URL('/play/world/',location.href).href;
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(base));
+  const assets=await loadFixedWorldBike(catalog,{modelId:481,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),scene=new THREE.Scene();
+  sim.world.createCollider(RAPIER.ColliderDesc.cuboid(40,.5,40).setTranslation(2490,12,1680));
+  sim.respawn={x:2491.5,y:12.55,z:1702};sim.resetPlayer();sim.world.step();sim.player.grounded=true;
+  const crowd=new WorldPedestrians(sim,scene,base,()=>undefined);
+  const bike=new WorldBike(sim,scene,assets,{x:2490,y:13.5,z:1700},0);
+  crowd.bikes=()=>[bike];
+  try{
+   const peds:{evade?:{kind:string};down:number}[]=[];
+   for(const dx of [.2,4,8,12]){
+    const p=await crowd.spawnScripted('MALE01',{x:2490+dx,y:12.55,z:1693},0);
+    Object.assign(p,{collisionWait:undefined,order:undefined,loiter:true});
+    peds.push(p);
+   }
+   // Fix the response roll. A rider is still seven metres from the first pedestrian.
+   crowd.damageRandom.next=()=>0;
+   const body=bike.body,pose=body.translation.bind(body);
+   let reads=0;
+   body.translation=()=>{reads++;return pose();};
+   const step=(speed:number)=>{
+    body.setLinvel({x:0,y:0,z:-speed},true);
+    reads=0;
+    crowd.beforeStep(1/60,[]);
+    return {reads,evade:peds.map(p=>p.evade?.kind??null),damage:peds.some(p=>p.down>0)};
+   };
+   const empty=[step(10),step(10)];
+   bike.finishEnter();
+   const slow=[step(1),step(1)];
+   const moving=[step(10),step(10)];
+   return {empty,slow,moving};
+  }finally{crowd.dispose();bike.dispose();sim.dispose();}
+ });
+ console.log('Pedestrian warning',JSON.stringify(results));
+ const still=[null,null,null,null];
+ for(const step of [...results.empty,...results.slow,results.moving[0]])expect(step.evade).toEqual(still);
+ expect(results.moving[1].evade).toEqual(['dive',null,null,null]);
+ for(const step of [...results.empty,...results.slow,...results.moving]){
+  expect(step.reads).toBe(1);
+  expect(step.damage).toBe(false);
+ }
 });

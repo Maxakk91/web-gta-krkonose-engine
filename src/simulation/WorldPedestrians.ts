@@ -121,6 +121,7 @@ type EscapeBoarding={car:WorldCar;entry:DriverEntry;phase?:EscapeEntryPhase;
  clips?:Partial<Record<EscapeEntryPhase,BusEntryClip>>;victimLeaving?:()=>boolean;time:number};
 import type {WorldBike} from './WorldBike';
 import type {WorldBoat} from './WorldBoat';
+type PedBike=Pick<WorldBike,'body'|'nativeBody'|'occupied'|'boundRadius'|'quad'|'horn'|'autopilot'>;
 /** A vehicle the ped strike pass tests: a car, or a bike, which CPhysical::ApplyCollision treats alike. */
 type PedStriker={body:RAPIER.RigidBody;nativeBody:WorldCar['nativeBody'];occupied:boolean;boundRadius?:number;car?:WorldCar;/** A train carriage: CPhysical::ProcessCollisionSectorList's train branch decides the kill. */train?:boolean};
 
@@ -2936,8 +2937,8 @@ export class WorldPedestrians {
   /** The same CEventGunShot for the peds in vehicles (the traffic drivers): the shot's point, whether it was silenced,
    * and whether the player fired it. */
   onGunShot?:(shot:HeardGunshot)=>void;
-  /** The bikes the ped strike pass tests with the cars. */
-  bikes?:()=>Iterable<Pick<WorldBike,'body'|'nativeBody'|'occupied'|'boundRadius'|'quad'>>;
+  /** Bikes participate in both the approach warning and the contact pass. */
+  bikes?:()=>Iterable<PedBike>;
  /** SurfaceInfos_c::IsShootThrough for a bullet line's face (the host's surface table). */
  isShootThrough?:(hit:RAPIER.RayColliderIntersection)=>boolean;
   /** The train carriages, which strike peds as the train branch of ProcessCollisionSectorList does. */
@@ -5725,7 +5726,7 @@ export class WorldPedestrians {
   }
   /** A vehicle as CEventPotentialGetRunOver needs it, or undefined when it is not moving. */
   /** The moving vehicles for this step's run-over scan, built once in beforeStep for every ped. */
-  private runOverVehicles=new Map<WorldCar,GetRunOverVehicle>();
+  private runOverVehicles:(GetRunOverVehicle&{body:RAPIER.RigidBody})[]=[];
   /** CPed::DeadPedMakesTyresBloody for a body lying at `at` (browser space); see nativeTyreBlood.ts. */
   private deadPedMakesTyresBloody(at:{x:number;y:number;z:number},cars:Iterable<WorldCar>){
    const ped={x:at.x,y:-at.z,z:at.y};
@@ -5748,21 +5749,22 @@ export class WorldPedestrians {
     }
    }
   }
-  private runOverVehicle(car:WorldCar):GetRunOverVehicle|undefined{
-   const body=car.car.body;if(!body.isEnabled())return undefined;
+  private runOverVehicle(car:WorldCar|PedBike,body:RAPIER.RigidBody,t:RAPIER.Vector){
+   if(!car.occupied&&!car.autopilot)return;
    const v=body.linvel(),q=body.rotation(),rot=new Quaternion(q.x,q.y,q.z,q.w);
    const f=new Vector3(0,0,-1).applyQuaternion(rot),r=new Vector3(1,0,0).applyQuaternion(rot);
    const fl=Math.hypot(f.x,f.z),rl=Math.hypot(r.x,r.z);if(fl<1e-3||rl<1e-3)return undefined;
    const forward={x:f.x/fl,z:f.z/fl},forwardSpeed=(v.x*f.x+v.y*f.y+v.z*f.z)/50,horn=(car.horn?.counter??0)>0;
    // A stopped vehicle warns nobody in its path, but a honking player's warns those near it.
    if(Math.abs(forwardSpeed)<.01&&!(car.occupied&&horn))return undefined;
-   const t=body.translation(),b=car.nativeBody;
-   return {position:{x:t.x,z:t.z},height:t.y,forward,right:{x:r.x/rl,z:r.z/rl},forward3:{x:f.x,y:f.y,z:f.z},right3:{x:r.x,y:r.y,z:r.z},
-    boundsMin:{x:b.boundsMin.x,y:b.boundsMin.y},boundsMax:{x:b.boundsMax.x,y:b.boundsMax.y},forwardSpeed,horn,playerDriven:!!car.occupied,aiDriven:!car.occupied&&!!car.autopilot&&car.inActiveRange(),scanHalf:car.pedDangerScan};
+   const b=car.nativeBody;
+   return {body,position:{x:t.x,z:t.z},height:t.y,forward,right:{x:r.x/rl,z:r.z/rl},forward3:{x:f.x,y:f.y,z:f.z},right3:{x:r.x,y:r.y,z:r.z},
+    boundsMin:{x:b.boundsMin.x,y:b.boundsMin.y},boundsMax:{x:b.boundsMax.x,y:b.boundsMax.y},forwardSpeed,horn,playerDriven:!!car.occupied,aiDriven:!car.occupied&&!!car.autopilot&&(!('inActiveRange' in car)||car.inActiveRange()),
+    scanHalf:'pedDangerScan' in car?car.pedDangerScan:undefined};
   }
   /** CEventPotentialGetRunOver on a street ped: the scan stand-in, the reversed response and the tasks it
    * starts. Returns the speed the task asks for, or undefined when no task drives the ped. */
-  private stepGetRunOver(p:Pedestrian,dt:number,cars:Iterable<WorldCar>):number|undefined{
+  private stepGetRunOver(p:Pedestrian,dt:number):number|undefined{
    const state=p.actor.player;
    if(p.health<=0||p.down>0||p.stealth!==undefined||p.onFire>0){
     if(p.evade)p.impulse={x:0,z:0};
@@ -5774,14 +5776,13 @@ export class WorldPedestrians {
    // way, the kill task (the non-temporary response) resuming after the dodge.
    // The vehicle-collision scan raises the event once a 30 fps game frame, so its random response rolls that often.
    if(this.frameDue&&!p.evade&&!p.carReact&&this.takesPriority(p,EVENT.potentialGetRunOver)){
-    for(const car of cars){
-     const v=this.runOverVehicles.get(car);
-     if(!v||!potentialGetRunOver({x:state.position.x,z:state.position.z,height:state.position.y},v))continue;
+    for(const v of this.runOverVehicles){
+     if(v.body===p.knockedFromBike?.body||!potentialGetRunOver({x:state.position.x,z:state.position.z,height:state.position.y},v))continue;
      const r=vehiclePotentialCollisionResponse({ped:state.position,isCop:p.officer,createdByGame:!p.mission,vehicle:v,random01:this.damageRandom.next()/32768,randomInt1000:this.damageRandom.next()%1000,respondingToRunOver:false,randomRange:(a,b)=>a+this.damageRandom.next()%(b-a)});
      const face={...v.position};
      if(r.task==='evasiveStep'||r.task==='evasiveDive'){
       const along=r.task==='evasiveStep'?-1:1;
-      p.evade={kind:r.task==='evasiveStep'?'step':'dive',phase:'turn',time:0,heading:Math.atan2(r.avoid.x*along,r.avoid.z*along),avoid:r.avoid,byPlayer:car.occupied};
+      p.evade={kind:r.task==='evasiveStep'?'step':'dive',phase:'turn',time:0,heading:Math.atan2(r.avoid.x*along,r.avoid.z*along),avoid:r.avoid,byPlayer:v.playerDriven};
      }else if(r.task==='handsUp'){
       // CTaskSimpleHandsUp(3000), turned to the vehicle at once.
       state.heading=Math.atan2(face.x-state.position.x,face.z-state.position.z);
@@ -6608,10 +6609,23 @@ export class WorldPedestrians {
     const wanted=(this.law?.level??0)>=1;
     for(const p of this.people)if(nativePedType(p.pedType)===PED_TYPE_GANG2){if(wanted)this.setRelationship(p,ACQUAINTANCE_HATE,PED_TYPE_COP);else this.clearRelationship(p,ACQUAINTANCE_HATE,PED_TYPE_COP);}
    }
-   this.runOverVehicles.clear();for(const car of cars){const v=this.runOverVehicle(car);if(v)this.runOverVehicles.set(car,v);}
+   // Positions stay fixed during this pass. Sample each active body once
+   // for proximity, but keep velocities live for successive actual hits.
+   this.runOverVehicles.length=0;
    const bikes=[...(this.bikes?.()??[])];
-   const strikers:PedStriker[]=[...[...cars].map(car=>({body:car.car.body,nativeBody:car.nativeBody,occupied:car.occupied,boundRadius:car.boundRadius,car})),
-    ...bikes.map(({body,nativeBody,occupied,boundRadius})=>({body,nativeBody,occupied,boundRadius})),...(this.trains?.()??[])];
+   const strikers:{vehicle:PedStriker;position:RAPIER.Vector;reachSquared:number}[]=[];
+   const sample=(vehicle:PedStriker,driver?:WorldCar|PedBike)=>{
+    if(!vehicle.body.isEnabled())return;
+    const position=vehicle.body.translation();
+    strikers.push({vehicle,position,reachSquared:((vehicle.boundRadius??Infinity)+1.2)**2});
+    if(this.frameDue&&driver){
+     const warning=this.runOverVehicle(driver,vehicle.body,position);
+     if(warning)this.runOverVehicles.push(warning);
+    }
+   };
+   for(const car of cars)sample({body:car.car.body,nativeBody:car.nativeBody,occupied:car.occupied,boundRadius:car.boundRadius,car},car);
+   for(const bike of bikes)sample({body:bike.body,nativeBody:bike.nativeBody,occupied:bike.occupied,boundRadius:bike.boundRadius},bike);
+   for(const train of this.trains?.()??[])sample(train);
    for(let i=this.pendingStrikes.length-1;i>=0;i--){const s=this.pendingStrikes[i];s.delay-=dt;if(s.delay<=0){this.pendingStrikes.splice(i,1);this.resolveStrike(s);}}
    this.installPlayerReactions();
    const bodies=this.people.filter(p=>!p.outsideArea&&p.health>0&&p.down===0).map(p=>p.actor.player.position);
@@ -6681,12 +6695,10 @@ export class WorldPedestrians {
     if(!from||(at.x-from.x)**2+(at.y-from.y)**2+(at.z-from.z)**2>reachSquared)p.knockedFromBike=undefined;
    }
    const crashBike=p.knockedFromBike;
-   for(const striker of strikers){
-    if(striker.body===crashBike?.body||!striker.body.isEnabled()||p.down>0||p.health<=0)continue;
-    // Only vehicles whose bounds can reach the probe get the per-collider test.
-    const c=striker.body.translation(),reach=(striker.boundRadius??Infinity)+1.2;
-    if((c.x-at.x)**2+(c.z-at.z)**2>reach*reach)continue;
-    this.carStrikesPed(striker,p);
+   if(p.down<=0&&p.health>0)for(const {vehicle,position,reachSquared} of strikers){
+    if(vehicle.body===crashBike?.body||(position.x-at.x)**2+(position.z-at.z)**2>reachSquared)continue;
+    this.carStrikesPed(vehicle,p);
+    if(p.down>0||p.health<=0)break;
    }
    let fleeExpired=false;
    if(p.down>0){
@@ -7327,7 +7339,7 @@ export class WorldPedestrians {
    const disturbance=this.stepDisturbance(p,dt);
    if(disturbance){dx=disturbance.x;dz=disturbance.z;investigateSpeed=disturbance.speed;}
    const reactingToGun=!!p.gunReact&&!p.officer;
-   const runOverSpeed=this.stepGetRunOver(p,dt,cars);
+   const runOverSpeed=this.stepGetRunOver(p,dt);
    const crossingSpeed=runOverSpeed===undefined&&!reactingToGun&&p.crossing&&!p.order&&!holdingEventPose?this.stepCrossing(p,dt):undefined;
    const reactSpeed=runOverSpeed??crossingSpeed??(reactingToGun&&p.gunReact?this.stepGunReact(p,dt):undefined);
    if(reactingToGun&&!p.gunReact&&p.flee>0&&p.retaliate<=0&&p.down===0)fleeing=true;
