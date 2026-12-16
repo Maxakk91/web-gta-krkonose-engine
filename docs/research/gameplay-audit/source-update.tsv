@@ -12,8 +12,11 @@ src/assets/sceneRegionFollower.ts	98	AST	16	0	-
 src/assets/scmSavePoints.ts	58	AST	4	0	-
 src/assets/staticWorldVehicles.ts	198	AST	61	0	-
 src/assets/worldPedestrians.ts	234	AST	61	2	47,72
+src/audio/AudioSystem.ts	428	AST	83	1	47
+src/audio/ScriptSpeech.ts	102	AST	21	0	-
 src/audio/native/NativeAudioEngine.ts	515	AST	90	1	217
 src/audio/native/painSpeech.ts	42	AST	3	0	-
+src/audio/scriptAudioEvents.ts	26	AST	2	1	17
 src/combat/nativeCarPedHit.ts	171	AST	10	1	170
 src/core/FixedClock.ts	41	AST	3	0	-
 src/core/autoQuality.ts	118	AST	15	0	-
@@ -21,12 +24,14 @@ src/core/serviceWorker.ts	37	AST	6	0	-
 src/engine/ScmAnimBlocks.ts	144	AST	26	0	-
 src/engine/ScmCamera.ts	266	AST	31	0	-
 src/engine/ScmClothes.ts	80	AST	12	0	-
+src/engine/ScmConversations.ts	200	AST	33	0	-
 src/engine/ScmCutscene.ts	91	AST	20	1	36
-src/engine/ScmGameCommands.ts	3366	AST	1428	8	113-114,2564,2689,2835,2845,3236,3321,3325
+src/engine/ScmGameCommands.ts	3367	AST	1429	8	113-114,2565,2690,2836,2846,3237,3322,3326
 src/engine/ScmGameState.ts	640	AST	68	0	-
 src/engine/ScmGarages.ts	750	AST	68	0	-
 src/engine/ScmMenus.ts	176	AST	33	0	-
 src/engine/ScmMessages.ts	307	AST	52	1	227
+src/engine/ScmMissionAudio.ts	199	AST	27	0	-
 src/engine/ScmModelRequests.ts	83	AST	16	0	-
 src/engine/ScmObjects.ts	483	AST	65	2	322-328,401-404
 src/engine/ScmPickups.ts	108	AST	23	0	-
@@ -67,7 +72,7 @@ src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
 src/simulation/PlayerPhone.ts	94	AST	19	0	-
 src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
-src/simulation/ScmMission.ts	6048	AST	1184	34	109-111,1078-1082,1242,1402,1411,1701,1837,1838,1839,1905,1910,1999,2001,2003,2034,2229,2262,2387,2431,2517,2520,2522,2526,2578,2757,2767,2812,2979,3463,3654-3659,5068-5074,5101-5112,5325-5334,5463-5466
+src/simulation/ScmMission.ts	6056	AST	1184	34	109-111,1078-1082,1242,1402,1411,1701,1837,1838,1839,1905,1910,1999,2001,2003,2034,2229,2262,2387,2431,2517,2520,2522,2526,2578,2757,2767,2812,2979,3468,3659-3664,5076-5082,5109-5120,5333-5342,5471-5474
 src/simulation/ScmPedPool.ts	397	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1211	AST	98	1	845-850
 src/simulation/ScriptObjectViews.ts	794	AST	94	1	125-126

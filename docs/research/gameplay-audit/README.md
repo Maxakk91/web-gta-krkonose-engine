@@ -2,7 +2,9 @@
 
 ## First session checks · December 16
 
-[Finding a waiting rider](chase-map.md#when-the-waiting-rider-disappears) covers the first chase when a waypoint covers the blue marker or the rider is off the map. [Bicycle takeoff](bicycle-roll.md#takeoff-at-the-bank) compares 13 mobile launch calculations, the last few frames of wheel contact and 16 touch approaches to the bowl. The latest focused checks passed in Chrome (31) and WebKit (6). The production preview and development server matched on nine menu and load records, including slot 4.
+[Opening dialogue and mission timing](mission-speech.md) traces three voices playing over one subtitle, eight early completions on a keyboard ride and a browser decode check of 843 clips.
+
+[Finding a waiting rider](chase-map.md#when-the-waiting-rider-disappears) covers the first chase when a waypoint covers the blue marker or the rider is off the map. [Bicycle takeoff](bicycle-roll.md#takeoff-at-the-bank) compares 13 mobile launch calculations, the last few frames of wheel contact and 16 touch approaches to the bowl. The focused chase checks passed in Chrome (31) and WebKit (6). The production preview and development server matched on nine menu and load records, including slot 4.
 
 [Scenery and props in the opening missions](scene-loading.md) traces five scenery requests, a blank screen during a slow read and shop models selected by script variables.
 
@@ -64,11 +66,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,135 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,140 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `b2394122` parsed 847 TypeScript files and inventoried two stylesheets, a total of 118,333 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 20 new files and 110 earlier files with changed measurements. A dash means no value. The scan counts 17,278 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `3a24853a` parsed 848 TypeScript files and inventoried two stylesheets, a total of 118,394 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 21 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,284 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

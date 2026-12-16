@@ -84,13 +84,26 @@ await withSources(async (load) => {
     idx = await readImgIndex(img);
   const index = [['script', 'command', 'review', 'census', 'sites', 'decimal_byte_offsets']];
   const requests = [['script', 'offset', 'kind', 'operand']];
+  const { scriptSpeechSound, scriptBankOfSample, SCRIPT_SLOT_USE_CUSTOM } = await load('/src/audio/scriptAudioEvents.ts');
+  const speech = [];
+  const literal = ({ type, value }) => ([1, 4, 5].includes(type) ? value : undefined);
   let decoded = 0,
     reviewed = 0;
   function block(name, instructions) {
     decoded += instructions.length;
     const ops = new Map();
     for (const { name: op, offset, parameters } of instructions) {
-      if (op === 'REQUEST_ANIMATION' || op === 'LOAD_SPECIAL_CHARACTER') {
+      if (op === 'LOAD_MISSION_AUDIO') {
+        const [slot, event] = parameters.map(literal);
+        const bank = scriptBankOfSample(event);
+        const clip = scriptSpeechSound(event, slot === undefined ? undefined : slot - 1);
+        let kind = 'unknown';
+        if (event === undefined) kind = 'variable';
+        else if (event === SCRIPT_SLOT_USE_CUSTOM) kind = 'custom';
+        else if (bank !== undefined) kind = 'bank';
+        else if (clip) kind = 'line';
+        speech.push([name, offset, slot, event, kind, bank ?? clip?.bank, clip?.sound]);
+      } else if (op === 'REQUEST_ANIMATION' || op === 'LOAD_SPECIAL_CHARACTER') {
         const value = parameters[op === 'REQUEST_ANIMATION' ? 0 : 1].value;
         const kind = op === 'REQUEST_ANIMATION' ? 'animation' : 'actor';
         requests.push([name, offset, kind, typeof value === 'string' ? value.toLowerCase() : '']);
@@ -152,5 +165,48 @@ await withSources(async (load) => {
   }
   write('sites', index);
   write('request-sites', requests);
+  write('mission-speech', [['script', 'offset', 'slot', 'event', 'kind', 'bank', 'sound'], ...speech]);
+  if (process.argv.includes('--decode-speech')) await decodeSpeech(speech);
   console.log({ files: sourcePaths.length, commands: commands.size, decoded, reviewed });
 });
+
+// Opt in to exercise the game's downloader, integrity checks and Web Audio decoder.
+async function decodeSpeech(speech) {
+  const { chromium } = await import('@playwright/test');
+  const { createServer } = await import('vite');
+  const clips = new Map();
+  for (const [, , , , , bank, sound] of speech) {
+    if (sound !== undefined) clips.set(bank + '/' + sound, [bank, sound]);
+  }
+  const server = await createServer({ configFile: false, server: { host: '127.0.0.1', hmr: false } });
+  let browser;
+  try {
+    await server.listen();
+    const executablePath = process.env.PW_CHROMIUM_EXECUTABLE;
+    browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
+    const page = await browser.newPage();
+    await page.goto(new URL('play/audio/script/script.json', server.resolvedUrls.local[0]).href);
+    const results = await page.evaluate(async (targets) => {
+      const { ScriptSpeech } = await import('/src/audio/ScriptSpeech.ts');
+      const context = new OfflineAudioContext(1, 1, 48000);
+      const pack = new ScriptSpeech(location.href, (data) => context.decodeAudioData(data));
+      const decoded = [];
+      async function decode([bank, sound]) {
+        const buffer = await pack.loadBankSound(bank, sound);
+        return [bank, sound, buffer?.duration ?? 0];
+      }
+      // Keep a bank's lines together and avoid hundreds of concurrent decodes.
+      for (let i = 0; i < targets.length; i += 4) {
+        decoded.push(...await Promise.all(targets.slice(i, i + 4).map(decode)));
+      }
+      return decoded;
+    }, [...clips.values()].sort(([a], [b]) => a - b));
+    write('decoded-speech', [['bank', 'sound', 'seconds'], ...results]);
+    const failed = results.filter(([, , duration]) => !duration);
+    if (failed.length) throw Error(failed.length + ' clips failed to decode. See decoded-speech.tsv');
+    console.log('Decoded', results.length, 'distinct clips and placeholders');
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+}
