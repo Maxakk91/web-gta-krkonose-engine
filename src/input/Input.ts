@@ -11,17 +11,19 @@ export function takesBrowserShortcut(e: { code: string; altKey: boolean; ctrlKey
 }
 
 type VirtualSource = 'touch' | 'gamepad' | 'scriptMenu';
-type VirtualHold = { frame: number; pendingRelease: boolean; tapOwner?: object };
+type ButtonSource = VirtualSource | 'physical';
+const MOVEMENT_KEYS = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight']);
+type ButtonHold = { pressFrame?: number; pendingRelease: boolean; tapOwner?: object };
 const MOUSE_BUTTONS = ['MouseFire', 'MouseAim', 'MouseMiddle'] as const;
 
 export class Input {
-  private physical = new Set<string>();
-  private virtual = {
-    touch: new Map<string, VirtualHold>(),
-    gamepad: new Map<string, VirtualHold>(),
-    scriptMenu: new Map<string, VirtualHold>(),
+  private buttons = {
+    physical: new Map<string, ButtonHold>(),
+    touch: new Map<string, ButtonHold>(),
+    gamepad: new Map<string, ButtonHold>(),
+    scriptMenu: new Map<string, ButtonHold>(),
   };
-  private readonly sources = Object.values(this.virtual);
+  private readonly sources = Object.values(this.buttons);
   private pressed = new Set<string>();
   // The camera and controls can sample several times between mission frames.
   private scriptPresses = new Set<string>();
@@ -52,10 +54,10 @@ export class Input {
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home'].includes(e.code) || takesBrowserShortcut(e)) e.preventDefault();
       // Pause and overlays clear the input state. Auto-repeat can restore
       // a continuous action, but cannot press Enter Vehicle a second time.
-      if (e.repeat) { this.physical.add(e.code); return; }
+      if (e.repeat) { this.beginHold(e.code, 'physical', false); return; }
       // CCheat::DoCheats feeds every standard key just pressed to the cheat string: a digit, the space or a punctuation
       // key breaks a code being typed (it can match nothing itself).
-      if (!this.physical.has(e.code)) {
+      if (!this.physicallyHeld(e.code)) {
         // Gameplay may consume Space before the script update. Preserve
         // its edge independently, including a tap between two frames.
         if (['Space','Enter','NumpadEnter'].includes(e.code)) this.pressed.add('SceneSkip');
@@ -64,7 +66,10 @@ export class Input {
       }
     }, options);
     window.addEventListener('keyup', e => {
-      this.physical.delete(e.code);
+      // Preserve short steering, pedal and movement taps across a slow redraw.
+      // Action keys already have independent one-shot consumers.
+      if (MOVEMENT_KEYS.has(e.code)) this.releaseAfterFrame(e.code, 'physical');
+      else this.buttons.physical.delete(e.code);
       // Releasing Alt alone shows or focuses the browser's menu bar.
       if (isModifierButton(e.code) && !(e.target as HTMLElement).closest('input, select, textarea, button')) e.preventDefault();
     }, options);
@@ -79,19 +84,19 @@ export class Input {
       // Scene skipping and gameplay sample the same press at different points in a frame.
       if(e.button===0){this.pressed.add('SceneSkip');this.drag=true;this.holdPhysical('MouseFire');this.press={at:performance.now(),moved:0,fired:false};}
       if(e.button===2)this.holdPhysical('MouseAim');
-      if (e.button === 1) { e.preventDefault(); this.physical.add('MouseMiddle'); }
+      if (e.button === 1) { e.preventDefault(); this.beginHold('MouseMiddle', 'physical', false); }
       canvas.focus();
     }, options);
     window.addEventListener('mouseup', e => {
       if(e.button===0){
-        this.drag=false;this.physical.delete('MouseFire');
+        this.drag=false;this.buttons.physical.delete('MouseFire');
         // SA's left button fires. Without pointer lock it also drags the camera, so a
         // short, nearly still press is the attack.
         const p=this.press;this.press=undefined;
         if(p&&!p.fired&&document.pointerLockElement!==canvas&&p.moved<6&&performance.now()-p.at<350)this.queuePress('MouseClick');
       }
-      if(e.button===2)this.physical.delete('MouseAim');
-      if (e.button === 1) this.physical.delete('MouseMiddle');
+      if(e.button===2)this.buttons.physical.delete('MouseAim');
+      if (e.button === 1) this.buttons.physical.delete('MouseMiddle');
     }, options);
     window.addEventListener('pointercancel', e => {
       // Touch controls release the canceled finger in their own handlers.
@@ -99,7 +104,7 @@ export class Input {
       this.drag = false;
       this.press = undefined;
       for (const code of MOUSE_BUTTONS) {
-        if (this.physical.delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
+        if (this.buttons.physical.delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
       }
     }, options);
     canvas.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); }, options);
@@ -140,36 +145,40 @@ export class Input {
     }
     return false;
   }
-  private holdPhysical(code: string) {
-    if (!this.down(code)) { this.queuePress(code); this.scriptPresses.add(code); }
-    this.physical.add(code);
+  private physicallyHeld(code: string) {
+    return this.buttons.physical.get(code)?.pendingRelease === false;
   }
-  /** Each device owns its holds. A press is recorded when the combined action first goes down. */
+  private liveHold(code: string) {
+    for (const source of this.sources) if (source.get(code)?.pendingRelease === false) return true;
+    return false;
+  }
+  private holdPhysical(code: string) { this.beginHold(code, 'physical', true); }
+  private beginHold(code: string, source: ButtonSource, recordPress: boolean) {
+    // A released tap can still be visible to physics. Only a live finger,
+    // key or pad button suppresses the next press. Repeats keep the original tick.
+    const held = this.buttons[source];
+    if (held.get(code)?.pendingRelease === false) return;
+    // Joining an existing hold (or restoring one after a menu) is not a tap.
+    const pressed = recordPress && !this.liveHold(code);
+    if (pressed) { this.queuePress(code); this.scriptPresses.add(code); }
+    held.set(code, { pressFrame: pressed ? this.frames : undefined, pendingRelease: false });
+  }
   hold(code: string, source: VirtualSource = 'touch', recordPress = true) {
-    if (recordPress && !this.down(code)) { this.queuePress(code); this.scriptPresses.add(code); }
-    const held = this.virtual[source];
-    const state = held.get(code);
-    if (state) {
-      state.frame = this.frames;
-      state.pendingRelease = false;
-      state.tapOwner = undefined;
-    } else {
-      held.set(code, { frame: this.frames, pendingRelease: false });
-    }
+    this.beginHold(code, source, recordPress);
     this.touches++;
   }
-  heldBy(code: string, source: VirtualSource) { return this.virtual[source].has(code); }
-  release(code: string, source: VirtualSource = 'touch') { this.virtual[source].delete(code); }
+  heldBy(code: string, source: VirtualSource) { return this.buttons[source].has(code); }
+  release(code: string, source: VirtualSource = 'touch') { this.buttons[source].delete(code); }
   /** A canceled gesture clears its unconsumed press unless another input still holds the action. */
   cancel(code: string, source: VirtualSource = 'touch') {
-    if (this.virtual[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
+    if (this.buttons[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
   }
   /** Keep a quick tap until physics has sampled the button at least once. */
-  releaseAfterFrame(code: string, source: VirtualSource = 'touch', tapOwner?: object) {
-    const held = this.virtual[source];
+  releaseAfterFrame(code: string, source: ButtonSource = 'touch', tapOwner?: object) {
+    const held = this.buttons[source];
     const state = held.get(code);
     if (!state) return;
-    if (state.frame < this.frames) held.delete(code);
+    if (state.pressFrame !== this.frames) held.delete(code);
     else {
       state.pendingRelease = true;
       state.tapOwner = tapOwner;
@@ -178,7 +187,7 @@ export class Input {
   /** A lifted finger has left the pointer list, but its tap may still be
    * waiting for physics. Retire only taps from the controls going away. */
   cancelTouchTaps(owner?: object) {
-    for (const [code, state] of this.virtual.touch) {
+    for (const [code, state] of this.buttons.touch) {
       if (state.pendingRelease && (!owner || state.tapOwner === owner)) this.cancel(code);
     }
   }
@@ -190,7 +199,7 @@ export class Input {
   private retireReleases(through: number) {
     for (const held of this.sources) {
       for (const [code, state] of held) {
-        if (state.pendingRelease && state.frame <= through) held.delete(code);
+        if (state.pendingRelease && state.pressFrame !== undefined && state.pressFrame <= through) held.delete(code);
       }
     }
   }
@@ -198,13 +207,13 @@ export class Input {
   /** A single press, as a key tapped and let go within the frame. */
   tap(code: string) { this.queuePress(code); this.touches++; }
   down(code: string) {
-    return this.physical.has(code) || this.virtual.touch.has(code) || this.virtual.gamepad.has(code) || this.virtual.scriptMenu.has(code);
+    return this.buttons.physical.has(code) || this.buttons.touch.has(code) || this.buttons.gamepad.has(code) || this.buttons.scriptMenu.has(code);
   }
   /** Once a drawn game frame, before the camera consumes lookX/Y. Touch/pad look controls supply the same
    * script view control when there is no physical mouse delta on that axis. This leaves camera input intact. */
   takeScriptMouseMovement(){const result={x:this.scriptMouseX||this.lookX,y:this.scriptMouseY||this.lookY};this.scriptMouseX=this.scriptMouseY=0;return result;}
   /** The left button held without dragging the camera (under 6 pixels moved): without pointer lock, the fire button. */
-  stillHold() { const p = this.press; return this.physical.has('MouseFire') && !!p && p.moved < 6; }
+  stillHold() { const p = this.press; return this.buttons.physical.has('MouseFire') && !!p && p.moved < 6; }
   /** A press used as a trigger must not also become a click when released. */
   claimMouseFire() { if (this.press) this.press.fired = true; }
   /** A held press already used to fire, even if aim is released before the button is. */
@@ -275,10 +284,7 @@ export class Input {
   scriptDown(code:string) {
     // releaseAfterFrame extends a tap for the camera and gameplay controls.
     // Only a real hold should repeat on the next mission tick in this redraw.
-    return this.scriptPresses.has(code) || this.physical.has(code)
-      || this.virtual.touch.get(code)?.pendingRelease === false
-      || this.virtual.gamepad.get(code)?.pendingRelease === false
-      || this.virtual.scriptMenu.get(code)?.pendingRelease === false;
+    return this.scriptPresses.has(code) || this.liveHold(code);
   }
   finishScriptFrame() {
     this.scriptPresses.clear();
@@ -288,6 +294,6 @@ export class Input {
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
   dropPresses() { this.pressed.clear(); this.retireReleases(this.frames); this.finishScriptFrame(); }
-  clear() { this.dropPresses(); this.physical.clear(); for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  clear() { this.dropPresses(); for (const held of this.sources) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

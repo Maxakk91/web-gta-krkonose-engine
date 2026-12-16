@@ -283,3 +283,30 @@ test('a released pedal cannot become an on-foot step and a hidden Skip cannot ca
   });
   expect(states).toEqual({ onFoot: [0, false, false], hidden: [false, false], fresh: true });
 });
+
+test('two quick Gas taps each reach the bicycle while the other thumb keeps steering', async ({ page }) => {
+  const samples = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    controls.apply({ ...controls.settings, steering: 'arrows', steeringChosen: true });
+    controls.setMode('vehicle');
+    const send = (name: string, type: string, pointerId: number) =>
+      controls.element.querySelector('.touch-button.' + name + ':not([hidden])').dispatchEvent(
+        new PointerEvent(type, { pointerId, pointerType: 'touch', bubbles: true }),
+      );
+    const sample = () => {
+      input.frameStart();
+      const result = [input.axes().x, input.bicycleControls().pedals.accelerate, input.consume('KeyW'), input.scriptDown('KeyW')];
+      input.finishScriptFrame();
+      return result;
+    };
+    send('steer-right', 'pointerdown', 1);
+    const taps = [2, 3].map(id => {
+      send('gas', 'pointerdown', id);
+      send('gas', 'pointerup', id);
+      return sample();
+    });
+    send('steer-right', 'pointerup', 1);
+    return [...taps, sample()];
+  });
+  expect(samples).toEqual([[1, 1, true, true], [1, 1, true, true], [0, 0, false, false]]);
+});

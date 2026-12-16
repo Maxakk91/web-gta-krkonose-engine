@@ -163,3 +163,57 @@ test('the phone gets triangle through release and a fresh press can enter a car'
   expect(input.vehicleButtonHeld).toBe(true);
  }finally{input.dispose();}
 });
+
+test.each(['KeyA','KeyD','ArrowLeft','ArrowRight','KeyW','KeyS','ArrowUp','ArrowDown'])(
+ '%s tapped between draws reaches exactly one movement step and one mission frame',code=>{
+  const {input,target}=setup(false);
+  try{
+   for(const type of ['keydown','keyup'])target.dispatchEvent(Object.assign(new Event(type),{code}));
+   input.frameStart();
+   const {x,y}=input.axes(),{lean,pedals}=input.bicycleControls();
+   expect(Math.abs(x)+Math.abs(y)).toBe(1);
+   expect(Math.abs(x)+Math.abs(lean)+pedals.accelerate+pedals.reverse).toBe(1);
+   input.frameStart();
+   expect(input.axes()).toMatchObject({x:0,y:0});
+   expect(input.scriptDown(code)).toBe(true);
+   input.finishScriptFrame();
+   expect(input.scriptDown(code)).toBe(false);
+  }finally{input.dispose();}
+ });
+
+test.each(['touch','gamepad'] as const)('two quick %s pedal taps on adjacent ticks each count once',source=>{
+ const {input}=setup(false);
+ try{
+  for(let i=0;i<2;i++){
+   input.hold('KeyW',source);
+   input.releaseAfterFrame('KeyW',source);
+   input.frameStart();
+   expect(input.bicycleControls().pedals.accelerate).toBe(1);
+   expect(input.consume('KeyW')).toBe(true);
+   expect(input.scriptDown('KeyW')).toBe(true);
+   input.finishScriptFrame();
+  }
+  input.frameStart();
+  expect(input.bicycleControls().pedals.accelerate).toBe(0);
+  expect(input.consume('KeyW')).toBe(false);
+  expect(input.scriptDown('KeyW')).toBe(false);
+ }finally{input.dispose();}
+});
+
+test('repeated holds do not restart a sampled pedal or create a second press',()=>{
+ const {input,target}=setup(false);
+ try{
+  target.dispatchEvent(Object.assign(new Event('keydown'),{code:'KeyW'}));
+  input.frameStart();
+  expect(input.consume('KeyW')).toBe(true);
+  target.dispatchEvent(Object.assign(new Event('keydown'),{code:'KeyW',repeat:true}));
+  input.hold('KeyW');
+  target.dispatchEvent(Object.assign(new Event('keyup'),{code:'KeyW'}));
+  input.frameStart();
+  expect(input.consume('KeyW')).toBe(false);
+  input.hold('KeyW');
+  input.releaseAfterFrame('KeyW');
+  input.frameStart();
+  expect(input.down('KeyW')).toBe(false);
+ }finally{input.dispose();}
+});

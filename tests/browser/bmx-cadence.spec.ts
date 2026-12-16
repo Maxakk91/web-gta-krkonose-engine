@@ -35,7 +35,7 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
    let upward=0;
    const read=()=>{
     const q=b.body.translation();
-    return {tick:g.state().tick-tick,frame:g.gameFrame()-frame,ms:g.gameTimeMs()-start,ped:(c.clock-before)*1000,travel:Math.hypot(q.x-p.x,q.z-p.z),speed:b.speed(),upward,occupied:b.occupied,health:g.sim.player.health};
+    return {steer:b.rawSteer,tick:g.state().tick-tick,frame:g.gameFrame()-frame,ms:g.gameTimeMs()-start,ped:(c.clock-before)*1000,travel:Math.hypot(q.x-p.x,q.z-p.z),speed:b.speed(),upward,occupied:b.occupied,health:g.sim.player.health};
    };
    const series=[read()];
    // Accelerate for 1.5 seconds and brake for half a second.
@@ -47,6 +47,12 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
    }
    key('KeyS',false);
    series.push(read());
+   // Both edges land between draws. Apply one steering step even when
+   // the first draw has zero (120 Hz) or three (20 Hz) physics steps.
+   key('ArrowRight',true);
+   key('ArrowRight',false);
+   for(let i=0;i<hz/10;i++)draw(1000/hz);
+   series.push(read());
    return series;
   }finally{
    window.requestAnimationFrame=request;
@@ -55,7 +61,9 @@ for(const hz of [20,30,60,120])test('opening BMX accelerates and brakes at '+hz+
  },hz);
  console.log('cadence',hz,JSON.stringify(rows));
  await page.screenshot({path:info.outputPath('ride.png')});
- const [,fast,braking]=rows;
+ const [,fast,braking,turn]=rows;
+ expect(turn.tick).toBe(126);
+ expect(turn.steer).toBeCloseTo((1/6)*(5/6)**5,6);
  expect(fast).toMatchObject({tick:90,frame:45,ms:1500,occupied:true,health:100});
  expect(braking).toMatchObject({tick:120,frame:60,ms:2000,occupied:true,health:100});
  for(const sample of [fast,braking])expect(Math.abs(sample.ped-sample.ms)).toBeLessThan(2);
