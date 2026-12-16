@@ -33,7 +33,7 @@ import {assertNativeVehicleTerrainSupport} from './nativeVehicleTerrainSupport';
 import {bindBikeWheelRoll} from '../render/bikeWheelRoll';
 import {bindBikeSteering} from '../render/bikeSteering';
 import {bindBicyclePedals} from '../render/bicyclePedals';
-import {bmxPedalPoseBlocksPower,bmxPedalVelocityDelta,bmxPlayerPedalPower,stepBmxDriverPedals,stepBmxPedalControl} from './nativeBmxPedalControl';
+import {bmxPedalPoseBlocksPower,bmxPedalVelocityDelta,bmxPlayerPedalPower,stepBmxDriverPedals,stepBmxPlayerPedals} from './nativeBmxPedalControl';
 import type {TrafficControls} from './WorldCar';
 import {NativeBicycleRider} from './nativeBicycleRider';
 import type {BikeDriveByInput} from './nativeBikeDriveBy';
@@ -716,7 +716,7 @@ export class WorldBike extends DrivableVehicle {
   if(playerPedalling){
    const player=this.sim.player,held=!!input.sprint&&!input.disabled;
    const state={energy:player.stamina,buttonSpeed:player.sprintButtonSpeed,steer:this.steer*h.steeringLock*Math.PI/180,gas,brake:nativeBrake,boost:false,coefficient:this.pedalCoefficient};
-   stepBmxPedalControl(state,{accelerate,acceleratePressed:accelerate>0&&!this.accelerateHeld,held,justPressed:input.sprintJustPressed??(held&&!player.sprintInputHeld),capacity:this.sim.playerSprintCapacity(),fastBlend:this.bicycleRider?.fastBlend,neverTired:!!this.sim.neverTired?.(),adrenaline:player.adrenaline>0,sprintDisabled:input.sprintDisabled},dt*50);
+   stepBmxPlayerPedals(state,{accelerate,reverse:brake,acceleratePressed:accelerate>0&&!this.accelerateHeld,held,justPressed:input.sprintJustPressed??(held&&!player.sprintInputHeld),capacity:this.sim.playerSprintCapacity(),fastBlend:this.bicycleRider?.fastBlend,neverTired:!!this.sim.neverTired?.(),adrenaline:player.adrenaline>0,sprintDisabled:input.sprintDisabled},dt*50);
    this.accelerateHeld=accelerate>0;player.sprintInputHeld=held;player.stamina=state.energy;player.sprintButtonSpeed=state.buttonSpeed;player.sprintExhausted=state.energy<=0&&state.buttonSpeed<=0;
    this.playerBoost=state.boost;this.pedalCoefficient=state.coefficient;gas=state.gas;
    this.playerCyclingFrame={gas,boost:state.boost,velocity:[v.x/50,-v.z/50,v.y/50]};

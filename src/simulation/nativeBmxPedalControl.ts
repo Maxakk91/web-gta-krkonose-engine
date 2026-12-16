@@ -29,6 +29,21 @@ export function stepBmxPedalControl(state:BmxPedalState,input:BmxPedalInput,time
  return state.boost;
 }
 
+/** Adapt the player's two independent pedals to the sprint controller.
+ * CBike already resolved signed drive and braking. A service brake, or
+ * reverse pressure cancelling forward drive, must also cancel stored
+ * sprint taps. Coasting with both pedals released retains those taps.
+ * The separate handbrake still works at the rear wheel. */
+export function stepBmxPlayerPedals(state:BmxPedalState,input:BmxPedalInput & {reverse:number},timeStep:number){
+ if(state.brake>0||input.reverse>0&&input.reverse>=input.accelerate){
+  state.buttonSpeed=0;
+  state.boost=false;
+  state.coefficient=0;
+  return stepBmxPedalControl(state,{...input,accelerate:0,acceleratePressed:false,held:false,justPressed:false},timeStep);
+ }
+ return stepBmxPedalControl(state,input,timeStep);
+}
+
 /** CBmx::ProcessAI consumes the steering request before its same-frame coefficient decay (iOS 0x100459140). */
 export function stepBmxDriverPedals(coefficient:number,burst:Pedals['bmxPedalBurst'],timeStep:number,useCarCheats=false){
  coefficient=f(coefficient);

@@ -88,3 +88,57 @@ test('a stopped motorcycle can spin its driven wheel with both pedals held',asyn
   }finally{await page.keyboard.up('KeyS');await page.keyboard.up('KeyW');}
   await expect.poll(async()=>(await read()).wheel).toBe('normal');
 });
+
+test.describe('opening BMX',()=>{
+ test.use({isMobile:true,hasTouch:true,viewport:{width:667,height:375}});
+ test('overlapping Gas and Brake cannot launch the bicycle or sustain a sprint',async({page},info)=>{
+  test.setTimeout(100000);
+  await page.goto('/?campaign');
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  for(const name of ['Start Game','New Game','Start new game','Skip'])await button(name).tap({timeout:60000});
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g?.missionForProfiling()?.playerControl&&g.sim.money===350&&g.sim.player.grounded;
+  });
+  await button('Enter').tap();
+  await button('Arrows').tap();
+  await page.waitForFunction(()=>{
+   const b=(window as any).__game.fleet().occupiedBike;
+   return b?.audio.driveOnGround>0&&Math.abs(b.speed())<.3;
+  });
+  const finger=async(name:string,id:number)=>{
+   const box=(await button(name).boundingBox())!;
+   return {x:box.x+box.width/2,y:box.y+box.height/2,id};
+  };
+  const gas=await finger('Gas',1),brake=await finger('Brake',2);
+  const client=await page.context().newCDPSession(page);
+  const read=()=>page.evaluate(()=>{
+   const g=(window as any).__game,b=g.fleet().occupiedBike,p=b.body.translation();
+   return {x:p.x,z:p.z,ms:g.gameTimeMs(),speed:b.speed(),pedals:b.pedalPressures,
+    gas:b.gasPedal,boost:b.playerBoost,coefficient:b.pedalCoefficient};
+  });
+  const start=await read();
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas,brake]});
+  await advance(page,1700);
+  const together=await read();
+  const distance=Math.hypot(together.x-start.x,together.z-start.z);
+  console.log('BMX opposing pedals',{distance,start,together});
+  await page.screenshot({path:info.outputPath('pedals.png')});
+  expect(together).toMatchObject({pedals:{accelerate:1,reverse:1},gas:0,boost:false,coefficient:0});
+  expect(distance).toBeLessThan(.5);
+  // CDP takes the lifted finger on touchEnd. The other stays pressed.
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[brake]});
+  await advance(page,600);
+  const rolling=await read();
+  expect(rolling.speed).toBeGreaterThan(2);
+  expect(rolling.boost).toBe(true);
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas,brake]});
+  await advance(page,300);
+  const coast=await read();
+  expect(coast).toMatchObject({pedals:{accelerate:1,reverse:1},gas:0,boost:false,coefficient:0});
+  expect(coast.speed).toBeLessThan(rolling.speed);
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[gas]});
+  await page.waitForFunction(()=>(window as any).__game.fleet().occupiedBike.gasPedal<0,undefined,{timeout:5000});
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ });
+});
