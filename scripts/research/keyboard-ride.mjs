@@ -620,6 +620,7 @@ try {
     }
     if (s.health <= 0 || s.ip == null || Date.now() > deadline) throw Error('Mission unfinished');
     const keys = [];
+    let returning = false;
     const riding = s.control && !s.scene && s.ride && (s.ip === 7319 || s.ip === 11567);
     if (!riding) {
       stalledAt = undefined;
@@ -680,11 +681,15 @@ try {
           break;
         leg++;
       }
-      const [tx, ty] = route[leg],
-        // Look a short distance ahead on the long straight to stay in lane.
-        dx = route === outbound && leg === 3 ? Math.min(28, tx - x) : tx - x,
-        dy = ty - y,
-        distance = Math.hypot(dx, dy);
+      const [tx, ty] = route[leg];
+      // Both long eastbound straights need a local steering target. If
+      // pushed off the road, face back into the lane before trying to pass
+      // traffic again. Aiming at the distant end led straight into a fence.
+      const straight = leg > 0 && tx - route[leg - 1][0] > 100 && Math.abs(ty - route[leg - 1][1]) < 2;
+      const dy = ty - y;
+      returning = straight && Math.abs(dy) > 6;
+      const dx = straight ? Math.min(returning ? 3 : 28, tx - x) : tx - x;
+      const distance = Math.hypot(tx - x, dy);
       const angle = Math.atan2(fx * dy - fy * dx, fx * dx + fy * dy),
         steer = angle - yawRate * 0.1;
       const next = route[leg + 1],
@@ -742,7 +747,7 @@ try {
       } else stalledAt = undefined;
       if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(inBowl ? [] : [reverseTurn]));
     }
-    if (passTraffic && riding) steerClear(s, keys);
+    if (passTraffic && riding && !returning) steerClear(s, keys);
     // React to the friendly marker, leaving room to slow down before
     // the script freezes the companion. Never move either bike directly.
     if (regroup && riding && route === home) {

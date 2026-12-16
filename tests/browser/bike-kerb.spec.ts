@@ -248,3 +248,51 @@ test('sleeping bikes skip wheel probes and prop scans until an impulse wakes the
   expect(row.reads).toBe(row.colliders);
  }
 });
+
+test('the BMX can reverse and turn away from the fence on the last street home',async({page},info)=>{
+ // Repeat the touch driver's stop without the passing car. Stage only
+ // the starting position, then use the normal keyboard controls.
+ test.setTimeout(90000);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2288,-1674,14));
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return Math.abs(g.sim.player.position.x-2288)<1&&g.sim.player.grounded;
+ });
+ const bike=await page.evaluate(()=>(window as any).__game.missionForProfiling().vehicles.create(481,{x:2292,y:-1676,z:-100},270));
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().vehicles.entity(b)?.body.isEnabled(),bike);
+ await page.evaluate(b=>(window as any).__game.missionForProfiling().runtime.world.warpPedIntoCar(1,b),bike);
+ await page.waitForFunction(b=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===b,bike);
+ const measure=async(ms:number)=>{
+  const end=await page.evaluate(dt=>(window as any).__game.gameTimeMs()+dt,ms);
+  await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>=t,end);
+  return page.evaluate(()=>{
+   const b=(window as any).__game.fleet().occupiedBike;
+   if(!b)throw new Error('Lost the bike during the fence manoeuvre');
+   const {x,z}=b.body.translation();
+   return {x,z,speed:b.speed()};
+  });
+ };
+ await page.keyboard.down('KeyW');
+ const blocked=await measure(1800);
+ await page.screenshot({path:info.outputPath('fence.png')});
+ expect(blocked.x).toBeCloseTo(2294.53,0);
+ expect(Math.abs(blocked.speed)).toBeLessThan(.3);
+ await page.keyboard.up('KeyW');
+ await page.keyboard.down('KeyS');
+ await page.keyboard.down('ArrowRight');
+ const backing=await measure(1700);
+ expect(backing.speed).toBeLessThan(-1);
+ expect(backing.x).toBeLessThan(blocked.x-1);
+ await page.keyboard.up('KeyS');
+ await page.keyboard.up('ArrowRight');
+ await page.keyboard.down('KeyW');
+ const clear=await measure(1800);
+ await page.keyboard.up('KeyW');
+ await page.screenshot({path:info.outputPath('clear.png')});
+ expect(clear.z).toBeLessThan(1672);
+ expect(clear.x).toBeLessThan(blocked.x);
+ expect(clear.speed).toBeGreaterThan(3);
+});
