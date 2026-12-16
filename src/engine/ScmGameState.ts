@@ -444,6 +444,10 @@ export class ScmGameState {
  language=0;showSubtitles=true;
  /** CMessages queues, CHud help message and CTheScripts intro text lines. */
  readonly messages=new ScmMessages();
+ /** INTRO1 prints dialogue on either side of PLAY_MISSION_AUDIO. Preserve
+  * its timing cue until the next audio service without queuing a brief. */
+ hiddenSubtitle?:string;
+ get missionAudioSubtitle(){return this.hiddenSubtitle??this.messages.briefs[0]?.key;}
  readonly help=new ScmHelpMessage();
  readonly introText=new ScmIntroText();
  /** CTheScripts::IntroRectangles and ScriptSprites: the script's own sprites and boxes for this frame. */

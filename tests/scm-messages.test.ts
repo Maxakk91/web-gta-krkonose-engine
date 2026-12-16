@@ -111,6 +111,30 @@ test('subtitle-only prints are dropped when subtitles are off and the resolver r
  expect(keys(off.game.messages.briefs).slice(0,2)).toEqual(['ZONLY','OTHER']);
 });
 
+for(const command of ['PRINT','PRINT_NOW'])for(const first of [true,false]){
+ test(`hidden ${command} ${first?'before':'after'} PLAY keeps speech timing without replacing the objective`,()=>{
+  const space=new Uint8Array(1024);
+  const line=op(command,key('VOICE'),int(3000),int(1)),play=op('PLAY_MISSION_AUDIO',int(1));
+  space.set([...(first?line:play),...(first?play:line),...op('WAIT',int(0)),...op('PLAY_MISSION_AUDIO',int(2)),0x4e,0],128);
+  const runtime=new ScmRuntime(space,{
+   fade(){},resolveText:k=>k==='VOICE'?'~z~Spoken line':'Go back',
+   missionAudioLengthMs:(_sample,subtitle)=>subtitle==='VOICE'?2400:900,
+  });
+  const {game}=runtime,audio=game.missionAudio;
+  game.showSubtitles=false;
+  game.messages.addMessageJump('RETURN',5000,1,true,0);
+  audio.preload(1,20015);audio.preload(2,20016);
+  runtime.start(128);runtime.process(0,20);
+  expect(audio.slots[0].remainingMs).toBe(first?2400:900);
+  // The next frame resizes the first line, then starts a second sample.
++  runtime.process(20,20);
+  expect(keys(game.messages.briefs).slice(0,2)).toEqual(['RETURN',null]);
+  expect(keys(game.messages.previousBriefs).slice(0,2)).toEqual(['RETURN',null]);
+  expect(audio.slots[0].remainingMs).toBe(2380);
+  expect(audio.slots[1].remainingMs).toBe(900);
+ });
+}
+
 test('help, text-line and streaming commands update state or call the adapter with resolved model names',()=>{
  const calls:unknown[][]=[];
  const world:ScmWorldCommands={fade(){},isFading:()=>true,loadMissionText(name){calls.push(['text',name]);},requestModel(m){calls.push(['request',m]);},hasModelLoaded:m=>m===400,markModelNotNeeded(m){calls.push(['mark',m]);},loadAllModelsNow(){calls.push(['loadAll']);}};

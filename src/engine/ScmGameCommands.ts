@@ -324,10 +324,12 @@ function model(t:ScmThread,i:ScmInstruction,p:ScmParameter){
 function takeNextDesiredMoveState(t:ScmThread,i:ScmInstruction){const g=game(t,i),state=g.nextDesiredMoveState;g.nextDesiredMoveState=6;return state;}
 /** Both iOS TASK_ENTER_CAR handlers use their 20-second default for -1 and disable the timer for -2. */
 const enterCarTime=(time:number)=>time===-1?20000:time;
-/** Print/PrintNow: subtitle-only text is dropped while subtitles are off. */
-function subtitleAllowed(t:ScmThread,i:ScmInstruction,key:string){
+/** A hidden subtitle can still time a missing voice sample in this script frame. */
+function shouldDisplayBrief(t:ScmThread,i:ScmInstruction,key:string){
  const state=game(t,i);if(state.showSubtitles)return true;
- const text=t.host?.world?.resolveText?.(key);return !text||!text.startsWith('~z~');
+ if(!t.host?.world?.resolveText?.(key)?.startsWith('~z~'))return true;
+ state.hiddenSubtitle=key;
+ return false;
 }
 /** PrintHelp / PrintHelpForever gate on minigame help suppression. */
 const helpAllowed=(t:ScmThread,i:ScmInstruction)=>{const g=game(t,i);return g.displayNonMiniGameHelpMessages||t.isTextBlockOverride||!g.miniGameInProgress;};
@@ -433,13 +435,13 @@ const handlers:Record<string,ScmCommandHandler>={
  // --- CMessages / CHud text (TextCommands.cpp) -----------------------------
  PRINT:(t,p,i,now)=>{
   const g=game(t,i),key=t.text(p[0]);
-  if(subtitleAllowed(t,i,key))g.messages.addMessageQ(key,t.readInt(p[1]),t.readInt(p[2]),g.addNextMessageToPreviousBriefs,now);
+  if(shouldDisplayBrief(t,i,key))g.messages.addMessageQ(key,t.readInt(p[1]),t.readInt(p[2]),g.addNextMessageToPreviousBriefs,now);
   if(iosPrintReleasesPlayerControls(key))g.pads.releaseControls[0]=true;
   g.addNextMessageToPreviousBriefs=true;
  },
  PRINT_NOW:(t,p,i,now)=>{
   const g=game(t,i),key=t.text(p[0]);
-  if(subtitleAllowed(t,i,key))g.messages.addMessageJump(key,t.readInt(p[1]),t.readInt(p[2]),g.addNextMessageToPreviousBriefs,now);
+  if(shouldDisplayBrief(t,i,key))g.messages.addMessageJump(key,t.readInt(p[1]),t.readInt(p[2]),g.addNextMessageToPreviousBriefs,now);
   g.addNextMessageToPreviousBriefs=true;
  },
  PRINT_BIG:(t,p,i,now)=>{game(t,i).messages.addBigMessage2(t.text(p[0]),t.readInt(p[1]),(t.readInt(p[2])&0xffff)-1,true,now);},
@@ -737,7 +739,7 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  PLAY_MISSION_AUDIO:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0])),g=game(t,i),audio=g.missionAudio;if(slot===undefined)return;
-  const sample=audio.slots[slot-1].audioEvent,subtitle=g.messages.briefs[0]?.key;
+  const sample=audio.slots[slot-1].audioEvent,subtitle=g.missionAudioSubtitle;
   if(audio.play(slot,t.host?.world?.missionAudioLengthMs?.(sample,subtitle)))t.host?.world?.playMissionAudio?.(slot);
  },
  HAS_MISSION_AUDIO_FINISHED:(t,p,i)=>{
@@ -2462,7 +2464,7 @@ const handlers:Record<string,ScmCommandHandler>={
  // name in "There's a fire in ~a~"). The queue keeps the key to insert; the HUD looks both up.
  PRINT_STRING_IN_STRING_NOW:(t,p,i,now)=>{
   const g=game(t,i),key=t.text(p[0]);
-  if(subtitleAllowed(t,i,key))g.messages.addMessage2(key,t.readInt(p[2]),t.readInt(p[3]),g.addNextMessageToPreviousBriefs,true,now,t.text(p[1]));
+  if(shouldDisplayBrief(t,i,key))g.messages.addMessage2(key,t.readInt(p[2]),t.readInt(p[3]),g.addNextMessageToPreviousBriefs,true,now,t.text(p[1]));
  },
  IS_GANG_WAR_FIGHTING_GOING_ON:(t,p,i)=>{t.updateCompareFlag(world(t,i,'isGangWarFightingGoingOn')(),negated(i));},
  CONVERT_METRES_TO_FEET:(t,p,i)=>{t.writeFloat(p[1],world(t,i,'convertMetresToFeet')(t.readFloat(p[0])));},
