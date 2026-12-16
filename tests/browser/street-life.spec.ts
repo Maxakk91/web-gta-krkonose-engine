@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {endStoryMission} from './freeRoam';
 
 test('native civilians load, walk, react to punches and cars, and dispose cleanly',async({page})=>{
  test.setTimeout(180000);await page.goto('/models.html');
@@ -40,7 +41,7 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
    const target=recovered.people[0],carBody=sim.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(target.position.x,target.position.y+.8,target.position.z));
    sim.world.createCollider(RAPIER.ColliderDesc.cuboid(1,.7,2),carBody);carBody.setLinvel({x:0,y:0,z:0},true);
    // A 1500 kg car stub with its handling masses and collision box for the native impact.
-   const car={car:{body:carBody},occupied:false,nativeBody:{mass:1500,turnMass:4000,boundsMin:{x:-1,y:-2,z:-.7},boundsMax:{x:1,y:2,z:.7}}};
+   const car={car:{body:carBody},assets:{handling:{values:{monetaryValue:15000}}},health:1000,occupied:false,nativeBody:{mass:1500,turnMass:4000,boundsMin:{x:-1,y:-2,z:-.7},boundsMax:{x:1,y:2,z:.7}}};
    crowd.beforeStep(1/60,[car]);const stationary=crowd.snapshot();
    carBody.setTranslation({x:target.position.x,y:target.position.y+.8,z:target.position.z-5},true);carBody.setLinvel({x:0,y:0,z:12},true);
    for(let i=0;i<45&&!['down','dead'].includes(crowd.snapshot().people[0].state);i++)tick([car]);const impact=crowd.snapshot();
@@ -62,6 +63,10 @@ test('native civilians load, walk, react to punches and cars, and dispose cleanl
 test('Grove Street shows civilians and accepts the punch control, with pause freezing them',async({page})=>{
  test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ // The opening film suppresses ambient creation. Test the populated
+ // street after the script has released control at Grove Street.
+ await endStoryMission(page);
+ await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2494,-1678,-100));
  const state=()=>page.evaluate(()=>(window as any).__game.state());
  await expect.poll(async()=>(await state()).pedestrians?.people.length??0,{timeout:45000}).toBeGreaterThan(2);
  await expect.poll(async()=>(await state()).player.grounded).toBe(true);
