@@ -29,7 +29,7 @@ import {vehicleExtraFrames,type TakeVehicleExtraSlots} from '../vehicle/nativeVe
 import {loadFixedWorldBike} from '../assets/fixedWorldBike';
 import {WorldBike,PLAYABLE_BIKES} from './WorldBike';
 import {WEATHER_REGION,nativeWeatherRegion} from '../world/weatherRegion';
-import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATOR_HEIGHT,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
+import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATOR_BOAT_VISIBLE_RANGE,GENERATOR_HEIGHT,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
 import {populationCycleAt,pickPopulationCarModel,pickCarModelFromGroup,gangCarShare,dominantGang,copCarShare,dealerStreamingSlot,populationTargets} from '../assets/populationCycle';
 import {CHEATS} from './nativeCheats';
 // StreamOneNewCar checks these independently: the last enabled group wins.
@@ -99,8 +99,9 @@ export function pickRandomCar(pool:readonly number[],info:(modelId:number)=>Pick
 // Allow five metres of movement while a model loads and keep its body
 // throughout that same range. The generator measures horizontal distance
 // independently of elevation, including on hills and raised roads.
-function inParkedCarRange(focus:{x:number;y:number;z:number},x:number,y:number,z:number){
- return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<GENERATOR_RANGE+5;
+function inGeneratorRange(focus:{x:number;y:number;z:number},x:number,y:number,z:number,visibleBoat=false){
+ const radius=visibleBoat?GENERATOR_BOAT_VISIBLE_RANGE:GENERATOR_RANGE;
+ return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<radius+5;
 }
 
 /** Native parked cars: fixed-model records plus random-model generators resolved through the popcycle car
@@ -535,10 +536,9 @@ export class WorldFleet {
  }
  private records:readonly WorldCarGenerator[]=[];
  /** Records mid-spawn (their asset load is pending). */
- private attempted=new Set<string>();
- /** Aircraft made by a generator, by the generator's id: culling one frees its generator. */
- private generatedPlanes=new Map<WorldPlane,string>();
- private generated=new Map<WorldCar,string>();
+ private pendingGenerators=new Map<string,{record:WorldCarGenerator;cleared:boolean}>();
+ /** A live vehicle occupies one parking slot and owns its generator until taken or removed. */
+ private generated=new Map<WorldCar|WorldBike|WorldBoat|WorldPlane,string>();
  /** The cars the player has driven (not the traffic's), with the last time he sat in it: the culling's side of CCarCtrl's
   * vehicles of interest, kept from removal for three minutes (PruneVehiclesOfInterest) and then an ordinary abandoned
   * car, removed far off. */
@@ -556,8 +556,6 @@ export class WorldFleet {
  private impoundIfInteresting(vehicle:WorldCar|WorldBike){if(this.isVehicleOfInterest(vehicle))this.onImpound?.(vehicle);this.vehiclesOfInterest.remove(vehicle);}
  /** CCarGenerator's m_nNextGenTime and bWaitUntilFarFromPlayer per record. */
  private generatorState=new Map<string,{nextGen:number;waitFar:boolean}>();
- /** Generators whose loading car a clear of its area has removed before it arrived. */
- private cleared=new Set<string>();
  /** CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter: the start window lets nearby generators fill at once. */
  private closeCounter=GENERATE_EVEN_IF_CLOSE_FRAMES;
  /** Vehicle interest persists through a film. CTheCarGenerators::Process
@@ -576,7 +574,7 @@ export class WorldFleet {
  generateEvenIfClose(){this.closeCounter=GENERATE_EVEN_IF_CLOSE_FRAMES;}
  private failures=new Map<string,string>();
  /** Generators whose spawn is still loading. */
- private get busy(){return this.attempted.size>0;}
+ private get busy(){return this.pendingGenerators.size>0;}
  private disposed=false;
  private nextCheck=0;
  private catalog?:Awaited<ReturnType<typeof openStaticWorldVehicles>>;
@@ -964,7 +962,7 @@ export class WorldFleet {
    return;
   }
   const removed=vehicle instanceof WorldBike?this.bikes.delete(vehicle):this.boats.delete(vehicle);
-  if(removed){this.generatedOther.delete(vehicle);if(vehicle instanceof WorldBike)this.carParkCars.delete(vehicle);vehicle.dispose();}
+  if(removed){this.generated.delete(vehicle);if(vehicle instanceof WorldBike)this.carParkCars.delete(vehicle);vehicle.dispose();}
  }
  /** Takes an aircraft out of the world. A generator's own aircraft frees its generator to make another (CCarGenerator
   * finds its vehicle handle gone from the pool). */
@@ -972,7 +970,7 @@ export class WorldFleet {
   if(this.remoteVehicle===plane)this.setRemoteVehicle(undefined);
   // The player still in the getout is set down where it ends (his collider back on) before the aircraft goes.
   plane.cancelEntry();plane.dispose();this.planes.delete(plane);
-  const id=this.generatedPlanes.get(plane);if(id!==undefined){this.generatedPlanes.delete(plane);this.attempted.delete(id);}
+  this.generated.delete(plane);
  }
  /** CCheat::VehicleCheat (0x43A0B0): the model loaded and set down its bounding radius + 2 ahead of the player (renderer
   * position, heading), turned to face across the player's path (m_fCurrentRotation + π/2), abandoned and unlocked.
@@ -1147,56 +1145,45 @@ export class WorldFleet {
    }
   }
   // A generator car still loading onto the spot would have been there, and removed, in the original.
-  if(!point&&this.attempted.size)for(const record of this.records)
-   if(this.attempted.has(record.id)&&Math.hypot(record.position[0]-center.x,-record.position[1]-center.z)<radius+2)this.cleared.add(record.id);
+  if(!point)this.clearPendingGenerators(at=>Math.hypot(at.x-center.x,at.z-center.z)<radius+2);
   this.lastClear={cars,peds,center,half};
   return this.lastClear;
  }
  /** CGarages::IsPointWithinHideOutGarage for a car's spot, in browser coordinates. */
  insideHideOutGarage?:(at:{x:number;y:number;z:number})=>boolean;
- /** CWorld::ClearExcitingStuffFromArea's vehicle pass: every car within the radius on the plane that is not
-  * the player's, not locked, not a script's own and not in a safehouse garage goes, with whoever is in it. The
-  * boat exemption the routine also makes has nothing here to exempt. */
- clearCarsInArea(point:{x:number;z:number},radius:number){
-  const doomed:WorldCar[]=[];
-  for(const car of this.cars){
-   if(car.occupied||car.locked||car.disposed||car.missionCar)continue;
-   if(this.insideHideOutGarage?.(car.car.body.translation()))continue;
-   const at=car.car.body.translation();
-   if(Math.hypot(at.x-point.x,at.z-point.z)>=radius)continue;
-   doomed.push(car);
+ /** Keep pending placements in the same coordinate system as live vehicles.
+  * The active generator list can change before a model finishes loading. */
+ private clearPendingGenerators(contains:(at:{x:number;y:number;z:number})=>boolean){
+  for(const pending of this.pendingGenerators.values()){
+   const [x,y,z]=pending.record.position;
+   if(contains({x,y:z,z:-y}))pending.cleared=true;
   }
-  for(const car of doomed){this.impoundIfInteresting(car);this.cars.delete(car);this.generated.delete(car);this.driven.delete(car);car.dispose();}
-  // A generator's car still loading within the area counts as one cleared.
-  for(const record of this.records)if(this.attempted.has(record.id)&&Math.hypot(record.position[0]-point.x,-record.position[1]-point.z)<radius)this.cleared.add(record.id);
-  // The pass walks the whole vehicle pool: bikes, boats and aircraft nobody rides and no script holds go too.
-  let others=0;
-  const near=(v:{car:{body:RAPIER.RigidBody}})=>{const at=v.car.body.translation();return Math.hypot(at.x-point.x,at.z-point.z)<radius;};
-  for(const bike of [...this.bikes])if(!bike.occupied&&!bike.missionCar&&!bike.disposed&&near(bike)){this.impoundIfInteresting(bike);bike.dispose();this.bikes.delete(bike);this.generatedOther.delete(bike);others++;}
-  for(const boat of [...this.boats])if(!boat.occupied&&!boat.missionCar&&!boat.disposed&&near(boat)){boat.dispose();this.boats.delete(boat);this.generatedOther.delete(boat);others++;}
-  for(const plane of [...this.planes])if(!plane.occupied&&!plane.entryBusy&&!plane.missionCar&&!plane.disposed&&near(plane)){this.removePlane(plane);others++;}
-  return doomed.length+others;
  }
- /** CWorld::ClearCarsFromArea (CLEAR_AREA_OF_CARS): every car inside the box (renderer corners) that is not the
-  * player's, not locked and not a script's own goes. */
+ /** CWorld::ClearExcitingStuffFromArea preserves cars in safehouse garages. */
+ clearCarsInArea(point:{x:number;z:number},radius:number){
+  return this.clearVehiclesMatching(at=>Math.hypot(at.x-point.x,at.z-point.z)<radius,true);
+ }
+ /** CWorld::ClearCarsFromArea (CLEAR_AREA_OF_CARS), in renderer coordinates. */
  clearCarsInBox(a:{x:number;y:number;z:number},b:{x:number;y:number;z:number}){
   const lo={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),z:Math.min(a.z,b.z)},hi={x:Math.max(a.x,b.x),y:Math.max(a.y,b.y),z:Math.max(a.z,b.z)};
-  const doomed:WorldCar[]=[];
-  for(const car of this.cars){
-   if(car.occupied||car.locked||car.disposed||car.missionCar)continue;
-   const at=car.car.body.translation();
-   if(at.x<lo.x||at.x>hi.x||at.y<lo.y||at.y>hi.y||at.z<lo.z||at.z>hi.z)continue;
-   doomed.push(car);
+  return this.clearVehiclesMatching(at=>at.x>=lo.x&&at.x<=hi.x&&at.y>=lo.y&&at.y<=hi.y&&at.z>=lo.z&&at.z<=hi.z,false);
+ }
+ private clearVehiclesMatching(contains:(at:{x:number;y:number;z:number})=>boolean,keepGarages:boolean){
+  this.clearPendingGenerators(contains);
+  let removed=0;
+  for(const pool of [this.cars,this.bikes,this.boats,this.planes]){
+   for(const vehicle of pool){
+    if(vehicle.occupied||vehicle.missionCar||vehicle.disposed)continue;
+    if(vehicle instanceof WorldPlane&&vehicle.entryBusy)continue;
+    const at=vehicle.car.body.translation();
+    if(!contains(at))continue;
+    if(vehicle instanceof WorldCar&&(vehicle.locked||keepGarages&&this.insideHideOutGarage?.(at)))continue;
+    if(vehicle instanceof WorldCar||vehicle instanceof WorldBike)this.impoundIfInteresting(vehicle);
+    this.removeVehicle(vehicle);
+    removed++;
+   }
   }
-  for(const car of doomed){this.impoundIfInteresting(car);this.cars.delete(car);this.generated.delete(car);this.driven.delete(car);car.dispose();}
-  // CWorld::ClearCarsFromArea walks the whole vehicle pool: the bikes, boats and aircraft go the same way when nobody
-  // rides them and no script holds them.
-  let others=0;
-  const inBox=(v:{car:{body:RAPIER.RigidBody}})=>{const at=v.car.body.translation();return at.x>=lo.x&&at.x<=hi.x&&at.y>=lo.y&&at.y<=hi.y&&at.z>=lo.z&&at.z<=hi.z;};
-  for(const bike of [...this.bikes])if(!bike.occupied&&!bike.missionCar&&!bike.disposed&&inBox(bike)){this.impoundIfInteresting(bike);bike.dispose();this.bikes.delete(bike);this.generatedOther.delete(bike);others++;}
-  for(const boat of [...this.boats])if(!boat.occupied&&!boat.missionCar&&!boat.disposed&&inBox(boat)){boat.dispose();this.boats.delete(boat);this.generatedOther.delete(boat);others++;}
-  for(const plane of [...this.planes])if(!plane.occupied&&!plane.entryBusy&&!plane.missionCar&&!plane.disposed&&inBox(plane)){this.removePlane(plane);others++;}
-  return doomed.length+others;
+  return removed;
  }
  /** A generator whose own model is the hot-dog van made one (CCarGenerator::DoInternalProcessing adds its vendor). */
  onHotdogVan?:(car:WorldCar)=>void;
@@ -1215,6 +1202,9 @@ export class WorldFleet {
   }
   async spawnPlane(modelId:number,x:number,z:number,heading:number,plateText?:string){
    const catalog=await this.catalogReady,assets=await catalog.load(modelId);if(this.disposed)throw new Error('World fleet disposed.');
+   return this.installPlane(catalog,assets,x,z,heading,plateText);
+  }
+ private installPlane(catalog:Awaited<typeof this.catalogReady>,assets:Awaited<ReturnType<typeof catalog.load>>,x:number,z:number,heading:number,plateText?:string){
    // Direct collider queries also see terrain installed while the simulation is paused.
    const groundDistance=fixedGroundDistance(this.sim.world,x,z);
   if(groundDistance===undefined)throw new Error('No runway terrain beneath the plane.');
@@ -1254,18 +1244,16 @@ export class WorldFleet {
     for(const bike of this.bikes){if(forEntry&&bike.consideredByPlayer===false||skip?.(bike))continue;const d=bike.distance();if(d<bestDist){bestDist=d;best=bike;}}
     return best;
   }
- /** Bikes and boats a generator made, by generator id. */
- private generatedOther=new Map<WorldBike|WorldBoat,string>();
  /** CCarGenerator::DoInternalProcessing for a bike or boat record. A boat sits at the generator's own height (or the
   * ground under it when that is below the map), a bike on the ground ProcessVerticalLine finds a unit above the record
   * (from 1000 when the record is below the map); either turns to the record's angle in 256ths of a circle, and a spot
   * CheckForBlockage finds taken waits four more milliseconds, far from the player. */
- private async generateBikeOrBoat(record:WorldCarGenerator,groundAt:(record:WorldCarGenerator)=>RAPIER.RayColliderHit|null){
-  const catalog=await this.catalogReady;if(this.disposed)return;
-  const boat=!!PLAYABLE_BOATS[record.modelId],assets=boat?await catalog.load(record.modelId):await loadFixedWorldBike(catalog,{modelId:record.modelId,primaryColor:record.primaryColor,secondaryColor:record.secondaryColor});
-  if(this.disposed)return;
-  const [x,nativeY,nativeZ]=record.position,z=-nativeY,player=this.sim.worldFocus;
-  if(Math.hypot(x-player.x,z-player.z)>=GENERATOR_RANGE+5)return;
+ private async generateBikeOrBoat(record:WorldCarGenerator,groundAt:(record:WorldCarGenerator)=>RAPIER.RayColliderHit|null,now:number){
+  const catalog=this.catalog!;
+  const boat=!!PLAYABLE_BOATS[record.modelId],assets=boat?await catalog.load(record.modelId):await loadFixedWorldBike(catalog,record);
+  if(!this.canPublishGenerator(record,now))return;
+  const [x,nativeY,nativeZ]=record.position,z=-nativeY;
+  if(!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z,boat&&!!this.sphereVisible?.(x,nativeZ,z)))return;
   const bounds=assets.collision?.bounds;if(!bounds)throw new Error('Generated vehicle has no collision bounds.');
   if(this.blocked(record.position,bounds)){const state=this.generatorState.get(record.id)??{nextGen:0,waitFar:false};this.generatorState.set(record.id,{nextGen:state.nextGen+4,waitFar:true});return;}
   const angle=Math.trunc(record.angle*256/(Math.PI*2))*Math.PI*2/256;
@@ -1278,7 +1266,7 @@ export class WorldFleet {
   this.installCustomPlate(assets,undefined,record.plateText?.());
   const vehicle=boat?new WorldBoat(this.sim,this.scene,assets as ConstructorParameters<typeof WorldBoat>[2],at,angle,rotatedColours(catalog,assets.vehicle.model)):new WorldBike(this.sim,this.scene,assets as Awaited<ReturnType<typeof loadFixedWorldBike>>,at,angle,this.road);
   vehicle.waterLevel=this.waterLevel;if(vehicle instanceof WorldBoat)this.boats.add(vehicle);else this.bikes.add(vehicle);
-  this.generatedOther.set(vehicle,record.id);
+  this.generated.set(vehicle,record.id);
  }
  /** Place a bike at a supplied point, on the surface near its reference height. */
  async spawnBike(modelId:number,x:number,z:number,heading:number,height?:number){
@@ -1332,8 +1320,9 @@ export class WorldFleet {
   for(const [car,id] of this.generated){
    // CCarGenerator::Process: the player took the car, so the generator waits a minute and until he is far away.
    if(car.occupied||car.disposed){this.generated.delete(car);if(car.occupied){this.generatorState.set(id,{nextGen:(this.generatorState.get(id)?.nextGen??now)+GENERATOR_TAKEN_WAIT_MS,waitFar:true});this.randomModels.delete(id);}continue;}
+   if(!(car instanceof WorldCar))continue;
    const at=car.car.body.translation();
-   if(!inParkedCarRange(focus,at.x,at.y,at.z)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
+   if(!inGeneratorRange(focus,at.x,at.y,at.z)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
   }
   for(const car of this.cars)if(car.occupied&&!car.missionCar&&!car.trafficOrigin&&!this.generated.has(car))this.driven.set(car,now);
   for(const [car,last] of this.driven){
@@ -1354,8 +1343,8 @@ export class WorldFleet {
   // A script's vehicles stay, however far off, until the script deletes them or lets them go (INTRO1 parks a homie's
   // BMX out of the way and uses it again; it used to be culled from under the script).
   for(const plane of [...this.planes])if(!plane.occupied&&!plane.policeHeli&&!plane.missionCar&&distanceToFocus(plane)>350)this.removePlane(plane);
-  for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generatedOther.delete(boat);}
-  for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generatedOther.delete(bike);}
+  for(const boat of this.boats)if(!boat.occupied&&!boat.missionCar&&distanceToFocus(boat)>350){boat.dispose();this.boats.delete(boat);this.generated.delete(boat);}
+  for(const bike of this.bikes)if(!bike.occupied&&!bike.missionCar&&distanceToFocus(bike)>350&&!this.keepConvoyVehicle?.(bike)){bike.dispose();this.bikes.delete(bike);this.generated.delete(bike);}
   if(!cutscene)this.processGenerators(now);
  }
  private processGenerators(now:number){
@@ -1366,12 +1355,12 @@ export class WorldFleet {
   const p=this.sim.worldFocus,catalog=this.catalog;
   // FindPlayerSpeed: the occupied car's velocity, or the on-foot displacement (only its direction matters).
   const occ=this.occupied,vel=occ&&!occ.disposed?occ.car.body.linvel():{x:p.x-this.sim.player.previous.x,z:p.z-this.sim.player.previous.z};
-  const live=new Set([...this.generated.values(),...this.generatedOther.values()]),speed={x:vel.x,y:-vel.z};
+  const live=new Set(this.generated.values()),speed={x:vel.x,y:-vel.z};
   // CCarCtrl::NumParkedCars counts every vehicle a generator made, bikes, boats and aircraft too, and the spawns
   // still loading stand for the cars they will be.
-  const parkedLimit=parkedCarLimit(Math.floor(this.sim.timeMinutes/60)%24);let parked=this.generated.size+this.generatedOther.size+this.generatedPlanes.size+this.attempted.size;
+  const parkedLimit=parkedCarLimit(Math.floor(this.sim.timeMinutes/60)%24);let parked=this.generated.size+this.pendingGenerators.size;
   const candidates=this.records.filter(record=>{
-   if(this.attempted.has(record.id)||live.has(record.id))return false;
+   if(this.pendingGenerators.has(record.id)||live.has(record.id))return false;
    if((record.position[2]<950)!==outside)return false;
    // A script generator runs only while its count is not 0 (off until SWITCH_CAR_GENERATOR turns it on).
    if(record.generateCount&&record.generateCount()===0)return false;
@@ -1393,50 +1382,68 @@ export class WorldFleet {
   // (DoInternalProcessing's 5 by day, 10 by night, which an ignore-population-limit record passes).
   for(const candidate of candidates){
    if(!generatorFlags(candidate.flags).ignorePopulationLimit&&parked>=parkedLimit)continue;
-   if(PLAYABLE_PLANES[candidate.modelId]){
-    if(!groundAt(candidate))continue;
-    this.attempted.add(candidate.id);parked++;
-    // The aircraft stands for its generator until it is culled; a spawn that fails frees the generator to try again after
-    // the generator's wait, instead of keeping it blocked for the session.
-    void this.spawnPlane(candidate.modelId,candidate.position[0],-candidate.position[1],candidate.angle,candidate.plateText?.()).then(plane=>{this.generatedPlanes.set(plane,candidate.id);})
-     .catch(error=>{this.failures.set(candidate.id,String(error));this.attempted.delete(candidate.id);this.generatorState.set(candidate.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:false});});
-    continue;
+   const chosen=candidate.modelId===-1?this.randomParkedRecord([candidate],groundAt):candidate;
+   if(!chosen)continue;
+   const model=chosen.modelId;
+   if(PLAYABLE_PLANES[model]){
+    if(!groundAt(chosen))continue;
+   }else if(!PLAYABLE_BIKES[model]&&!PLAYABLE_BOATS[model]&&candidate.modelId!==-1){
+    if(!isBuildableCar(catalog,catalog.definitions.find(v=>v.id===model))||!groundAt(chosen))continue;
    }
-   // CCarGenerator::DoInternalProcessing makes a bike (on its side stand) or a boat from its record like any car; a
-   // random generator's motorbike parks as a bike.
-   let record:WorldCarGenerator|undefined=candidate;
-   if(candidate.modelId===-1){record=this.randomParkedRecord([candidate],groundAt);if(!record)continue;}
-   else if(!PLAYABLE_BIKES[record.modelId]&&!PLAYABLE_BOATS[record.modelId]&&!(isBuildableCar(catalog,catalog.definitions.find(v=>v.id===record!.modelId))&&groundAt(record)))continue;
-   const chosen=record;
-   if(PLAYABLE_BIKES[chosen.modelId]||PLAYABLE_BOATS[chosen.modelId]){
-    this.attempted.add(chosen.id);parked++;
-    void this.generateBikeOrBoat(chosen,groundAt).catch(error=>{if(!this.disposed)this.failures.set(chosen.id,error instanceof Error?error.message:String(error));}).finally(()=>{this.attempted.delete(chosen.id);});
-    continue;
-   }
-   // Query around the native elevation so bridges/garages keep their own floor.
-   const [x,nativeY,nativeZ]=chosen.position,z=-nativeY,top=nativeZ>-100?nativeZ+1:1000;
-   const ground=()=>groundAt(chosen);
-   this.attempted.add(chosen.id);parked++;
-   void loadFixedWorldCar(catalog,chosen).then(assets=>{
-    if(this.disposed)return;
-    // CCarGenerator::DoInternalProcessing makes its car there and then, so a SWITCH_CAR_GENERATOR off or a clear of
-    // the area after the pick finds a car it can remove. Here the car is still loading then: a load that lands
-    // after either is dropped (INTRO2 switches Ryder's generator off and clears his driveway for the Picador it
-    // creates there, and the late one landed in the mission car).
-    if(this.cleared.delete(chosen.id)||chosen.generateCount&&chosen.generateCount()===0){this.generatorState.set(chosen.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:true});return;}
+   parked++;
+   void this.generateVehicle(chosen,groundAt,now);
+  }
+ }
+ // INTRO2 switches a generator off and clears the driveway before creating
+ // its mission car. A pending model must respect both operations.
+ private canPublishGenerator(record:WorldCarGenerator,now:number){
+  if(this.disposed)return false;
+  if(!this.pendingGenerators.get(record.id)?.cleared&&record.generateCount?.()!==0)return true;
+  this.generatorState.set(record.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:true});
+  return false;
+ }
+ private async generateVehicle(chosen:WorldCarGenerator,groundAt:(record:WorldCarGenerator)=>RAPIER.RayColliderHit|null,now:number){
+  const catalog=this.catalog!,model=chosen.modelId;
+  const [x,nativeY,nativeZ]=chosen.position,z=-nativeY;
+  this.pendingGenerators.set(chosen.id,{record:chosen,cleared:false});
+  try{
+   if(PLAYABLE_PLANES[model]){
+    const assets=await catalog.load(model);
+    if(!this.canPublishGenerator(chosen,now)||!inGeneratorRange(this.sim.worldFocus,x,nativeZ,z))return;
+    const plane=this.installPlane(catalog,assets,x,z,chosen.angle,chosen.plateText?.());
+    this.generated.set(plane,chosen.id);
+   }else if(PLAYABLE_BIKES[model]||PLAYABLE_BOATS[model]){
+    await this.generateBikeOrBoat(chosen,groundAt,now);
+   }else{
+    const assets=await loadFixedWorldCar(catalog,chosen);
+    if(!this.canPublishGenerator(chosen,now))return;
+    // Query around the native elevation so bridges and garages keep their own floor.
+    const top=nativeZ>-100?nativeZ+1:1000;
     // A fresh random pick longer than 8 units (its bounding box's y extent) is dropped, to be picked again.
     const random=this.randomModels.get(chosen.id);
     if(random&&!random.colours){const b=assets.collision.bounds;if(b.max[1]-b.min[1]>8){this.randomModels.delete(chosen.id);return;}}
-    const hit=ground();if(!hit)return;
+    const hit=groundAt(chosen);if(!hit)return;
     const y=top-hit.timeOfImpact-assets.collision.bounds.min[2];
-    if(!inParkedCarRange(this.sim.worldFocus,x,y,z))return;
+    if(!inGeneratorRange(this.sim.worldFocus,x,y,z))return;
     // Something stands where the car would go: try again 4 ms on, once the player has been far away.
     if(this.blocked(chosen.position,assets.collision.bounds)){const state=this.generatorState.get(chosen.id)??{nextGen:0,waitFar:false};this.generatorState.set(chosen.id,{nextGen:state.nextGen+4,waitFar:true});return;}
     const angle=Math.trunc(chosen.angle*256/(Math.PI*2))*Math.PI*2/256;
     this.installCustomPlate(assets,undefined,chosen.plateText?.());
     const car=new WorldCar(this.sim,this.scene,assets,{x,y,z},this.road,angle);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
-   car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;car.locked=rollDoorLock(chosen.doorLockChance);car.alarmArmed=rollAlarm(chosen.alarmChance);{const c=assets.colourIndices;if(random&&!random.colours&&c)random.colours=[c[0],c[1]];}this.trackCar(car);this.generated.set(car,chosen.id);this.generatorState.set(chosen.id,{nextGen:now+4,waitFar:this.generatorState.get(chosen.id)?.waitFar??false});if(chosen.modelId===588&&car.modelId===588)this.onHotdogVan?.(car);
-   }).catch(error=>{if(!this.disposed)this.failures.set(chosen.id,error instanceof Error?error.message:String(error));}).finally(()=>{this.attempted.delete(chosen.id);this.cleared.delete(chosen.id);});
+    car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;
+    car.waterLevel=this.waterLevel;car.locked=rollDoorLock(chosen.doorLockChance);car.alarmArmed=rollAlarm(chosen.alarmChance);
+    const colours=assets.colourIndices;
+    if(random&&!random.colours&&colours)random.colours=[colours[0],colours[1]];
+    this.trackCar(car);this.generated.set(car,chosen.id);
+    this.generatorState.set(chosen.id,{nextGen:now+4,waitFar:this.generatorState.get(chosen.id)?.waitFar??false});
+    if(model===588&&car.modelId===588)this.onHotdogVan?.(car);
+   }
+  }catch(error){
+   if(this.disposed)return;
+   this.failures.set(chosen.id,error instanceof Error?error.message:String(error));
+   if(PLAYABLE_PLANES[model])this.generatorState.set(chosen.id,{nextGen:now+GENERATOR_TAKEN_WAIT_MS,waitFar:false});
+  }finally{
+   this.pendingGenerators.delete(chosen.id);
   }
  }
  /** CTrain::InitTrains' four track files, shared by ambient and script-created trains. */
