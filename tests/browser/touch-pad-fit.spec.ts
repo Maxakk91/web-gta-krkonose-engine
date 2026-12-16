@@ -3,17 +3,19 @@ import {endStoryMission} from './freeRoam';
 
 test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
 
-for(const scale of [1,1.3])test(`phone controls leave each other and the mission prompt clear at ${scale} scale`,async({page},info)=>{
+for(const scale of [1,1.3])test(`phone controls leave each other and the mission prompt clear at ${scale} scale`,async({page,browserName},info)=>{
   test.setTimeout(90000);
   await page.addInitScript(buttonScale=>localStorage.setItem('grove-touch-v1',JSON.stringify({buttonScale,steering:'arrows'})),scale);
   await page.goto('/?touch=1');
   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap();
   await page.waitForFunction(()=>(window as any).__game?.state().player?.grounded);
   await endStoryMission(page);
-  const cdp=await page.context().newCDPSession(page);
+  // WebKit exposes its viewport's own insets. Only Chromium can override
+  // them or drive two independent contacts with the DevTools protocol.
+  const cdp=browserName==='chromium'?await page.context().newCDPSession(page):undefined;
   const layout=async(width:number,height:number,edge=0,bottom=0)=>{
     await page.setViewportSize({width,height});
-    await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,left:edge,right:edge,bottom}});
+    await cdp?.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,left:edge,right:edge,bottom}});
     if(height>width)await page.getByRole('button',{name:'Play anyway',exact:true}).tap({timeout:5000});
     await expect(page.locator('.touch-controls')).toBeVisible();
     await page.evaluate(()=>{
@@ -40,7 +42,8 @@ for(const scale of [1,1.3])test(`phone controls leave each other and the mission
   };
   await expect(page.getByRole('button',{name:'Sprint',exact:true})).toBeVisible();
   await layout(667,375);
-  await layout(844,282,47,21);
+  if(cdp)await layout(844,282,47,21);
+  else await layout(844,282);
   await page.evaluate(async()=>{
     const g=(window as any).__game,m=g.missionForProfiling();
     const id=m.vehicles.create(481,{x:2491,y:-1680,z:-100},0);
@@ -50,8 +53,9 @@ for(const scale of [1,1.3])test(`phone controls leave each other and the mission
   const control=(name:string)=>page.getByRole('button',{name,exact:true});
   await expect(control('Gas')).toBeVisible();
   await layout(844,390);
-  await layout(844,390,47,21); // Inset change without a window resize.
-  await layout(844,282,47,21);
+  if(cdp)await layout(844,390,47,21); // Inset change without a window resize.
+  if(cdp)await layout(844,282,47,21);
+  else await layout(844,282);
   await layout(320,568);
   await page.screenshot({path:info.outputPath('portrait.jpg')});
   await layout(667,375);
@@ -62,6 +66,17 @@ for(const scale of [1,1.3])test(`phone controls leave each other and the mission
   };
   // Hold two fingers near the inner edges that used to overlap at 130%.
   const gas=await point('Gas',1,true),right=await point('Steer right',2,true);
+  if(!cdp){
+    // A real tap near each inner edge must reach the intended button.
+    for(const [name,p] of [['Gas',gas],['Steer right',right]] as const){
+      const button=control(name);
+      await button.evaluate(el=>el.addEventListener('pointerdown',()=>el.setAttribute('data-hit','yes'),{once:true}));
+      await page.touchscreen.tap(p.x,p.y);
+      await expect(button).toHaveAttribute('data-hit','yes');
+    }
+    await expect(page.locator('.touch-button.on')).toHaveCount(0);
+    return;
+  }
   const brake=await point('Brake',1),left=await point('Steer left',2);
   try{
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[gas,right]});
