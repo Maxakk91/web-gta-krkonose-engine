@@ -1,5 +1,6 @@
 // Run with a Vite development server and the published world. Stage an arrest
 // after leaving the tutorial bicycle. Travel from the precinct uses touch input.
+import { startNewGame } from './start-game.mjs';
 import {chromium} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 
@@ -52,7 +53,7 @@ async function pedestrianRoute(browser){
 async function reachStation(page){
  const tap=name=>page.getByRole('button',{name,exact:true}).tap({timeout:90000});
  await page.goto(origin+'/?touch=1');
- await tap('Explore San Andreas');
+ await startNewGame(page, true);
  await tap('Skip');
  await page.waitForFunction(()=>{
   const g=window.__game,m=g.missionForProfiling();

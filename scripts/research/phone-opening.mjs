@@ -1,4 +1,5 @@
 // Exercise the real tutorial after repeated rotations. Save boxes in CSS pixels.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const port = Number(process.argv[2] ?? 5331),
@@ -108,13 +109,13 @@ try {
   };
   await page.goto('http://127.0.0.1:' + port + '/');
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await button('Explore San Andreas').waitFor({ timeout: 90000 });
+  await button('Start Game').waitFor({ timeout: 90000 });
   await shot('start', [
     [390, 844],
     [667, 375],
     [844, 390],
   ]);
-  await button('Explore San Andreas').tap({ timeout: 15000 });
+  await startNewGame(page, true);
   await page.waitForFunction(
     () => {
       const c = window.__game?.missionForProfiling()?.runtime.game.cutscene;

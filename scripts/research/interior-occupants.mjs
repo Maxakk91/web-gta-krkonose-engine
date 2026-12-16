@@ -1,5 +1,6 @@
 // Stage door access in a fresh profile per entrance. Observe the area and room
 // groups independently of the doorway's one-time civilian request.
+import { startNewGame } from './start-game.mjs';
 import {chromium} from '@playwright/test';
 import {endStoryMission} from '../../tests/browser/freeRoam.ts';
 
@@ -11,7 +12,7 @@ try{
    const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    await page.goto('http://127.0.0.1:'+Number(process.argv[2]??5331));
-   await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+   await startNewGame(page);
    await endStoryMission(page);
    await page.waitForFunction(()=>window.__game.sim.player.grounded);
    const door=await page.evaluate(name=>{

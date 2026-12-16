@@ -1,5 +1,6 @@
 // Start from a fresh prologue. Movement tests use real keyboard/touch input.
 // Staged modes place CJ, add a vehicle, or assign an NPC to the tutorial bike before testing entry.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const mode = process.argv[3] ?? 'mount';
@@ -77,7 +78,7 @@ try {
   });
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5331) + '/' + (touch ? '?touch=1' : ''));
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page, touch);
   await page.waitForFunction(
     () => {
       const cs = window.__game?.missionForProfiling()?.runtime.game.cutscene;

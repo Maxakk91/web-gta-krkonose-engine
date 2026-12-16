@@ -1,4 +1,5 @@
 // Prologue movement and pedal traces, one clean browser profile per mode.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const port = Number(process.argv[2] ?? 5331),
@@ -63,7 +64,7 @@ try {
       Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [window.auditPad] });
     }, mode.endsWith('PS'));
   await page.goto('http://127.0.0.1:' + port + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   await page.waitForFunction(
     () => {
       const cs = window.__game?.missionForProfiling()?.runtime.game.cutscene;

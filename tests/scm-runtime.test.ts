@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {ScmRuntime} from '../src/engine/ScmRuntime';
+import {MAIN_SCRIPT_SIZE,ScmRuntime} from '../src/engine/ScmRuntime';
 const int=(n:number)=>{const a=new Uint8Array(5);a[0]=1;new DataView(a.buffer).setInt32(1,n,true);return [...a];};
 const float=(n:number)=>{const a=new Uint8Array(5);a[0]=6;new DataView(a.buffer).setFloat32(1,n,true);return [...a];};
 const local=(n:number)=>[3,n&255,n>>8],global=(n:number)=>[2,n&255,n>>8];
@@ -97,4 +97,16 @@ test('a failed start leaves parent IP and existing active threads intact',()=>{
  expect(()=>runtime.process(0,0)).toThrow('address out of bounds');
  expect(thread.ip).toBe(128);expect(runtime.active).toHaveLength(1);
  expect(()=>runtime.start(128,Array(35).fill(0))).toThrow('local storage');expect(runtime.active).toHaveLength(1);
+});
+
+test('checkpoint reads use live MAIN bytes without walking into the current mission block',()=>{
+ const bytes=new Uint8Array(MAIN_SCRIPT_SIZE+10),runtime=new ScmRuntime(bytes);
+ const instruction=op(1,int(50));
+ bytes.set(instruction,MAIN_SCRIPT_SIZE-instruction.length);
+ const [wait]=runtime.readMissionInstructions('MAIN',MAIN_SCRIPT_SIZE-instruction.length,MAIN_SCRIPT_SIZE);
+ expect(wait.opcode).toBe(1);
+ expect(wait.parameters[0].value).toBe(50);
+ expect(()=>runtime.readMissionInstructions('MAIN',MAIN_SCRIPT_SIZE,MAIN_SCRIPT_SIZE+2)).toThrow(/outside MAIN/);
+ expect(()=>runtime.readMissionInstructions('MAIN',10,8)).toThrow(/outside MAIN/);
+ expect(()=>new ScmRuntime(new Uint8Array(8)).readMissionInstructions('MAIN',0,10)).toThrow(/outside MAIN/);
 });

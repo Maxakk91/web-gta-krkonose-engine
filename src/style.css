@@ -89,6 +89,18 @@
 .checkpoint-menu .checkpoint-slots button { display: grid; align-content: center; gap: 2px; }
 .checkpoint-menu .checkpoint-slots small { color: #c4d2bb; font-size: .8rem; }
 .checkpoint-menu [data-checkpoint-save] { color: var(--menu-accent); }
+/* Keep the last slot and Back on screen together on short landscape phones.
+   Confirmation dialogs retain the narrower layout. */
+@media (orientation: landscape) and (min-width: 500px) and (max-height: 460px) {
+  .checkpoint-menu:has(.checkpoint-slots:not([hidden])) {
+    width: min(44rem, calc(100% - 2 * max(16px, env(safe-area-inset-left), env(safe-area-inset-right))));
+    max-height: calc(100% - 2 * max(8px, env(safe-area-inset-top), env(safe-area-inset-bottom)));
+    padding: 14px;
+  }
+  .checkpoint-menu p { margin: 7px 0 12px; }
+  .checkpoint-menu .checkpoint-slots:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .checkpoint-menu .checkpoint-slots button { min-height: 54px; overflow-wrap: anywhere; }
+}
 .menu input:is([type="range"], [type="checkbox"]) { accent-color: var(--menu-accent); }
 .menu h1 {
   margin: 0;

@@ -1,4 +1,5 @@
 // Real shop menus, a vending machine and isolated purchases in a fresh browser.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { endStoryMission } from '../../tests/browser/freeRoam.ts';
@@ -46,7 +47,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('http://127.0.0.1:' + port + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   await page.waitForFunction(() => window.__game?.state().entryExits?.count === 376, undefined, { timeout: 90000 });
   await endStoryMission(page);
   await page.waitForFunction(() => window.__game.sim.player.grounded, undefined, { timeout: 60000 });

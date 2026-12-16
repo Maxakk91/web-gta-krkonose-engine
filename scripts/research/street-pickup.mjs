@@ -39,7 +39,7 @@ try {
       { timeout: 90000 },
     );
   };
-  await page.goto('http://127.0.0.1:' + port + '/');
+  await page.goto('http://127.0.0.1:' + port + '/?direct-play');
   await page.evaluate(() =>
     localStorage.setItem(
       'web-gta.progress.v1',

@@ -1,11 +1,19 @@
 /** Shared with the worker's PLAY_CACHE and the storage panel. */
 export const PLAY_CACHE='web-gta-play-v1';
 
+// Some embedded browsers expose the property but reject access to it.
+// The offline shell is optional, including during the initial download.
+function availableWorker<T>(production:boolean,nav:{serviceWorker?:T;webdriver?:boolean}){
+ if(!production||nav.webdriver)return;
+ try{return nav.serviceWorker;}catch{return;}
+}
+
 /** The initial terrain fetch precedes service-worker installation. Preserve
  * its validators so the first refresh can use the same conditional request
  * as every subsequent visit. A controlled page already has a cache writer. */
-export function initialSceneWriter(production:boolean,nav:Pick<Navigator,'serviceWorker'|'webdriver'>){
- if(!production||nav.webdriver||!nav.serviceWorker||nav.serviceWorker.controller)return;
+export function initialSceneWriter(production:boolean,nav:{serviceWorker?:{controller:unknown};webdriver?:boolean}){
+ const worker=availableWorker(production,nav);
+ if(!worker||worker.controller)return;
  return async(url:string,response:Response)=>{
   const cache=await caches.open(PLAY_CACHE);
   await cache.put(url,response);
@@ -21,8 +29,9 @@ export function registerShell(
   win: { addEventListener(type: 'load', listener: () => void, options: { once: true }): void; document: { readyState: string } },
   production: boolean, base: string,
 ) {
-  if (!production || nav.webdriver || !nav.serviceWorker) return false;
-  const register = () => { nav.serviceWorker!.register(`${base}sw.js`, { scope: base }).catch(error => console.warn('The offline app shell did not install.', error)); };
+  const worker=availableWorker(production,nav);
+  if (!worker) return false;
+  const register = () => { worker.register(`${base}sw.js`, { scope: base }).catch(error => console.warn('The offline app shell did not install.', error)); };
   if (win.document.readyState === 'complete') register(); else win.addEventListener('load', register, { once: true });
   return true;
 }

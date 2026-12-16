@@ -1,5 +1,6 @@
 // Probe the installed scenery at every tag. This stages locations in a fresh
 // browser profile and calls the paint callback directly, without mission passes.
+import { startNewGame } from './start-game.mjs';
 import {chromium} from '@playwright/test';
 import {writeFileSync,mkdirSync} from 'node:fs';
 import {endStoryMission} from '../../tests/browser/freeRoam.ts';
@@ -15,7 +16,7 @@ const file=dir+'/tag-search-'+Date.now()+'.json';
 console.log(file);
 try{
  await page.goto('http://127.0.0.1:'+Number(process.argv[2]??5331));
- await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await startNewGame(page);
  await endStoryMission(page);
  await page.waitForFunction(()=>window.__game.state().tags?.total===100);
  const pending=await page.evaluate(()=>window.__game.tagsNear(0,0,6000));

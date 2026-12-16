@@ -1,4 +1,5 @@
 // Reproduce the late INTRO1 stop beside the hedge, then steer back to the road by touch.
+import { startNewGame } from './start-game.mjs';
 import {chromium} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {endStoryMission} from '../../tests/browser/freeRoam.ts';
@@ -14,7 +15,7 @@ page.on('pageerror',error=>errors.push(error.message));
 try{
  const phone=await touchRideInput(page,dir);
  await page.goto('http://127.0.0.1:'+port+'/?touch=1');
- await phone.tap('Explore San Andreas');
+ await startNewGame(page, true);
  await endStoryMission(page);
  await page.evaluate(()=>{
   const g=window.__game;

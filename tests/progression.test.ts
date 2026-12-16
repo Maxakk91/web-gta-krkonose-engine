@@ -115,8 +115,7 @@ test('flight school results survive early autosaves and restore into the loaded 
   expect(readFlightSchoolProgress(view(nextSpace),base)).toEqual(earned);
   expect(nextGame.stats.get(STAT_FLYING_SKILL)).toBe(120);
 
-  expect(continued.startNewGame()).toBe(true);
-  const fresh=new Progression(new WeaponInventory(),sim,storage),freshGame=new ScmGameState();
+  const fresh=new Progression(new WeaponInventory(),sim,storage,true,true),freshGame=new ScmGameState();
   writeFlightSchoolProgress(view(nextSpace),base,initial);
   fresh.bindFlightSchool(new ScmRuntime(nextSpace,undefined,undefined,freshGame),{scoreBase:base});
   expect(readFlightSchoolProgress(view(nextSpace),base)).toEqual(initial);
@@ -463,21 +462,21 @@ test('the explored map squares survive a reload',()=>{
  }finally{sim.dispose();}
 });
 
-test('a new game clears the saved progress and saves nothing more',()=>{
+test('an explicit deletion clears saved progress and prevents a later automatic save',()=>{
  const sim=new Simulation();let raw=JSON.stringify({version:1,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}});const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
   const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toBeDefined();
-  expect(p.startNewGame()).toBe(true);const cleared=raw;expect(p.save()).toBe(false);expect(raw).toBe(cleared);
+  expect(p.deleteCheckpoint()).toBe(true);const cleared=raw;expect(p.save()).toBe(false);expect(raw).toBe(cleared);
   sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage);expect(fresh.savedLocation).toBeUndefined();expect(fresh.hadSave).toBe(false);expect(sim.money).toBe(0);
  }finally{sim.dispose();}
 });
 
-test('stale tabs cannot bring back progress discarded by New Game',()=>{
+test('stale tabs cannot bring back a deleted checkpoint',()=>{
  const sim=new Simulation();let raw=JSON.stringify({version:1,revision:12,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}});
  const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
  try{
   const old=new Progression(new WeaponInventory(),sim,storage),current=new Progression(new WeaponInventory(),sim,storage);
-  expect(current.startNewGame()).toBe(true);const cleared=raw;
+  expect(current.deleteCheckpoint()).toBe(true);const cleared=raw;
   expect(old.save()).toBe(false);expect(old.conflict).toBe(true);expect(raw).toBe(cleared);
   sim.money=0;
   const fresh=new Progression(new WeaponInventory(),sim,storage);
@@ -487,14 +486,16 @@ test('stale tabs cannot bring back progress discarded by New Game',()=>{
  }finally{sim.dispose();}
 });
 
-test('a New Game whose save cannot be cleared says so, and a fresh start does not read the old save',()=>{
+test('failed deletion preserves the checkpoint and still allows a fresh game',()=>{
  const sim=new Simulation();let raw=JSON.stringify({version:1,revision:12,money:1234,savedLocation:{x:1,y:2,z:3,heading:0,timeMinutes:600}}),blocked=true;
  const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{if(blocked)throw new Error('QuotaExceededError');raw=v;}};
  try{
   const p=new Progression(new WeaponInventory(),sim,storage);expect(p.savedLocation).toBeDefined();
-  expect(p.startNewGame()).toBe(false);
-  sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage,true);expect(fresh.savedLocation).toBeUndefined();expect(sim.money).toBe(0);
-  blocked=false;expect(fresh.save()).toBe(true);expect(JSON.parse(raw)).toMatchObject({version:1,revision:13,money:0});
+  expect(p.deleteCheckpoint()).toBe(false);
+  sim.money=0;const fresh=new Progression(new WeaponInventory(),sim,storage,true,true);expect(fresh.savedLocation).toBeUndefined();expect(sim.money).toBe(0);
+  blocked=false;expect(fresh.save()).toBe(false);
+  expect(JSON.parse(raw)).toMatchObject({revision:12,money:1234});
+  expect(fresh.save({location:{x:2,y:4,z:3,heading:0,timeMinutes:600}})).toBe(true);expect(JSON.parse(raw)).toMatchObject({version:1,revision:13,money:0});
  }finally{sim.dispose();}
 });
 test('an interior save keeps its area and door stack; bad ones are dropped',()=>{

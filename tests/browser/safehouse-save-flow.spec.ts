@@ -6,8 +6,8 @@ import {ENEX} from '../../src/world/nativeEntryExits';
 const play=(page:Page)=>page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
 const saveMenu=(page:Page)=>page.getByRole('dialog',{name:'Save game'});
 const confirmSave=(page:Page)=>saveMenu(page).getByRole('button',{name:'Save checkpoint'}).click({timeout:15000});
-async function enterHouse(page:Page,url='/'){
- await page.goto(url);await play(page);await endStoryMission(page);
+async function enterHouse(page:Page,url='/',start=play){
+ await page.goto(url);await start(page);await endStoryMission(page);
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.entryExits?.count===376&&s.player.grounded&&!s.terrainHold;},undefined,{timeout:60000});
  await page.evaluate(()=>{const g=(window as any).__game;g.placePlayer(2495.33,g.groundAt(2495.33,1690.75,16),1690.75);});
  await page.waitForFunction(()=>{const s=(window as any).__game.state();return s.lighting.area===3&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0;},undefined,{timeout:120000});
@@ -48,6 +48,41 @@ test('a safehouse save waits for confirmation and cancellation releases the orig
  await expect(menu).toBeHidden();
  await expect.poll(read,{timeout:10000}).toMatchObject({health:25,paused:false,control:true,menuFinished:true,saved:false});
  expect(errors).toEqual([]);
+});
+
+test.describe('campaign checkpoints',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
+ test('the eighth slot saves and resumes inside the house through the campaign menu',async({page})=>{
+  test.setTimeout(150000);
+  const tap=(name:string)=>page.getByRole('button',{name,exact:true}).tap({timeout:30000});
+  const point=await enterHouse(page,'/?campaign&touch=1',async()=>{
+   await tap('Start Game');await tap('New Game');await tap('Start new game');
+  });
+  await page.evaluate(([x,y,z])=>{
+   const game=(window as any).__game,floor=game.groundAt(x,-y,z+1);
+   if(floor===null)throw Error('No floor at the safehouse save point');
+   game.sim.money=523;
+   game.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
+  },point.pickup);
+  const menu=saveMenu(page);
+  await expect(menu).toBeVisible({timeout:15000});
+  await tap('Slot 8 Empty');
+  await tap('Save checkpoint');
+  await expect(menu).toBeHidden();
+  const slot=await page.evaluate(()=>[localStorage.getItem('web-gta.progress.v1'),localStorage.getItem('web-gta.progress.v1.slot8')]);
+  expect(slot[0]).toBeNull();
+  expect(JSON.parse(slot[1]!).money).toBe(523);
+  await page.reload();
+  await tap('Start Game');await tap('Load Game');
+  await expect(page.getByRole('button',{name:'Slot 1 Empty'})).toBeDisabled();
+  await tap('Slot 8 Saved game');await tap('Load selected game');
+  await page.waitForFunction(()=>{
+   const game=(window as any).__game,s=game?.state(),r=game?.missionForProfiling()?.runtime;
+   return s?.lighting.area===3&&s.player.grounded&&!s.terrainHold&&s.fadeAlpha===0&&game.sim.money===523&&
+    r&&!r.active.some(({thread}:any)=>thread.name==='INTRO');
+  },undefined,{timeout:90000});
+  expect(await page.evaluate(()=>localStorage.getItem('web-gta.progress.v1.slot8'))).toBe(slot[1]);
+ });
 });
 
 test.describe('touch checkpoint',()=>{

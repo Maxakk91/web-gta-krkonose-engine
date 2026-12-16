@@ -1,3 +1,4 @@
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { endStoryMission } from '../../tests/browser/freeRoam.ts';
 // Isolate the remote straight-road assignment with no chase or companion scripting.
@@ -8,7 +9,7 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log(e.message));
   await page.goto('http://127.0.0.1:' + port + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   await page.waitForFunction(
     () => window.__game?.state().entryExits?.count === 376 && window.__game?.state().player.grounded,
     undefined,

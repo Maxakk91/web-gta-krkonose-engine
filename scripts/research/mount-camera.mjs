@@ -1,4 +1,5 @@
 // Measure the bottom of both tyres on each frame as the opening switches cameras.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const port = Number(process.argv[2] ?? 5331);
@@ -15,7 +16,7 @@ try {
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true });
   const tap = (name) => page.getByRole('button', { name, exact: true }).tap({ timeout: 30000 });
   await page.goto('http://127.0.0.1:' + port + '/?touch=1');
-  await tap('Explore San Andreas');
+  await startNewGame(page, true);
   if (width < height) await tap('Play anyway');
   await page.waitForFunction(
     () => window.__game?.missionForProfiling()?.runtime.game.cutscene.running,

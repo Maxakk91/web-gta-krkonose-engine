@@ -1,5 +1,6 @@
 // Run from the project root with Vite on the given port. A fresh page, no state edits.
 // Use "full" to let all the opening scenes run. Otherwise give PROLOG1 or PROLOG3.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const mode = process.argv[3] ?? 'PROLOG1';
@@ -17,7 +18,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5298) + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   let skip = false,
     ready = false,
     prev = '';

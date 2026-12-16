@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {serviceWorkerSource,shellVersion} from '../scripts/serviceWorker.mjs';
-import {registerShell} from '../src/core/serviceWorker';
+import {initialSceneWriter,registerShell} from '../src/core/serviceWorker';
 
 const SCOPE='https://example.test/web-gta/';
 /** sw.js run over a fake worker global: Cache Storage as maps in creation order, the network as `network`. */
@@ -130,4 +130,15 @@ test('a kept copy of the game\'s data is asked after by its ETag: unchanged, it 
  await text(SCOPE+'play/old.bin');await text(SCOPE+'play/old.bin');expect(asked.at(-1)).toMatchObject({conditional:null,since:'Fri, 02 Oct 2026 14:17:09 GMT'});
  // Without a network the kept copy answers, as before.
  online=false;expect(await text(scene)).toBe('scene v2');
+});
+
+test('only the uncontrolled first visit writes the scene and a denied service worker leaves startup available',()=>{
+ const blocked={get serviceWorker():never{throw new DOMException('Denied','SecurityError');}};
+ expect(initialSceneWriter(true,blocked)).toBeUndefined();
+ expect(registerShell(blocked,{document:{readyState:'complete'},addEventListener:()=>{}},true,'/')).toBe(false);
+ const first={serviceWorker:{controller:null}};
+ expect(initialSceneWriter(true,first)).toBeTypeOf('function');
+ expect(initialSceneWriter(false,first)).toBeUndefined();
+ expect(initialSceneWriter(true,{...first,webdriver:true})).toBeUndefined();
+ expect(initialSceneWriter(true,{serviceWorker:{controller:{}}})).toBeUndefined();
 });

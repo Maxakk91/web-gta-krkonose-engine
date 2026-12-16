@@ -10422,12 +10422,12 @@ A headless play-through of a new game and of INTRO1 turned up these, each now fi
   0.15-unit kerb or speed bump at scooter speed passed the 75 threshold. The knock-off (and the quad's crash health
   loss) now takes CPhysical's strongest single collision, the largest contact impulse and its normal, from the
   frame's colliders, and a tyre contact only when it meets the tyre side-on (a wall, a car). Spec: `bike-kerb`.
-- **Starting loadout.** Start Game clears the saved inventory before CJ is shown. Continue restores the saved
+- **Starting loadout.** New Game starts with a fresh inventory and preserves existing slots. Load Game restores the selected
   loadout. INTRO's `REMOVE_ALL_CHAR_WEAPONS` leaves CJ unarmed. Specs `starting-loadout` and `progression` cover both paths.
 - **Stats-only autosaves were presented as Continue.** Routine saves can preserve inventory and stats without a
-  saved world position. In production, Start Game opens New Game, Load Game and Delete Game. The safehouse,
+  saved world position. In both builds, [Start Game](research/gameplay-audit/entry-page.md) opens New Game, Load Game and Delete Game. The safehouse,
   Load Game and Delete Game offer eight independent slots and confirm the selected action. Existing browser
-  saves occupy slot 1. New Game keeps all slots. Production checkpoints change only on a confirmed manual save;
+  saves occupy slot 1. New Game keeps all slots. Campaign checkpoints change only on a confirmed manual save, so
   periodic and page-exit saves cannot mix newer inventory or stats into an older story checkpoint.
   The [PC frontend table](https://github.com/gta-reversed/gta-reversed/blob/0076f9017b4aeef7433957ac2bd8b6988e9df166/source/game_sa/Frontend/FrontendScreensPC.h)
   defines the slot and confirmation flow. The browser still has a different menu presentation and artwork.

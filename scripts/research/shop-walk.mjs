@@ -1,4 +1,5 @@
 // Fresh profile. Stage the entrance, then walk with the keyboard from the interior spawn.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { endStoryMission } from '../../tests/browser/freeRoam.ts';
@@ -20,7 +21,7 @@ try {
   );
   await page.addInitScript(monitor);
   await page.goto('http://127.0.0.1:' + port + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   await page.waitForFunction(() => window.__game?.state().entryExits?.count === 376, undefined, {
     timeout: 90000,
   });

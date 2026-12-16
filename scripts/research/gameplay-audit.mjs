@@ -115,7 +115,7 @@ async function checkLogic() {
   }
 }
 
-const url = 'http://127.0.0.1:' + Number(process.argv[2] ?? 5298) + '/';
+const url = 'http://127.0.0.1:' + Number(process.argv[2] ?? 5298) + '/?direct-play';
 // Let INITIAL finish and end INTRO as in tests/browser/freeRoam.ts.
 async function start(page) {
   await page.goto(url);

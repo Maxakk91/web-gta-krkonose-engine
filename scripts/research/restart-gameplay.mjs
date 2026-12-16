@@ -39,7 +39,7 @@ const samples = [],
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (err) => errors.push(err.message));
-  await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5331) + '/');
+  await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5331) + '/?direct-play');
   await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
   if (mode.startsWith('free-')) {
     await page.waitForFunction(() =>

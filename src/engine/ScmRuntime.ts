@@ -43,9 +43,16 @@ export class ScmRuntime {
   return {runtime,header};
  }
  assetRevenueGlobals(){return this.missionSource&&readProtectionPickupGlobals(this.missionSource.file);}
- readMissionInstructions(id:number,from:number,to:number){
+ /** Checkpoint restoration reads MAIN from the running script space and
+  * mission blocks from the archive. Keep the decoder with the runtime so
+  * browsing saves never loads the opcode table. */
+ readMissionInstructions(id:number|'MAIN',from:number,to:number){
+  if(id==='MAIN'){
+   requireAsset(from>=0&&from<=to&&to<=Math.min(MAIN_SCRIPT_SIZE,this.scriptSpace.length),'Checkpoint script region is outside MAIN.');
+   return decodeScmInstructions(this.scriptSpace,from,to);
+  }
   const source=this.missionSource,start=source?.offsets[id],end=source?.offsets[id+1];
-  requireAsset(source&&start!==undefined&&end!==undefined&&from>=start&&to<=end,'Checkpoint script region is outside its mission.');
+  requireAsset(source&&start!==undefined&&end!==undefined&&from>=start&&from<=to&&to<=end,'Checkpoint script region is outside its mission.');
   return decodeScmInstructions(source.file,from,to);
  }
  /** Told when a thread meets a command whose world member the host lacks. Answering true skips the command and the

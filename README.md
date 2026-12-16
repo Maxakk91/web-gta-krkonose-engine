@@ -15,7 +15,7 @@ A single-player browser game. Start the campaign or continue from a saved checkp
 
 Weapons reload automatically. Use the map to set a waypoint. In flight, W/S changes throttle, Arrow Up/Down controls pitch, A/D banks, Q/E steers the rudder, and G toggles retractable gear. Use T to switch the Hydra's flight mode.
 
-Save at a save point to resume there later. The menu offers **New Game** when saved progress exists.
+Choose **Start Game → New Game** to play the opening. Existing saves are kept. At a save point, choose one of eight slots and confirm. To continue, choose **Start Game → Load Game** and select your save. Saves belong to this browser and site.
 
 ## Playing on a phone or tablet
 
@@ -32,7 +32,7 @@ npm install
 npm run dev
 ```
 
-Use `npm run build` for static hosting. GitHub Pages uses `BASE_PATH=/web-gta/`. The development server includes `assets.html`, `models.html`, and the gameplay test tools.
+Use `npm run build` for static hosting. GitHub Pages uses `BASE_PATH=/web-gta/`. The development server has the same campaign menu. Open **Controls** for the local texture and model workshops. See the [entry page checks](docs/research/gameplay-audit/entry-page.md) for the simulation shortcuts and startup measurements.
 
 - [World packaging](docs/static-world-content.md) and [asset provenance](docs/ASSETS.md)
 - [Mission tools](docs/port/README.md) and [campaign status](docs/port/STATUS.md)

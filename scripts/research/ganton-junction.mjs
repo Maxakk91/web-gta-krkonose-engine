@@ -1,5 +1,6 @@
 // Separate red-light braking, player input and roadside contacts at the westbound
 // junction used by two early mission sweeps. Each run starts in a new profile.
+import { startNewGame } from './start-game.mjs';
 import {chromium} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {endStoryMission} from '../../tests/browser/freeRoam.ts';
@@ -22,7 +23,7 @@ try{
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
-  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+  await startNewGame(page);
   await endStoryMission(page);
   await page.waitForFunction(()=>window.__game.sim.player.grounded);
   const h=await page.evaluate(async({x,y,heading})=>{

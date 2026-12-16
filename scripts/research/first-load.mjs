@@ -4,6 +4,7 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 const url=new URL(process.argv[2]??'http://127.0.0.1:5394/web-gta/');
+const local=process.argv.includes('--local');
 const browser=await chromium.launch(process.env.PW_CHROMIUM_EXECUTABLE
   ? {executablePath:process.env.PW_CHROMIUM_EXECUTABLE} : {channel:'chrome'});
 try{
@@ -21,27 +22,40 @@ try{
   if(res.url()===scene)requests.push({worker:!!res.request().serviceWorker(),intercepted:res.fromServiceWorker(),status:res.status(),bytes:Number(res.headers()['content-length']??0)});
  });
  page.on('pageerror',e=>errors.push(e.message));
- const dir='artifacts/gameplay-audit/first-load';
+ const dir='artifacts/gameplay-audit/first-load'+(local?'-local':'');
  mkdirSync(dir,{recursive:true});
  for(const visit of ['first','repeat']){
   await page.goto(url.href,{waitUntil:'commit'});
   await page.waitForSelector('#play:enabled',{timeout:90000});
   const ready=await page.evaluate(()=>Math.round(performance.now()));
-  await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:30000});
+  assert.equal(await page.locator('#play').textContent(),'Start Game');
+  if(!local)await page.waitForFunction(()=>!!navigator.serviceWorker.controller,null,{timeout:30000});
   const info=await page.evaluate(async scene=>{
    const kept=await caches.match(scene,{cacheName:'web-gta-play-v1'});
    return {stored:!!kept,tag:kept?.headers.get('etag'),tasks:window.longTasks};
   },scene);
-  assert.ok(info.stored,'The first download must be reusable before the first refresh');
+  if(!local)assert.ok(info.stored,'The first download must be reusable before the first refresh');
   if(visit==='repeat'&&info.tag)assert.ok(requests.some(r=>r.worker&&r.status===304),JSON.stringify(requests));
   console.log(visit,JSON.stringify({ready,...info,requests:requests.splice(0)}));
   if(visit==='first')await page.screenshot({path:dir+'/start.png'});
  }
+ const origin=await page.evaluate(()=>performance.timeOrigin);
  await page.locator('#play').tap();
+ assert.ok(await page.locator('#campaign-load').isDisabled());
+ const buttonsIn=selector=>page.locator(selector+' button:visible').evaluateAll(buttons=>buttons.map(button=>{
+  const {x,y,width,height}=button.getBoundingClientRect();
+  return [button.getAttribute('aria-label')??button.textContent,button.disabled,x,y,width,height];
+ }));
+ console.log('menu',JSON.stringify(await buttonsIn('#game-menu')));
+ await page.screenshot({path:dir+'/campaign.png'});
  await page.locator('#campaign-new').tap();
  await page.getByRole('button',{name:'Start new game',exact:true}).tap();
  await page.waitForSelector('#game-menu',{state:'hidden',timeout:60000});
+ assert.equal(await page.evaluate(()=>performance.timeOrigin),origin,'New Game reloaded the page');
+ assert.deepEqual(requests,[],'New Game requested the terrain a second time');
  const stats=await page.evaluate(async()=>{
+  const profile=()=>window.__game?.state().frameProfile;
+  const initial=profile();
   const start=performance.now(),frames=[];
   window.longTasks=[];
   let last=start;
@@ -51,9 +65,34 @@ try{
    last=t;
   }
   frames.sort((a,b)=>a-b);
-  return {callbacks:frames.length,p95:Math.round(frames[Math.floor(frames.length*.95)]),max:Math.round(frames.at(-1)),tasks:window.longTasks};
+  const final=profile();
+  const drawn=final?.frames-initial?.frames;
+  const engine=initial&&final&&{drawn,averageRenderMs:(final.render-initial.render)/drawn,averageStepsMs:(final.steps-initial.steps)/drawn};
+  return {engine,callbacks:frames.length,p95:Math.round(frames[Math.floor(frames.length*.95)]),max:Math.round(frames.at(-1)),tasks:window.longTasks};
  });
  console.log('opening',JSON.stringify({stats,errors}));
  await page.screenshot({path:dir+'/opening.png'});
+ // Check slot selection on the built site too. This context is isolated
+ // from the user's saves, and the first slot is intentionally empty.
+ const slot='web-gta.progress.v1.slot4';
+ const record=JSON.stringify({version:1,revision:4,money:5678,savedLocation:{x:2510,y:-1680,z:13.2,heading:1,timeMinutes:600}});
+ await page.evaluate(({slot,record})=>localStorage.setItem(slot,record),{slot,record});
+ await page.goto(url.href,{waitUntil:'commit'});
+ await page.locator('#play:enabled').tap({timeout:90000});
+ await page.locator('#campaign-load').tap();
+ const slots=await buttonsIn('dialog[open]');
+ assert.equal(slots.length,9);
+ assert.deepEqual(slots.filter(row=>!row[1]).map(row=>row[0]),['Slot 4 Saved game','Back']);
+ console.log('menu-load',JSON.stringify(slots));
+ await page.getByRole('button',{name:'Slot 4 Saved game'}).tap();
+ await Promise.all([
+  page.waitForEvent('domcontentloaded'),
+  page.getByRole('button',{name:'Load selected game'}).tap(),
+ ]);
+ await page.waitForSelector('#game-menu',{state:'hidden',timeout:90000});
+ assert.ok(!new URL(page.url()).searchParams.has('load-slot'));
+ assert.equal(await page.evaluate(slot=>localStorage.getItem(slot),slot),record);
+ if(local)await page.waitForFunction(()=>window.__game?.state().money===5678);
+ console.log('loaded',JSON.stringify({slot:4,errors}));
  if(errors.length)process.exitCode=1;
 }finally{await browser.close();}

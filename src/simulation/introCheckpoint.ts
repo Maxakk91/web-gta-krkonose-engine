@@ -2,7 +2,6 @@ import {STAT_CITY_UNLOCKED,STAT_MISSION_ATTEMPTS,STAT_MISSIONS_PASSED,STAT_PROGR
 import {BLIP_CONTACT_POINT,BLIP_COORD,BLIP_DISPLAY_BLIPONLY,BLIP_DISPLAY_BOTH} from '../engine/ScmRadar';
 import type {ScmRuntime} from '../engine/ScmRuntime';
 import {requireAsset} from '../assets/binary';
-import {decodeScmInstructions} from '../assets/scm';
 import {captureTerritory,readTerritory,restoreTerritory,restoreTerritoryIncome,type TerritoryCheckpoint} from './territoryCheckpoint';
 
 // MAIN's one-time calls and mission conditions are independent of the main pass counter.
@@ -183,7 +182,7 @@ export function captureIntroCheckpoint(runtime:ScmRuntime,scriptedSave:boolean,n
 
 /** Apply durable shop access, icons and zone changes without replaying a pass or a tutorial. */
 function checkpointUnlocks(runtime:ScmRuntime,mission:number|'MAIN',source:readonly (readonly [number,number])[]){
- return source.flatMap(([from,to])=>(mission==='MAIN'?decodeScmInstructions(runtime.scriptSpace,from,to):runtime.readMissionInstructions(mission,from,to)).flatMap(({name,parameters:p})=>{
+ return source.flatMap(([from,to])=>runtime.readMissionInstructions(mission,from,to).flatMap(({name,parameters:p})=>{
   const [a,b,c,d,e]=p;
   if(name==='REMOVE_BLIP'&&a.type===2&&typeof a.value==='number')return [];
   if(name==='SWITCH_ENTRY_EXIT'&&typeof a.value==='string'&&(b.value===1||b.value===0)){

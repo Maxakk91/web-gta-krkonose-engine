@@ -550,6 +550,14 @@ async function boot() {
   const characterToken = import.meta.env.DEV ? parameters.get('characterTest') : null;
   // The included static world is playable without selecting local files.
   const walkDemo = !sceneToken;
+  // Simulation fixtures can opt into the single-click sandbox and its
+  // automatic saves. Ordinary local sessions use the public slot menu.
+  const directPlay=import.meta.env.DEV&&(parameters.has('direct-play')||
+    import.meta.env.VITE_DIRECT_PLAY==='1'&&!parameters.has('campaign'));
+  const campaign=walkDemo&&!directPlay;
+  // Keep development workshops accessible without changing the title layout.
+  const workshop=hud.element.querySelector('.menu-workshop');
+  if(campaign&&workshop)hud.element.querySelector('.controls-panel')!.append(workshop);
   // The start package (about 11 MB) is what the play button waits on: request it, and the archive identity it is
   // installed under, before the physics WASM and the rest of boot, rather than after them. Failures surface where
   // the package is installed, below.
@@ -561,12 +569,15 @@ async function boot() {
    const mb=(n:number)=>(n/1048576).toFixed(1),{received,total}=startDownload;
    hud.menuMessage(`Downloading ${WORLD_START.name}…${received?` ${total?`${mb(received)} of ${mb(total)}`:mb(received)} MB.`:''}`);
   };
+  let savingTerrain:Promise<void>|undefined;
   const readStartPack=(useEarly:boolean)=>import('./assets/scenePack').then(({readScenePack})=>{
       const url=new URL(`${import.meta.env.BASE_URL}play/${WORLD_START.file}`,location.href).href,early=(window as {__startScenePack?:{url:string}&import('./assets/scenePack').PreloadedScenePack}).__startScenePack;
       // A download that fails (a dropped connection, a busy server) is tried twice more, after 1 and 3 s, before the
       // menu reports it: the first attempt reads the response index.html started, the others fetch afresh.
       const progress=(received:number,total:number|undefined)=>{startDownload.received=received;startDownload.total=total;showStartDownload();};
-      const attempt=(tries:number):ReturnType<typeof readScenePack>=>readScenePack(url,useEarly&&tries===0&&early?.url===url?early:undefined,progress,initialSceneWriter(import.meta.env.PROD,navigator))
+      const writer=initialSceneWriter(import.meta.env.PROD,navigator);
+      const keep=writer?(url:string,response:Response)=>savingTerrain=writer(url,response).catch(()=>{}):undefined;
+      const attempt=(tries:number):ReturnType<typeof readScenePack>=>readScenePack(url,useEarly&&tries===0&&early?.url===url?early:undefined,progress,keep)
         .catch(async error=>{if(tries>=2)throw error;await new Promise(resolve=>setTimeout(resolve,1000*3**tries));return attempt(tries+1);});
       startDownload.done=false;
       return attempt(0).finally(()=>{startDownload.done=true;});
@@ -593,7 +604,9 @@ async function boot() {
   const afterStartPackage:Promise<void>=startScene?startScene.pack.then(()=>{},()=>{}):Promise.resolve();
   // The large terrain download is independent of the window load event. Let it
   // settle before the offline shell begins downloading its cache entries.
-  void afterStartPackage.then(() => registerShell(navigator, window, import.meta.env.PROD, import.meta.env.BASE_URL));
+  // Avoid claiming the page before the first cache entry is readable.
+  // Only registration waits for storage. Playing and streaming can start immediately.
+  void afterStartPackage.then(() => savingTerrain).then(() => registerShell(navigator, window, import.meta.env.PROD, import.meta.env.BASE_URL));
   /** Settles once the first scene is installed (or has failed) and the menu's button is up: what play needs only after
    * the button (the radar's map, the streamed scripts) waits for it, rather than sharing a phone's connection with what
    * the button waits on (the start package, then the footstep banks). */
@@ -2139,11 +2152,13 @@ async function boot() {
   }
   // Start a fresh session without loading the existing checkpoint. The flag is only for this launch.
   const launchUrl=new URL(location.href),freshGame=launchUrl.searchParams.has('new-game');
-  const loadSlot=!import.meta.env.DEV&&!freshGame?readCheckpointSlot(launchUrl.searchParams.get('load-slot')):undefined;
+  const loadSlot=campaign&&!freshGame?readCheckpointSlot(launchUrl.searchParams.get('load-slot')):undefined;
   if(freshGame||loadSlot!==undefined){
     launchUrl.searchParams.delete('new-game');launchUrl.searchParams.delete('load-slot');history.replaceState(history.state,'',launchUrl.href);
   }
-  const progression=new Progression(weapons.inventory,sim,progressStorage,freshGame,!import.meta.env.DEV,loadSlot);
+  // Opening the title never resumes slot 1 implicitly. The title's clean
+  // session can enter the prologue without downloading the whole page again.
+  const progression=new Progression(weapons.inventory,sim,progressStorage,freshGame||campaign&&loadSlot===undefined,campaign,loadSlot);
   function restorePropertyProgress(script?:NonNullable<typeof mission>){
     if(!progression.ownedProperties.size&&!progression.propertyOffers.size)return;
     const runtime=script?.runtime,space=runtime?.scriptSpace;
@@ -2255,7 +2270,7 @@ async function boot() {
     paused=true;sound.setPlaying(false);clock.reset();input.clear();
     sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
     releaseLockForOverlay();
-    const chooseSlot=!import.meta.env.DEV&&walkDemo;
+    const chooseSlot=campaign;
     const runtime=mission?.runtime;
     saveStoryLimit.hidden=!(walkDemo&&storyCheckpointUnavailable(runtime)&&!(runtime&&captureIntroCheckpoint(runtime,scripted)));
     saveStoryLimit.textContent='This checkpoint keeps your location and supported stats, but cannot resume this part of the story.';
@@ -4420,7 +4435,6 @@ async function boot() {
   const campaignError=campaignDialog.querySelector<HTMLElement>('[data-campaign-slot-error]')!;
   const campaignConfirm=campaignDialog.querySelector<HTMLButtonElement>('[data-campaign-slot-confirm]')!;
   const campaignBack=campaignDialog.querySelector<HTMLButtonElement>('[data-campaign-slot-back]')!;
-  const launchFresh=()=>{const u=new URL(location.href);u.searchParams.set('new-game','1');location.replace(u.href);};
   function updateCampaignSlots(){
     const available=progression.checkpointSlots()?.some(slot=>slot.occupied)??false;
     campaignLoad.disabled=campaignDelete.disabled=menuLoading||!available;
@@ -4458,11 +4472,20 @@ async function boot() {
       campaignSlots.hidden=true;campaignError.hidden=true;campaignConfirm.hidden=false;
       campaignDescription.textContent='Start a new game? Your saved games will be kept.';
       campaignBack.textContent='No';campaignBack.onclick=()=>campaignDialog.close();
-      campaignConfirm.textContent='Start new game';campaignConfirm.onclick=launchFresh;
+      campaignConfirm.textContent='Start new game';
+      campaignConfirm.onclick=()=>{
+        // A stale slot URL may have loaded partial progress before the
+        // checkpoint was rejected. Only that case needs a clean document.
+        if(progression.hadSave){
+          const u=new URL(location.href);u.searchParams.set('new-game','1');location.replace(u.href);return;
+        }
+        campaignDialog.close();play();
+      };
       campaignBack.focus();
     }else choose();
   }
   campaignDialog.addEventListener('close',()=>{
+    if(started)return;
     const trigger=campaignSlotTitle.textContent==='Load Game'?campaignLoad:campaignSlotTitle.textContent==='Delete Game'?campaignDelete:hud.button('campaign-new');
     (trigger.disabled?hud.button('campaign-new'):trigger).focus({preventScroll:true});
   });
@@ -8153,12 +8176,10 @@ async function boot() {
         sim.world.step();
         sim.respawn = importedSpawn(sim.world, data.parts, new Set(importedScene.sources.keys()), sim.playerCollider, data.preferredSpawn); sim.resetPlayer();
         render.yaw = sim.player.heading + Math.PI; sound.reset(sim);
-        const hasCheckpoint=!!progression.savedLocation;
-        const hasProgress=hasCheckpoint||progression.hadSave;
-        hud.button('play').hidden = false;
-        const playButton=hud.button('play'),newGame=hud.button('new-game');
-        playButton.textContent=import.meta.env.DEV?(walkDemo?`Explore ${WORLD_START.name}`:'Walk imported scene'):'Start Game';
-        if(!import.meta.env.DEV&&walkDemo){
+        const playButton=hud.button('play');
+        playButton.hidden=false;
+        playButton.textContent=campaign?'Start Game':walkDemo?`Explore ${WORLD_START.name}`:'Walk imported scene';
+        if(campaign){
           playButton.setAttribute('aria-controls','campaign-actions');
           playButton.setAttribute('aria-expanded','false');
           playButton.onclick=()=>showCampaignActions(campaignActions.hasAttribute('hidden'));
@@ -8166,9 +8187,6 @@ async function boot() {
           campaignLoad.onclick=()=>openCampaignDialog('load');
           campaignDelete.onclick=()=>openCampaignDialog('delete');
           hud.button('campaign-back').onclick=()=>showCampaignActions(false);
-        }else{
-          newGame.hidden=!(walkDemo&&hasProgress);newGame.textContent=gxtText('FES_NGA','New Game');
-          newGame.onclick=()=>{if(!confirm(gxtText('FESZ_QR','Start a new game and discard current progress?')))return;if(progression.startNewGame())location.reload();else launchFresh();};
         }
         const environmentNotice=import.meta.env.DEV&&environmentWarnings.length?`Environment files unavailable: ${environmentWarnings.join(', ')}.`:'';
         const root=document.documentElement as HTMLElement & {webkitRequestFullscreen?:()=>void};
@@ -11286,7 +11304,7 @@ async function boot() {
         sceneChannel?.postMessage({ type: 'installed' });
       } catch (error) { localLighting.setModifiers([]); importedScene?.dispose(); importedScene = undefined; hud.menuMessage(error instanceof Error ? error.message : 'Scene installation failed.'); }
       finally { installingScene = false; menuSettled(); }
-      if(!import.meta.env.DEV&&(freshGame||loadSlot!==undefined)&&walkDemo&&alive&&importedScene){
+      if(campaign&&(freshGame||loadSlot!==undefined)&&alive&&importedScene){
         if(freshGame||checkpoint)play();
         else hud.menuMessage('That saved game is unavailable. Select another slot.');
       }

@@ -1,4 +1,5 @@
 // Exercise the opening scripts' real clear callbacks and a separate, collectible cash fixture.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
@@ -21,7 +22,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('http://127.0.0.1:' + port + '/');
-  await page.getByRole('button', { name: 'Explore San Andreas', exact: true }).click({ timeout: 90000 });
+  await startNewGame(page);
   await page.waitForFunction(
     () => {
       const c = window.__game?.missionForProfiling()?.runtime.game.cutscene;

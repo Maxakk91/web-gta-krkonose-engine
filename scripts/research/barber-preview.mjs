@@ -1,4 +1,5 @@
 // Compare the shop ledger, script wardrobe and graphics resources on a real barber visit.
+import { startNewGame } from './start-game.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -132,9 +133,7 @@ try {
     return row;
   };
   await page.goto('http://127.0.0.1:' + port + '/');
-  const play = page.getByRole('button', { name: 'Explore San Andreas', exact: true });
-  if (compact) await play.tap({timeout:90000});
-  else await play.click({timeout:90000});
+  await startNewGame(page, compact);
   await page.waitForFunction(() => window.__game?.state().entryExits?.count === 376, undefined, {
     timeout: 90000,
   });

@@ -163,7 +163,7 @@ export class Progression {
  private preserveCheckpoint=false;
  get replacesCheckpoint(){return !!this.savedLocation||this.preserveCheckpoint;}
  get canAutosave(){return !this.manualSavesOnly;}
- /** A fresh game skips loading the old record. Production slots change only on a confirmed save. */
+ /** A fresh game skips loading the old record. Campaign slots change only on a confirmed save. */
  constructor(private inventory:WeaponInventory,private sim:Simulation,private storage?:Pick<Storage,'getItem'|'setItem'>,fresh=false,private manualSavesOnly=false,private activeSlot=1){
   try{
    this.lastStored=storage?.getItem(checkpointKey(activeSlot));
@@ -457,24 +457,12 @@ export class Progression {
    if(current!==(slot?slot.record:this.lastStored)){if(number===this.activeSlot)this.conflict=true;return false;}
    const reset=JSON.stringify({version:1,revision:nextRevision(saveRevision(readSave(current)?.revision)),reset:true});
    storage.setItem(key,reset);
+   if(storage.getItem(key)!==reset)return false;
    if(number===this.activeSlot){
     if(!slot)this.storage=undefined;
     this.conflict=true;
    }
    return true;
-  }catch{return false;}
- }
- /** The front end's New Game: the progress is gone, and nothing more is saved until the page loads the new game. */
- /** Whether the old save is gone; when it could not be cleared the caller starts the new game without reading it. */
- startNewGame(){
-  const storage=this.storage;this.storage=undefined;
-  if(!storage)return true;
-  try{
-   // Keep the revision advancing across a reset, including when the menu belongs to an older tab.
-   const key=checkpointKey(this.activeSlot),revision=nextRevision(saveRevision(readSave(storage.getItem(key))?.revision));
-   const reset=JSON.stringify({version:1,revision,reset:true});
-   storage.setItem(key,reset);
-   return storage.getItem(key)===reset;
   }catch{return false;}
  }
 }

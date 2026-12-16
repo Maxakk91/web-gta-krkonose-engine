@@ -1,4 +1,5 @@
 // Measure the initial bike framing through the same touch handoff as a first-time player.
+import { startNewGame } from './start-game.mjs';
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const port = Number(process.argv[2] ?? 5331),
@@ -20,7 +21,7 @@ try {
   await page.goto('http://127.0.0.1:' + port + '/');
   const button = (name) => page.getByRole('button', { name, exact: true });
   const tap = (name) => button(name).tap({ timeout: 90000 });
-  await tap('Explore San Andreas');
+  await startNewGame(page, true);
   if (width < height) await tap('Play anyway');
   await page.waitForFunction(
     () => {

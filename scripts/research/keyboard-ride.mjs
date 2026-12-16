@@ -9,6 +9,7 @@
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
+import { startNewGame } from './start-game.mjs';
 import { touchRideInput } from './touch-ride-input.mjs';
 import { followToRyder } from './house-handoff.mjs';
 import { chromium } from '@playwright/test';
@@ -304,9 +305,7 @@ let route = outbound,
   previous = '';
 try {
   await page.goto('http://127.0.0.1:' + Number(process.argv[2] ?? 5331) + (mobile ? '/?touch=1' : '/'));
-  const play=page.getByRole('button', { name: 'Explore San Andreas', exact: true });
-  if (phone) await play.tap({ timeout: 90000 });
-  else await play.click({ timeout: 90000 });
+  await startNewGame(page, mobile);
   if (watch) {
     const log = dir + '/prologue.jsonl';
     writeFileSync(log, '');
