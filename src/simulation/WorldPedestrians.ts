@@ -3320,6 +3320,28 @@ export class WorldPedestrians {
  /** Start streaming a driver's model while he is still being pulled out, so the ped he becomes is there the frame
   * the clip ends. */
  prefetchModel(modelRef:number|string){if(typeof modelRef==='string')void this.catalog?.character(modelRef).catch(()=>{});}
+ /** Ordinary script IDs index peds.ide. Special slots supply their own
+  * archive name and can be reassigned while the old read is in flight. */
+ scriptPedestrianModel(model:number|string,specialName?:string){
+  const id=typeof model==='number'?model:this.catalog?.pedModelId(model);
+  if(id===undefined||id<=0||id>=300||id>=290&&!specialName)return undefined;
+  let held:{catalog:Catalog;name:string}|undefined,cancelled=false;
+  return {
+   id,
+   retain:async(owner:object)=>{
+    const catalog=this.catalog??await this.catalogLoad;
+    if(cancelled)return;
+    const name=specialName?.toLowerCase()??catalog?.pedModelName(id);
+    if(!catalog||!name)throw new Error('Missing script pedestrian model '+id);
+    held={catalog,name};
+    await catalog.retainCharacter(name,owner);
+   },
+   release:(owner:object)=>{
+    cancelled=true;
+    held?.catalog.releaseCharacter(held.name,owner);
+   },
+  };
+ }
  releasePoliceResponseModel(model:string){this.catalog?.releaseCharacter(model);}
  async loadPoliceResponseModel(model:string){
   const catalog=this.catalog??await this.catalogLoad;

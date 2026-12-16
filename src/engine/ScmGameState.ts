@@ -24,7 +24,7 @@ import {ScmSequences} from './ScmSequences';
 import {ScmVehicleRecordings} from './ScmVehicleRecordings';
 import {ScmCutsceneTrack} from './ScmCutsceneTrack';
 import type {CarRecordingPlaybackHost} from './carRecordingPlayback';
-import {ScmVehicleModels} from './ScmVehicleModels';
+import {ScmModelRequests} from './ScmModelRequests';
 import {ScmAnimBlocks} from './ScmAnimBlocks';
 import {ScmPickups} from './ScmPickups';
 import {ScmGarageMessage,ScmGarages} from './ScmGarages';
@@ -363,7 +363,8 @@ export class ScmGameState {
  playerForceInteriorLighting=false;
  /** Whether the player's gang is showing, which the two appear commands switch. */
  playerGangVisible=true;
- readonly specialCharacters=new ScmSpecialCharacters();
+ readonly modelRequests=new ScmModelRequests();
+ readonly specialCharacters=new ScmSpecialCharacters(this.modelRequests);
  /** Whether the mission the script is running has reported itself finished, and the key it passed on. */
  missionFinished=false;missionPassedKey?:string;
  /** CTheScripts::bScriptHasFadedOut: DO_FADE in a mission owns the cleanup fade-in. */
@@ -535,7 +536,6 @@ export class ScmGameState {
  readonly pickups=new ScmPickups();
  /** CAnimManager's animation blocks, which a script requests by name. */
  readonly animBlocks=new ScmAnimBlocks();
- readonly vehicleModels=new ScmVehicleModels();
  /** CVehicleRecording's files and its sixteen playback slots. */
  readonly vehicleRecordings=new ScmVehicleRecordings();
  /** CAECutsceneTrackManager, which the beat tracks play through. */

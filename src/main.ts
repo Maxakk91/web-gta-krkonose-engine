@@ -10802,7 +10802,7 @@ async function boot() {
                   if(was?.on)localLighting.startExtraColour(was.colour,false);else localLighting.stopExtraColour(false);
                   render.scriptPlayerHidden=false;cutsceneFocus=undefined;cutsceneHoldUntil=performance.now()+10000;scriptSceneDirty=true;},
                  requestModel:()=>{},
-                 scriptVehicleModel:model=>fleet?.scriptVehicleModel(model),
+                 scriptModel:(model,specialName)=>fleet?.scriptVehicleModel(model)??pedestrians?.scriptPedestrianModel(model,specialName),
                  scriptModelAnimation:model=>{
                   const record=typeof model==='number'?scriptPickupModels?.byId.get(model):scriptPickupModels?.byName.get(model.toLowerCase());
                   return record?.animationBlock?{id:record.id,block:record.animationBlock}:undefined;

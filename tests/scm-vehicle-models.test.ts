@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {ScmRuntime} from '../src/engine/ScmRuntime';
-import {ScmVehicleModels} from '../src/engine/ScmVehicleModels';
+import {ScmModelRequests} from '../src/engine/ScmModelRequests';
 
 function deferred(){
  let resolve!:()=>void;
@@ -9,7 +9,7 @@ function deferred(){
 }
 
 function setup(){
- const models=new ScmVehicleModels();
+ const models=new ScmModelRequests();
  const model={id:481,retain:vi.fn(async(_owner:object)=>{}),release:vi.fn()};
  return {models,model};
 }
@@ -34,7 +34,7 @@ describe('script vehicle streaming',()=>{
  it('returns the catalog reference when a mission thread shuts down',async()=>{
   const {model}=setup();
   const runtime=new ScmRuntime(Uint8Array.of(0x4e,0)); // TERMINATE_THIS_SCRIPT
-  const {thread}=runtime.start(0),models=runtime.game.vehicleModels;
+  const {thread}=runtime.start(0),models=runtime.game.modelRequests;
   models.request(model,thread);
   await models.flushRequested();
   runtime.process(1,1);

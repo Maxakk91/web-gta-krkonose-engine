@@ -1,13 +1,13 @@
 import {assetConnectionRetryMs} from '../assets/assetConnectionRetry';
 
-export interface ScriptVehicleModel {
+export interface ScriptModel {
  id:number;
  retain(owner:object):Promise<unknown>;
  release(owner:object):void;
 }
 
 interface Request {
- model:ScriptVehicleModel;
+ model:ScriptModel;
  threads:Set<object|undefined>;
  ready:boolean;
  failures:number;
@@ -16,13 +16,13 @@ interface Request {
  error?:unknown;
 }
 
-/** One catalog reference per requested vehicle, shared by the scripts using it.
+/** One catalog reference per requested model, shared by the scripts using it.
  * A later request for the same ID must never inherit a cancelled read. */
-export class ScmVehicleModels {
+export class ScmModelRequests {
  private readonly requests=new Map<number,Request>();
  private clockMs=0;
 
- request(model:ScriptVehicleModel,thread?:object){
+ request(model:ScriptModel,thread?:object){
   const current=this.requests.get(model.id);
   if(current){current.threads.add(thread);return;}
   const request:Request={model,threads:new Set([thread]),ready:false,failures:0};
@@ -39,10 +39,17 @@ export class ScmVehicleModels {
    if(delay!==undefined)request.retryAt=this.clockMs+delay;
   }).finally(()=>{request.reading=undefined;});
  }
+ requested(id:number){return this.requests.has(id);}
  ready(id:number){return this.requests.get(id)?.ready??true;}
  release(id:number,thread?:object){
   const request=this.requests.get(id);
   if(!request?.threads.delete(thread)||request.threads.size)return;
+  this.discard(id);
+ }
+ /** Rebinding a special-character slot supersedes every request for the old name. */
+ discard(id:number){
+  const request=this.requests.get(id);
+  if(!request)return;
   this.requests.delete(id);
   request.model.release(request);
  }

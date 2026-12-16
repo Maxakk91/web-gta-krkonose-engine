@@ -113,6 +113,62 @@ describe('the special characters and the mission reports',()=>{
   expect(()=>game.specialCharacters.at(TOTAL_SPECIAL_CHARACTERS+1)).toThrow(/range/);
  });
 
+ test('a name is visible while loading but HAS_SPECIAL_CHARACTER_LOADED waits for the read',async()=>{
+  const game=new ScmGameState(),slots=game.specialCharacters;
+  let finish!:()=>void;
+  const pending=new Promise<void>(resolve=>{finish=resolve;});
+  const released:number[]=[];
+  slots.stream=(id,name)=>({id,retain:()=>pending,release:()=>released.push(id)});
+  const ready=()=>run(game,{},instruction(op('HAS_SPECIAL_CHARACTER_LOADED'),[int(3)])).condition;
+  const thread=run(game,{},instruction(op('LOAD_SPECIAL_CHARACTER'),[int(3),'ACTOR']));
+  expect(slots.at(3)).toBe('ACTOR');
+  expect(ready()).toBe(false);
+  finish();
+  await game.modelRequests.flushRequested();
+  expect(ready()).toBe(true);
+  game.modelRequests.releaseThread(thread);
+  expect(released).toEqual([292]);
+  expect(ready()).toBe(false);
+  expect(slots.count).toBe(0);
+ });
+
+ test('a late completion for a previous occupant cannot publish a reassigned slot',async()=>{
+  const game=new ScmGameState(),slots=game.specialCharacters,thread={};
+  const finishes=new Map<string,()=>void>(),released:string[]=[];
+  slots.stream=(id,name)=>({id,retain:()=>new Promise<void>(resolve=>finishes.set(name,resolve)),release:()=>released.push(name)});
+  slots.load(10,'FIRST',thread);
+  const old=game.modelRequests.flushRequested();
+  await Promise.resolve();
+  slots.load(10,'SECOND',thread);
+  finishes.get('FIRST')!();
+  await old;
+  expect(released).toEqual(['FIRST']);
+  expect(slots.at(10)).toBe('SECOND');
+  expect(slots.loaded(10)).toBe(false);
+  finishes.get('SECOND')!();
+  await game.modelRequests.flushRequested();
+  expect(slots.loaded(10)).toBe(true);
+  slots.unload(10,thread);
+  expect(released).toEqual(['FIRST','SECOND']);
+  expect(slots.loaded(10)).toBe(false);
+ });
+
+ test('the last script using a shared slot releases its model',async()=>{
+  const game=new ScmGameState(),slots=game.specialCharacters,a={},b={};
+  let reads=0,releases=0;
+  slots.stream=id=>({id,retain:async()=>{reads++;},release:()=>{releases++;}});
+  slots.load(1,'actor',a);
+  slots.load(1,'ACTOR',b);
+  await game.modelRequests.flushRequested();
+  expect(reads).toBe(1);
+  slots.unload(1,a);
+  expect(slots.loaded(1)).toBe(true);
+  expect(releases).toBe(0);
+  game.modelRequests.releaseThread(b);
+  expect(releases).toBe(1);
+  expect(slots.loaded(1)).toBe(false);
+ });
+
  test('the mission reports are kept',()=>{
   const game=new ScmGameState();
   game.stats.set(176,4);game.stats.set(177,10);

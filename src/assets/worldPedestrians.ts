@@ -95,34 +95,58 @@ async function readCivilianCatalog(source:WorldSource){
  const decoded=new WeakMap<ReturnType<typeof loadModel>,Awaited<ReturnType<typeof loadModel>>>();
  /** Decoded ped models by name, most recently used last; keep the 32 most recently used. */
  const CHARACTER_CACHE=32;
- const loadCharacter=async(name:string)=>{
+ // Pinned reads live outside the ambient LRU. A busy street cannot evict
+ // a pending script actor, and cancelling a load never pins its eventual result.
+ const pinned=new Map<string,{read:ReturnType<typeof loadModel>;owners:Set<object|undefined>}>();
+ const cacheCharacter=(key:string,read:ReturnType<typeof loadModel>)=>{
+  characters.set(key,read);
+  if(characters.size>CHARACTER_CACHE)characters.delete(characters.keys().next().value!);
+ };
+ const loadCharacter=(name:string)=>{
   // CModelInfo matches model names without case, and a script's own names are upper case, so the archive
   // lookup and the cache both work from the folded name rather than whatever case the caller had.
   const key=name.toLowerCase(),initial=resident.get(key);
-  if(initial)return initial;
+  if(initial)return Promise.resolve(initial);
+  const pin=pinned.get(key);if(pin)return pin.read;
   let promise=characters.get(key);
   if(promise){characters.delete(key);characters.set(key,promise);return promise;}
-  promise=loadModel(key);characters.set(key,promise);
+  promise=loadModel(key);cacheCharacter(key,promise);
   const pending=promise;
   pendingCharacters.add(pending);
   void pending.then(built=>{pendingCharacters.delete(pending);decoded.set(pending,built);},()=>{
    pendingCharacters.delete(pending);
    if(characters.get(key)===pending)characters.delete(key);
+   if(pinned.get(key)?.read===pending)pinned.delete(key);
   });
-  while(characters.size>CHARACTER_CACHE)characters.delete(characters.keys().next().value!);
   return promise;
  };
  const loadedCharacter=(name:string)=>{
-  const key=name.toLowerCase(),pending=characters.get(key);
+  const key=name.toLowerCase(),pending=pinned.get(key)?.read??characters.get(key);
   return resident.get(key)??(pending&&decoded.get(pending));
  };
  const characterRequested=(name:string)=>{
   const key=name.toLowerCase();
-  return resident.has(key)||characters.has(key);
+  return resident.has(key)||pinned.has(key)||characters.has(key);
  };
  const character=(name:string)=>loadCharacter(name).then(built=>built.source);
- const retainCharacter=async(name:string)=>{const key=name.toLowerCase();resident.set(key,await loadCharacter(key));characters.delete(key);};
- const releaseCharacter=(name:string)=>{const key=name.toLowerCase();if(!modelNames.some(model=>model===key))resident.delete(key);};
+ const retainCharacter=async(name:string,owner?:object)=>{
+  const key=name.toLowerCase();if(resident.has(key))return;
+  let pin=pinned.get(key);
+  if(!pin){
+   pin={read:loadCharacter(key),owners:new Set()};
+   characters.delete(key);pinned.set(key,pin);
+  }
+  pin.owners.add(owner);
+  await pin.read;
+ };
+ const releaseCharacter=(name:string,owner?:object)=>{
+  const key=name.toLowerCase(),pin=pinned.get(key);
+  if(!pin?.owners.delete(owner)||pin.owners.size)return;
+  pinned.delete(key);
+  // CREATE_CHAR can still be waiting for a seat when the script releases
+  // the model. Let the same read serve it under the normal cache limit.
+  cacheCharacter(key,pin.read);
+ };
  const characterSpeeds=(name:string)=>loadCharacter(name).then(built=>built.speeds);
  const characterStats=(name:string)=>loadCharacter(name).then(built=>built.stats);
  /** Native anim group for a model (peds.ide), defaulting to `man`. */

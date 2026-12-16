@@ -399,7 +399,7 @@ export interface ScmMissionWorld {
  /** CStreaming's script requests. The browser streams its own world by where the player is rather than by
   * name, so it records what the script asked for. */
  requestModel(model:number|string):void;
- scriptVehicleModel?(model:number|string):import('../engine/ScmVehicleModels').ScriptVehicleModel|undefined;
+ scriptModel?(model:number|string,specialName?:string):import('../engine/ScmModelRequests').ScriptModel|undefined;
  /** The archive animation dependency named by a model's IDE record. IDs also identify requests made by name. */
  scriptModelAnimation?(model:number|string):{id:number;block:string}|undefined;
  loadScriptAnimationBlock?(name:string):Promise<boolean>;
@@ -2620,33 +2620,33 @@ export class ScmMission {
    },
    requestModel:model=>{
     this.requestedModels.add(String(model));this.world.requestModel(model);
-    const vehicle=this.world.scriptVehicleModel?.(model);
-    if(vehicle)this.runtime.game.vehicleModels.request(vehicle,this.runtime.currentThread);
+    const resource=this.world.scriptModel?.(model);
+    if(resource)this.runtime.game.modelRequests.request(resource,this.runtime.currentThread);
     const dependency=this.world.scriptModelAnimation?.(model),load=this.world.loadScriptAnimationBlock;
     if(dependency&&load)this.runtime.game.animBlocks.requestModelAnimation(dependency.id,dependency.block,name=>load.call(this.world,name),this.runtime.currentThread);
    },
    hasModelLoaded:model=>{
-    const vehicle=this.world.scriptVehicleModel?.(model);
-    if(vehicle&&!this.runtime.game.vehicleModels.ready(vehicle.id))return false;
+    const id=typeof model==='number'?model:this.world.scriptModel?.(model)?.id;
+    if(id!==undefined&&!this.runtime.game.modelRequests.ready(id))return false;
     const dependency=this.world.scriptModelAnimation?.(model);
     return !dependency||this.runtime.game.animBlocks.modelAnimationReady(dependency.id);
    },
    markModelNotNeeded:model=>{
-    const vehicle=this.world.scriptVehicleModel?.(model);
-    if(vehicle)this.runtime.game.vehicleModels.release(vehicle.id,this.runtime.currentThread);
+    const id=typeof model==='number'?model:this.world.scriptModel?.(model)?.id;
+    if(id!==undefined)this.runtime.game.modelRequests.release(id,this.runtime.currentThread);
     const dependency=this.world.scriptModelAnimation?.(model);
     if(dependency)this.runtime.game.animBlocks.releaseModelAnimation(dependency.id,this.runtime.currentThread);
    },
    loadAllModelsNow:()=>{
-    const {animBlocks,vehicleRecordings,vehicleModels}=this.runtime.game;
+    const {animBlocks,vehicleRecordings,modelRequests}=this.runtime.game;
     animBlocks.service();
     if(!this.world.suspendForStreaming)return;
     const animations=animBlocks.flushRequested(),paths=vehicleRecordings.assets?.flushRequested?.();
-    const vehicles=vehicleModels.flushRequested();
-    if(!animations&&!paths&&!vehicles)return;
+    const models=modelRequests.flushRequested();
+    if(!animations&&!paths&&!models)return;
     // LoadAllModelsNow suspends CTimer across LoadAllRequestedModels.
     // Retry this opcode before the script can poll or use the assets.
-    this.world.suspendForStreaming(Promise.all([animations,paths,vehicles]).then(()=>{}));
+    this.world.suspendForStreaming(Promise.all([animations,paths,models]).then(()=>{}));
     throw new ScmScenePending('requested models');
    },
    loadCutscene:name=>{this.cutscenes.push(name);this.cutscenePlays=this.world.loadCutscene(name)===true;this.cutsceneOwner=this.cutscenePlays?this.runtime.currentThread:undefined;if(!this.cutscenePlays)this.runtime.game.cutscene.loaded();},
@@ -3416,6 +3416,7 @@ export class ScmMission {
   this.adapterRef=adapter;
   const {runtime,header}=ScmRuntime.load(script,adapter,this.random);
   this.runtime=runtime;
+  runtime.game.specialCharacters.stream=(id,name)=>this.world.scriptModel?.(id,name);
   // CAECutsceneTrackManager's channel: the beat tracks and the mission-passed tune are heard through the host.
   runtime.game.cutsceneTrack.stream=this.world.beatTracks;runtime.game.cutsceneTrack.audio=this.world.trackAudio;
   // CVehicleRecording's host side: files streamed from carrec.img, and the cars playbacks move.

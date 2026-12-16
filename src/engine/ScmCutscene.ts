@@ -1,3 +1,4 @@
+import type {ScmModelRequests,ScriptModel} from './ScmModelRequests';
 import {requireAsset} from '../assets/binary';
 /* The cutscene a script loads, runs and clears, and the special-character slots it fills beside it. The
  * operands come from the pinned Sanny Builder schema this project generates its opcode table from, which names
@@ -54,6 +55,8 @@ export class ScmCutscene {
  skip(){if(this.status!==CUTSCENE_RUNNING)return;this.wasSkipped=true;this.status=CUTSCENE_FINISHED;}
 }
 export class ScmSpecialCharacters {
+ constructor(private readonly models:ScmModelRequests){}
+ stream?:(id:number,name:string)=>ScriptModel|undefined;
  /** The model each slot holds, or nothing where the slot is empty. */
  readonly slots:(string|undefined)[]=Array(TOTAL_SPECIAL_CHARACTERS).fill(undefined);
  private index(slotId:number){
@@ -63,8 +66,26 @@ export class ScmSpecialCharacters {
   requireAsset(Number.isInteger(index)&&index>=0&&index<TOTAL_SPECIAL_CHARACTERS,'Special character slot out of range.');
   return index;
  }
- load(slotId:number,modelName:string){this.slots[this.index(slotId)]=modelName;}
- unload(slotId:number){this.slots[this.index(slotId)]=undefined;}
+ load(slotId:number,modelName:string,thread?:object){
+  const index=this.index(slotId),id=SPECIAL_MODELS_RESOURCE_ID+index;
+  if(this.slots[index]?.toLowerCase()!==modelName.toLowerCase())this.models.discard(id);
+  this.slots[index]=modelName;
+  const model=this.stream?.(id,modelName);
+  if(!model)return;
+  this.models.request({id,retain:owner=>model.retain(owner),release:owner=>{
+   this.slots[index]=undefined;
+   model.release(owner);
+  }},thread);
+ }
+ unload(slotId:number,thread?:object){
+  const index=this.index(slotId),id=SPECIAL_MODELS_RESOURCE_ID+index;
+  if(thread&&this.models.requested(id))this.models.release(id,thread);
+  else {this.models.discard(id);this.slots[index]=undefined;}
+ }
+ loaded(slotId:number){
+  const index=this.index(slotId);
+  return this.slots[index]!==undefined&&this.models.ready(SPECIAL_MODELS_RESOURCE_ID+index);
+ }
  at(slotId:number){return this.slots[this.index(slotId)];}
  get count(){return this.slots.filter(Boolean).length;}
 }

@@ -1424,8 +1424,8 @@ const handlers:Record<string,ScmCommandHandler>={
  },
  GET_CUTSCENE_TIME:(t,p,i)=>{t.writeInt(p[0],game(t,i).cutscene.time);},
  // The special-character slots, which the script counts from one.
- LOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.load(t.readInt(p[0]),t.text(p[1]));},
- UNLOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.unload(t.readInt(p[0]));},
+ LOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.load(t.readInt(p[0]),t.text(p[1]),t);},
+ UNLOAD_SPECIAL_CHARACTER:(t,p,i)=>{game(t,i).specialCharacters.unload(t.readInt(p[0]),t);},
  // The mission's own two reports, and the counters and timers it clears by number.
  MISSION_HAS_FINISHED:(t,_p,i)=>{
   const g=game(t,i);g.missionFinished=true;
@@ -1512,7 +1512,7 @@ const handlers:Record<string,ScmCommandHandler>={
  IS_MESSAGE_BEING_DISPLAYED:(t,_p,i)=>{t.updateCompareFlag(world(t,i,'isMessageBeingDisplayed')(),negated(i));},
  IS_HELP_MESSAGE_BEING_DISPLAYED:(t,_p,i)=>{t.updateCompareFlag(world(t,i,'isHelpMessageBeingDisplayed')(),negated(i));},
  HAS_SPECIAL_CHARACTER_LOADED:(t,p,i)=>{
-  t.updateCompareFlag(game(t,i).specialCharacters.at(t.readInt(p[0]))!==undefined,negated(i));
+  t.updateCompareFlag(game(t,i).specialCharacters.loaded(t.readInt(p[0])),negated(i));
  },
  // CWanted::m_fMultiplier, the scale on how fast the wanted level rises.
  SET_WANTED_MULTIPLIER:(t,p,i)=>{game(t,i).wantedMultiplier=t.readFloat(p[0]);},
