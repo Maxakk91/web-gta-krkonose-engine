@@ -144,7 +144,7 @@ test.describe('compact phone campaign',()=>{
 
 test.describe('phone campaign',()=>{
  test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
- test('the campaign keeps developer controls out of the HUD and map after loading',async({page,context})=>{
+ test('the campaign keeps developer controls out of the HUD and map after loading',async({page,context,browserName})=>{
   test.setTimeout(120000);
   await openTitle(page,{[first]:save});
   await button(page,'Load Game').tap();
@@ -157,11 +157,16 @@ test.describe('phone campaign',()=>{
   const slot=page.locator('.weapon-slot');
   await expect(slot).toBeVisible();
   const bounds=(await slot.boundingBox())!;
-  const client=await context.newCDPSession(page);
+  const client=browserName==='chromium'?await context.newCDPSession(page):undefined;
   const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
-  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x,y}]});
+  // WebKit has no CDP long press. Exercise the same pointer handlers
+  // there and keep the native touch sequence on Chromium.
+  const touch={pointerType:'touch',pointerId:1,clientX:x,clientY:y,bubbles:true};
+  if(client)await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x,y}]});
+  else await slot.dispatchEvent('pointerdown',touch);
   await page.waitForTimeout(700);
-  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  if(client)await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  else await slot.dispatchEvent('pointerup',touch);
   await expect(page.locator('.arsenal')).toBeHidden();
   await page.locator('.minimap-button').tap();
   await expect(page.locator('.world-map-panel canvas')).toBeVisible();
