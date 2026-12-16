@@ -39,7 +39,27 @@ The old charge cleared the rider's input before processing the pedals. Sprint co
 
 At `ed1f1fe4` the [bike](../../../src/simulation/WorldBike.ts) cuts the resulting drive during the charge and preserves the brake. Takeoff applies both lift and pitch when both axles have contact. The [launch test](../../../tests/browser/bicycle-hop-launch.spec.ts) exercises all three bicycles. At full charge the initial pitch rate rose from 0–0.0024 to 0.87–0.88 rad/s. The front rose about 7.7° and the bike climbed 0.84 m. The rider landed upright and mounted on each bike. Measured drive during the charge fell to zero and braking during a separate rolling charge reached 1. [Press](../../../tests/bmx-hop-press.test.ts) and [large hop](../../../tests/bmx-huge-hop.test.ts) checks cover the input and impulse rules.
 
-The bowl still resists escape. In eight more touch trials the rider held Gas and began charging near x = 1909, 1910, 1911 or 1912, twice each, then released after roughly 340 ms. Only three attempts cleared the lip. The next useful comparison is front and rear wheel contact at the steep transition on a failed run and a clean one.
+The bowl still resists escape. In eight more touch trials the rider held Gas and began charging near x = 1909, 1910, 1911 or 1912, twice each, then released after roughly 340 ms. Only three attempts cleared the lip.
+
+## Takeoff at the bank
+
+At `b2394122` the player’s cycling skill and fat affect lift and pitch together. The [PC launch callback](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Bmx.cpp#L113-L129) uses stat modifier 6. The [mobile probe](../../../scripts/research/emulate-bmx-hop.py) executes the corresponding arm64 callback at `0x10045a2e0` through the mode 6 call, stopping just before the force calculation. It requires a locally supplied [pinned executable](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a) and Unicorn 2.1.4. The [browser calculation](../../../src/simulation/nativeBicycleHop.ts) reproduced all 13 [measurements](../../../tests/fixtures/bmx-hop-reference.json) exactly. At full charge, fat 200 and skill 0 still give a 6 m/s impulse. At fat 1000, the [mounted player test](../../../tests/browser/bmx-hop-controls.spec.ts) measured 3 m/s with zero skill and 9 m/s with maximum skill.
+
+The callback checks the contact timers on both axles. Previously the browser repeated two ground queries at launch and rejected the jump if either wheel had just left the road. The [physics step](../../../src/simulation/WorldBike.ts) now reuses the existing tyre samples and the [suspension timer](../../../src/simulation/nativeBikeSuspension.ts). A hit lasts four native time steps, or 80 ms. A test that withholds both contacts at 60 Hz still gets lift after four frames and zero after five. This memory only affects hop eligibility. The bicycle still samples one support per axle, unlike the four separate suspension lines in the reference.
+
+| Touch approaches to the north bank | Impulse applied | Crossed the east rim mounted |
+| --- | ---: | ---: |
+| Before | 5 of 8 | 3 of 8 |
+| With the contact timers and stat modifier | 6 of 8 | 4 of 8 |
+
+The runs used the same four charge thresholds twice each. Touch events reached slightly different physics frames. These small samples do not establish an improved success rate. In one run the front tyre had just lost support. Its timer still read 3.17 and the rider received a 5.3 m/s impulse. The bike landed on the bank, reversed spin and left on the other side. With steering at zero, vertical angular velocity went from about −1 rad/s before landing to +7.5 rad/s ten frames later. The next comparison should isolate which contact supplied that impulse. Two other attempts had at least one expired timer and correctly received no impulse.
+
+The [replay](../../../scripts/research/bowl-hops.mjs) starts a new game, ends the introduction for this experiment, places a rider at the bank and sends touch input. Run it against the development server in a separate terminal. Each trial writes the frame data, endpoint, launch and screenshot to `artifacts/gameplay-audit/bowl-hops/`. A separate one-trial check of this script crossed the east rim. It is excluded from the table.
+
+```sh
+PLAYWRIGHT_TEST=5391 npm run dev -- --port 5391 --strictPort
+node scripts/research/bowl-hops.mjs 5391 8
+```
 
 ## Work before the first frame of a new car
 

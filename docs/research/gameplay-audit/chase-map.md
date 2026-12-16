@@ -12,6 +12,21 @@ The script can deliberately hold a rider outside a 130-unit box. The camera, mis
 
 [The campaign replay](chase-map.json) measured the blue pixels directly. At a horizontal separation of 214.1 m the marker centre was 81.08 CSS pixels to the left of the player position, within a pixel of its calculated point. The mission clock read 61,716 ms at both samples, 750 ms apart on the browser clock. The companion moved again after the rider returned, crossing ten metres beyond the hold point by 75,233 ms. A second run after the rotation fix put the marker 79.1 pixels to the left for a 209 m gap. The clock stayed at 62,416 ms. The companion passed the ten-metre mark by 75,983 ms. Traffic varies between replays.
 
+## When the waiting rider disappears
+
+Three cases made the first chase hard to resume. At 440 m the blue square appeared less than 1% of a map width from the edge. At 580 m it was outside the map. On the small radar a waypoint in the same direction erased the marker completely, including the arrows used above and below street level. On desktop the distance fade alone could hide a very distant rider.
+
+At `76a3f82e`, [NativeMap](../../../src/ui/NativeMap.ts) keeps the usual player focus unless the waiting rider falls outside the middle 80% of the map. It then fits both positions. The radar and full map paint that rider over waypoints, with a minimum radar size and opacity. This priority applies while the mission is waiting for the player to regroup. The [render tests](../../../tests/browser/chase-map.spec.ts) check the actual pixels, including a coincident waypoint, height differences, the hide switch and ordinary focus after the hold ends. In Chrome the radar square retained all 182 measured blue pixels through the waypoint overlap. Both height arrows retained 162 pixels.
+
+The [touch replay](../../../scripts/research/keyboard-ride.mjs) deliberately moves the player to the checkpoint while the companion is on the first street. Before the fix the 667 × 375 phone map contained no blue rider pixels at a gap of about 555 m. In the final run the separation was 562.5 m. The square covered 35.2 CSS pixels², centred 104.95 pixels left and 18.50 pixels down from map centre. The mission clock stayed at 61,250 ms. After the player returned, the companion moved over ten metres by 74,766 ms. This measures navigation during a staged separation. It does not measure how often the riders separate in normal play.
+
+Run the server and replay in separate terminals.
+
+```sh
+PLAYWRIGHT_TEST=5392 npm run dev -- --port 5392 --strictPort
+node scripts/research/keyboard-ride.mjs 5392 distant --touch --compact --stage-distant-hold --check-map
+```
+
 ## Black screen when opening the map after loading
 
 In a new phone profile, restoring slot 4 with $5,678 and tapping the small radar immediately produced a black screenshot in both development and production preview. The map buttons passed visibility and click checks. The combined opacity of the map and its ancestors was zero. The radar fades with the world, and the full map inside that radar paused the fade clock.
