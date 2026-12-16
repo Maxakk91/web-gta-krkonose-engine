@@ -500,6 +500,7 @@ export class NativeCharacter {
     upperBodyBone(this.source.model.frames[target.userData.nativeFrame]?.hanim?.id ?? -1);
   private action: Action = 'idle';
   /** CTaskComplexJump, CTaskSimpleInAir or CTaskSimpleLand holds the ped: the launch clip, the in-air pose or the landing. */
+  get stoppingRun() { return !!(this.moveAnims?.assocs.has('runStop') || this.moveAnims?.assocs.has('runStopR')); }
   get jumping() { return launchAction(this.action) || airborneAction(this.action) || landingAction(this.action); }
   private jumpLaunchCancelled=false;
   cancelJumpLaunch(){this.jumpLaunchCancelled=launchAction(this.action);}
@@ -1183,6 +1184,6 @@ export class NativeCharacter {
   get currentAction(){return this.action === 'move' ? this.moveAction() : this.action;}
   snapshot() { return { motionGroup:this.playerMotionGroup,vehicleClip:this.vehicleClip??null,reload:this.weaponReload??null,reaction:this.reaction?.name??null, gun:this.gunAnims?{cmd:{...this.gunAnims.cmd},lowered:this.gunAimLowered,poses:this.gunAnims.poses().map(a=>({clip:a.clip,blend:+a.blend.toFixed(3),playing:a.playing,speed:+a.speed.toFixed(3)}))}:null, playbackSpeed:landingAction(this.action)?this.landingSpeed:launchAction(this.action)?this.launchSpeed:1, moveBlend:this.moveBlend, playerBody:!!this.shoulders, bodySwaps:this.bodySwaps, transition: this.transitionTime / this.transitionDuration, action: this.action === 'move' ? this.moveAction() : this.action, moves: this.moveAnims ? [...this.moveAnims.assocs.values()].map(a => ({ clip: a.clip, blend: a.blend, time: a.time, speed:a.speed })) : null, seconds: this.seconds, visible: this.root.visible }; }
   /** The gait the movement associations show, by name. */
-  private moveAction(): Action { const a = this.moveAnims!; if (a.assocs.has('runStop') || a.assocs.has('runStopR')) return 'runStop'; if (a.assocs.has('walkStart')) return 'walkStart'; const w = (c: MoveClip) => a.assocs.get(c)?.blend ?? 0; return w('sprint') > .5 ? 'sprint' : w('run') > w('walk') && w('run') > w('idle') ? 'run' : w('walk') > w('idle') ? 'walk' : 'idle'; }
+  private moveAction(): Action { const a = this.moveAnims!; if (this.stoppingRun) return 'runStop'; if (a.assocs.has('walkStart')) return 'walkStart'; const w = (c: MoveClip) => a.assocs.get(c)?.blend ?? 0; return w('sprint') > .5 ? 'sprint' : w('run') > w('walk') && w('run') > w('idle') ? 'run' : w('walk') > w('idle') ? 'walk' : 'idle'; }
   dispose() { setVehicleRenderOwner(this.root);this.setThermal(false);this.heatMaterial.dispose();this.root.removeFromParent(); this.owner.dispose(); }
 }

@@ -62,9 +62,19 @@ const scriptCarRotation=(degrees:number)=>degrees*Math.PI/180;
 const VERDANT_MEADOWS_DEPARTURE={x:Math.fround(321.52),y:Math.fround(2502.31),heading:scriptCarRotation(90)};
 const toNative=(v:{x:number;y:number;z:number})=>({x:v.x,y:-v.z,z:v.y});
 /** A held vehicle exposes the script's move speed until its physics pass clears it. */
-function scriptVehicleVelocity(entity:unknown){
+function scriptVehicleMotion(entity:unknown){
  const vehicle=entity as ScriptCar,body=vehicle.car.body;
- return toNative(vehicle.frozen?frozenVehicleLinearVelocity(body):body.linvel());
+ return vehicle.frozen?frozenVehicleLinearVelocity(body):body.linvel();
+}
+function scriptVehicleVelocity(entity:unknown){return toNative(scriptVehicleMotion(entity));}
+function scriptVehicleSpeed(entity:unknown){
+ const v=scriptVehicleMotion(entity);
+ return Math.hypot(v.x,v.y,v.z);
+}
+// CTheScripts::IsPedStopped and IsVehicleStopped use 0.01 units per 50 Hz tick.
+// A frozen body can carry a scripted velocity for release without moving yet.
+function scriptVehicleStopped(entity:unknown){
+ return (entity as ScriptCar).frozen||scriptVehicleSpeed(entity)<=.5;
 }
 /** A ped a script made inside a car. It never walks: it rides where the car goes, and the occupant renderer
  * draws it in its seat. CPopulation::AddPedInCar makes one of these rather than a ped on the ground. */
@@ -9475,8 +9485,8 @@ async function boot() {
                   const p=onFoot(ped);if(p)pedestrians?.setScriptVelocity(p,{x:v.x*50,y:v.z*50,z:-v.y*50});
                  },
                  scriptPedVelocity:ped=>{const r=asRider(ped),v=r?r.car.car.body.linvel():(()=>{const p=onFoot(ped);return p&&pedestrians?pedestrians.velocityOf(p):{x:0,y:0,z:0};})();return {x:v.x,y:-v.z,z:v.y};},
-                 scriptPedSpeed:ped=>{const r=asRider(ped);if(r){const v=r.car.car.body.linvel();return Math.hypot(v.x,v.y,v.z);}return onFoot(ped)?.actor.player.speed??0;},
-                 scriptPedStanding:ped=>{const p=onFoot(ped);return p?!!pedestrians?.standingStill(p):false;},
+                 scriptPedSpeed:ped=>{const r=asRider(ped);if(r)return scriptVehicleSpeed(r.car);return onFoot(ped)?.actor.player.speed??0;},
+                 scriptPedStanding:ped=>{const r=asRider(ped);if(r&&!r.offset)return scriptVehicleStopped(r.car);const p=onFoot(ped);return p?!!pedestrians?.standingStill(p):false;},
                  scriptPedSubmerged:ped=>{const p=onFoot(ped);return p?!!pedestrians?.submerged(p):false;},
                  scriptPedOnScreen:ped=>{
                   const rider=asRider(ped);
@@ -10527,10 +10537,10 @@ async function boot() {
                  },
                  scriptVehicleHealth:car=>(car as ScriptCar).health,
                  setScriptVehicleHealth:(car,health)=>{(car as ScriptCar).health=health;},
-                 scriptVehicleSpeed:car=>{const v=scriptVehicleVelocity(car);return Math.hypot(v.x,v.y,v.z);},
+                 scriptVehicleSpeed,
                  // CTheScripts::IsVehicleStopped: a time step's hundredth of a unit a frame, which at the
                  // original's own step is a fiftieth of a unit a second.
-                 scriptVehicleStopped:car=>{const v=(car as ScriptCar).car.body.linvel();return Math.hypot(v.x,v.y,v.z)/50<=.01;},
+                 scriptVehicleStopped,
                  scriptVehicleOnFire:car=>(car as ScriptCar).onFire,
                  scriptVehicleInWater:car=>!!(car as {inWater?:boolean}).inWater,
                  waterLevelAt:(x,y,waves)=>{const levels=render.lighting.water.levels;return waves?levels?.level(x,y,0):levels?.levelNoWaves(x,y,0);},
@@ -10656,7 +10666,6 @@ async function boot() {
                  playerPed:()=>{
                   const car=worldCar?.occupied?worldCar:fleet?.occupied??playerPassenger?.car;
                   const vehicle=car??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-                  const speed=vehicle?Math.hypot(sim.player.position.x-sim.player.previous.x,sim.player.position.z-sim.player.previous.z)*60:sim.player.speed;
                   // CVehicle::GetVehicleAppearance follows handling flags, including the helicopter/plane distinction.
                   const appearance=vehicle?nativeVehicleAppearance(vehicle.modelFlags):0;
                   return {
@@ -10666,9 +10675,12 @@ async function boot() {
                    position:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y+(vehicle?0:PED_ORIGIN_HEIGHT)},
                    vehicle:vehicle?{appearance,train:false,model:vehicle.modelId,passenger:!!playerPassenger&&car===playerPassenger.car,passengerSeat:playerPassenger?playerPassenger.seat-1:undefined,
                     inAirProper:()=>vehicle instanceof WorldPlane?planeInAirProper(vehicle):!(isScriptCar(car)?car.audio.contactWheels>0:'airborne' in vehicle&&!(vehicle as {airborne:boolean}).airborne)&&!touchesBuildingOrVehicle(car?car.car.body:(vehicle as {body:import('@dimforge/rapier3d-compat').RigidBody}).body)}:undefined,
-                   stopped:speed<0.01&&(!!vehicle||sim.player.grounded),
-                   // m_vecMoveSpeed's magnitude in units a second: the car's in one, his own (with the fall) on foot.
-                   moveSpeed:vehicle?speed:Math.hypot(sim.player.speed,sim.player.verticalSpeed),groundSpeed:vehicle?speed:sim.player.speed,
+                   // Query physics only for motion commands. A seat change or a script warp
+                   // can move the player proxy many metres without changing the vehicle speed.
+                   get stopped(){return vehicle?scriptVehicleStopped(vehicle):sim.player.grounded&&sim.player.speed<.01&&
+                    !sim.playerInAir&&!sim.fallLanding&&!sim.knockdown&&!render.nativeCharacter?.jumping&&!render.nativeCharacter?.stoppingRun;},
+                   get moveSpeed(){return vehicle?scriptVehicleSpeed(vehicle):Math.hypot(sim.player.speed,sim.player.verticalSpeed);},
+                   get groundSpeed(){if(!vehicle)return sim.player.speed;const v=scriptVehicleMotion(vehicle);return Math.hypot(v.x,v.z);},
                    health:sim.player.health,dead:sim.player.health<=0,
                    heading:((((sim.player.heading-Math.PI)*180/Math.PI)%360)+360)%360,
                    areaCode:playerAreaCode,
