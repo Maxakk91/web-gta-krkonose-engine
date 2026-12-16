@@ -78,6 +78,23 @@ describe('the peds a script creates before the browser can load them',()=>{
   await settle();await Promise.resolve();
   expect(peds.exists(handle)).toBe(false);
   expect(seats).toEqual([[9,true],[9,false]]);
+  peds.markNoLongerNeeded(handle);
+  expect(peds.count).toBe(0);
+  expect(seats).toEqual([[9,true],[9,false]]);
+ });
+ test('cleanup forgets a streamed-out driver without handing its disposed body back to the host',async()=>{
+  const seats:[number,boolean][]=[];
+  const {pool:peds,settle}=pool({scriptDriverChanged:(vehicle,present)=>seats.push([vehicle,present])});
+  const handle=peds.createInCar(24,210,9,'driver');
+  await settle();
+  const driver=peds.entity(handle)!;
+  driver.alive=false;
+  peds.markNoLongerNeeded(handle);
+  peds.markNoLongerNeeded(handle);
+  expect(seats).toEqual([[9,true],[9,false]]);
+  expect(driver.scripted).toBe(true);
+  expect(peds.handleOf(driver)).toBeUndefined();
+  expect(peds.count).toBe(0);
  });
  test('damage references still name the attacker when its body is replaced, until its script handle is released',async()=>{
   const {pool:peds,settle}=pool(),handle=peds.create(4,'MALE01',{x:1,y:2,z:3});

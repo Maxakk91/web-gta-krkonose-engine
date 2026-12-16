@@ -268,7 +268,7 @@ export class ScmPedPool<Ped>{
  entity(handle:number){return this.pool.entity(handle);}
  /** The handle that names that entity, or nothing when no handle does. */
  handleOf(entity:unknown){return this.pool.handleOf(entity as never);}
- /** Reclaim a reference acquired for an ambient pedestrian once streaming removes its body. */
+ /** Reclaim a missing body without calling back into an already disposed pedestrian. */
  forgetIfGone(handle:number){
   if(this.pool.exists(handle))return false;
   const said=this.said.get(handle);if(said)this.setRide(handle,said,undefined);
@@ -390,6 +390,7 @@ export class ScmPedPool<Ped>{
  }
  /** MARK_CHAR_AS_NO_LONGER_NEEDED: the ped stays for the streamer to reclaim and the script lets go of it. */
  markNoLongerNeeded(handle:number){
+  if(this.forgetIfGone(handle))return;
   const keepTask=!!this.said.get(handle)?.keepTask;
   this.pool.apply(handle,ped=>{this.host.release(ped,keepTask);});
   this.pool.markNoLongerNeeded(handle);this.said.delete(handle);this.borrowed.delete(handle);

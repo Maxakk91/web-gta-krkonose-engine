@@ -1,5 +1,6 @@
 import {expect,test} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import {spawnStreetDealer} from './streetDealer';
 
 test('a previously streamed higher dealer slot still spawns and loiters after a regional change',async({page})=>{
  test.setTimeout(120000);
@@ -36,20 +37,10 @@ test('a previously streamed higher dealer slot still spawns and loiters after a 
   const g=(window as any).__game,c=g.pedestrians(),slot=g.fleet().dealerSlot();
   return slot===0&&!!c.catalog.loadedCharacter(c.catalog.dealers[slot])&&c.nextCheck===Infinity;
  },undefined,{timeout:15000});
- const result=await page.evaluate(async()=>{
-  const g=(window as any).__game,fleet=g.fleet(),crowd=g.pedestrians(),p=g.sim.worldFocus;
-  const dealer=crowd.ambientDealerModel();
-  const oldBand=crowd.populationSpawnInBand;
-  crowd.populationSpawnInBand=()=>true;
-  let spawned;
-  try{
-   for(let i=0;i<12&&!spawned;i++){
-    const angle=i*Math.PI/6,x=p.x+20*Math.cos(angle),z=p.z+20*Math.sin(angle),first=crowd.nextId;
-    crowd.spawnDealer({position:[x,-z,p.y]},p,dealer);
-    spawned=crowd.people.find((ped:any)=>ped.id>=first&&ped.dealer);
-   }
-  }finally{crowd.populationSpawnInBand=oldBand;crowd.nextCheck=0;}
-  return {requested:fleet.dealerSlot(),model:spawned?.modelRef,loiter:spawned?.loiter};
+ // Make room for one ambient actor if the initial population filled the zone.
+ await page.evaluate(()=>{
+  const c=(window as any).__game.pedestrians();
+  if(!c.populationAllows('dealer'))c.removeAllRandomPeds();
  });
- expect(result).toEqual({requested:0,model:'hmydrug',loiter:true});
+ expect(await spawnStreetDealer(page)).toMatchObject({requested:0,model:'hmydrug',loiter:true});
 });

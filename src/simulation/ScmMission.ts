@@ -2717,7 +2717,7 @@ export class ScmMission {
     const inside=(q:{x:number;y:number;z:number})=>Math.abs(q.x-x)<=dx&&Math.abs(q.y-y)<=dy&&Math.abs(q.z-z)<=dz;
     for(const c of this.world.randomStreetPeds?.()??[]){
      if(!inside(c.position))continue;
-     return this.peds.adopt(c.ped,c.pedType,c.model,c.position,c.heading,c.health);
+     return this.referenceStreetPed(c.ped,c.pedType,c.model,c.position,c.heading,c.health);
     }
     return -1;
    },
@@ -3030,7 +3030,7 @@ export class ScmMission {
     for(const [handle,line] of this.facialTalk)if(line.mission||this.cleanupPeds.has(handle))this.facialTalk.delete(handle);
     for(const handle of this.cleanupAttractors)this.clearScriptAttractor(handle);
     for(const handle of this.cleanupVehicles)this.vehicles.markNoLongerNeeded(handle);
-    for(const handle of this.cleanupPeds)if(this.peds.exists(handle))this.peds.markNoLongerNeeded(handle);
+    for(const handle of this.cleanupPeds)this.peds.markNoLongerNeeded(handle);
     this.cleanupVehicles.clear();this.cleanupPeds.clear();
     this.runtime.game.objects.cleanUpMissionObjects();this.cutsceneThread=undefined;
     for(let slot=1;slot<=MISSION_AUDIO_COUNT;slot++)this.adapterRef.clearMissionAudio?.(slot);
@@ -3802,7 +3802,7 @@ export class ScmMission {
    if(!brain?.active)continue;
    const index=scripts.properIndexFromScriptIndex(brain.streamedScriptIndex);if(index<0)continue;
    this.adapterRef.requestStreamedScript?.(index);
-   const handle=this.peds.adopt(c.ped,c.pedType,c.model,c.position,c.heading,c.health);
+   const handle=this.referenceStreetPed(c.ped,c.pedType,c.model,c.position,c.heading,c.health);
    this.runtime.startNewStreamedScript(index,[handle],EXTERNAL_PED_BRAIN);
   }
  }

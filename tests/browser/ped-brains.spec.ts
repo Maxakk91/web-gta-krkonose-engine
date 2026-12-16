@@ -1,8 +1,33 @@
 import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
+import {spawnStreetDealer} from './streetDealer';
 
 const state=(page:Page)=>page.evaluate(()=>(window as any).__game.state());
-const threads=(page:Page)=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.active.map((a:any)=>a.thread.name as string));
+async function hasDealerScript(page:Page,handle:number){
+ return page.evaluate(h=>(window as any).__game.missionForProfiling().runtime.active.some(
+  ({thread:t}:any)=>t.name==='DEALER'&&t.locals.getInt32(0,true)===h
+ ),handle);
+}
+
+async function streetDealer(page:Page){
+ await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
+ await endStoryMission(page);
+ await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
+ await expect.poll(async()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.scriptBrains.brains.some((b:any)=>b.typeOfBrain===1)),{timeout:60000}).toBe(true);
+ await page.waitForFunction(()=>(window as any).__game.pedestrians()?.catalog?.dealers?.length);
+ await page.evaluate(async()=>{
+  const catalog=(window as any).__game.pedestrians().catalog;
+  await catalog.character(catalog.dealers[0]);
+ });
+ const {id}=await spawnStreetDealer(page);
+ const handle=await page.waitForFunction(id=>{
+  const g=(window as any).__game,ped=g.pedestrians().people.find((p:any)=>p.id===id);
+  return g.missionForProfiling().peds.handleOf(ped) as number|undefined;
+ },id,{timeout:15000}).then(ref=>ref.jsonValue());
+ if(handle===undefined)throw Error('Street character has no script reference');
+ await expect.poll(()=>hasDealerScript(page,handle)).toBe(true);
+ return {id,handle};
+}
 
 // CScriptsForBrains' random-ped brains (AUTHORED trigger): MAIN gives dealer.scm to the dealer models (28, 29, 30, 254)
 // at 100%. A dealer the street makes gets the script, which gives him $2000, his DEALER_IDLE loop, and ends once he is
@@ -10,26 +35,44 @@ const threads=(page:Page)=>page.evaluate(()=>(window as any).__game.missionForPr
 test('a street dealer runs dealer.scm: his money, his idle, and the script ends with him',async({page})=>{
  test.setTimeout(300000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
- await endStoryMission(page);
- await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
- await expect.poll(async()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.scriptBrains.brains.some((b:any)=>b.typeOfBrain===1)),{timeout:60000}).toBe(true);
- // A dealer on the path node nearest CJ, as CPopulation would place one in a dealer zone.
- await expect.poll(async()=>page.evaluate(async()=>{
-  const g=(window as any).__game,p=g.pedestrians(),me=g.sim.player.position,node=p.nearestNode({x:me.x+4,y:me.y,z:me.z});
-  if(!node)return false;await p.spawnDealer(node,{x:me.x,z:me.z});return g.state().pedestrians.people.some((q:any)=>/drug/i.test(String(q.model)));
- }),{timeout:60000,intervals:[3000]}).toBe(true);
- await expect.poll(async()=>(await threads(page)).includes('DEALER'),{timeout:30000}).toBe(true);
- const dealer=await page.evaluate(()=>(window as any).__game.state().pedestrians.people.find((q:any)=>/drug/i.test(String(q.model))));
+ const {id:dealer,handle}=await streetDealer(page);
  // SET_CHAR_MONEY 0@ 2000, and TASK_PLAY_ANIM DEALER_IDLE once his first task is done.
- await expect.poll(async()=>page.evaluate(id=>(window as any).__game.pedestrians().people.find((q:any)=>q.id===id)?.money,dealer.id),{timeout:20000}).toBe(2000);
- await expect.poll(async()=>(await state(page)).pedestrians.people.find((q:any)=>q.id===dealer.id)?.reaction,{timeout:30000}).toBe('dealer_idle');
+ await expect.poll(async()=>page.evaluate(id=>(window as any).__game.pedestrians().people.find((q:any)=>q.id===id)?.money,dealer),{timeout:20000}).toBe(2000);
+ await expect.poll(async()=>(await state(page)).pedestrians.people.find((q:any)=>q.id===dealer)?.reaction,{timeout:30000}).toBe('dealer_idle');
  await page.screenshot({path:'artifacts/ped-brains-dealer.png'});
  // Dead, the dealer's script runs its cleanup and ends.
- await page.evaluate(id=>(window as any).__game.killPed(id),dealer.id);
- await expect.poll(async()=>(await threads(page)).includes('DEALER'),{timeout:30000}).toBe(false);
+ await page.evaluate(id=>(window as any).__game.killPed(id),dealer);
+ await expect.poll(()=>hasDealerScript(page,handle),{timeout:30000}).toBe(false);
  expect(await page.evaluate(()=>(window as any).__game.missionForProfiling().snapshot().gaveUp)).toEqual([]);
  expect(errors).toEqual([]);
+});
+
+test('streaming out a street character releases its script and reference',async({page})=>{
+ const {handle}=await streetDealer(page);
+ // A second pedestrian is only queried by GET_RANDOM_CHAR_IN_AREA_OFFSET_NO_SAVE.
+ // Neither script owns the body or gets to decide when it streams out.
+ const box=await page.waitForFunction(()=>{
+  const m=(window as any).__game.missionForProfiling();
+  const other=m.world.randomStreetPeds().find((p:any)=>m.peds.handleOf(p.ped)===undefined);
+  if(!other)return;
+  const {x,y,z}=other.position;
+  return m.runtime.world.randomPedInBox(x,y,z,.01,.01,.01) as number;
+ },undefined,{timeout:15000}).then(ref=>ref.jsonValue());
+ expect(box).toBeGreaterThan(0);
+ expect(box).not.toBe(handle);
+ const handles=[handle,box];
+ await page.evaluate(handles=>{
+  const g=(window as any).__game,m=g.missionForProfiling(),c=g.pedestrians();
+  for(const h of handles){
+   const {x,y,z}=m.peds.entity(h).actor.player.position;
+   c.clearPedsInBox({x:x-1,y:y-1,z:z-1},{x:x+1,y:y+2,z:z+1});
+  }
+ },handles);
+ await expect.poll(()=>hasDealerScript(page,handle)).toBe(false);
+ await expect.poll(()=>page.evaluate(handles=>{
+  const m=(window as any).__game.missionForProfiling();
+  return {retained:handles.filter(h=>m.peds.entity(h)||m.peds.exists(h)),errors:m.snapshot().gaveUp};
+ },handles),{timeout:6000}).toEqual({retained:[],errors:[]});
 });
 
 // CConversationForPed::Update (AUTHORED): CJ stepping up to a dealer starts dealer.scm's conversation ("You want some
@@ -38,28 +81,12 @@ test('a street dealer runs dealer.scm: his money, his idle, and the script ends 
 test('a dealer asks CJ if he wants some, and Y answers him',async({page})=>{
  test.setTimeout(300000);
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:90000});
- await endStoryMission(page);
- await expect.poll(async()=>(await state(page)).player.grounded,{timeout:60000}).toBe(true);
- await expect.poll(async()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.scriptBrains.brains.some((b:any)=>b.typeOfBrain===1)),{timeout:60000}).toBe(true);
+ const {id:dealer,handle}=await streetDealer(page);
  // This is the conversation's test: no street ped buys from him meanwhile (a deal turns his conversation off until it
  // is done; GET_RANDOM_CHAR_IN_SPHERE_ONLY_DRUGS_BUYERS finds the street's buyers every 15 s).
  await page.evaluate(()=>{(window as any).__game.missionForProfiling().world.pedModelBuysDrugs=()=>false;});
- await expect.poll(async()=>page.evaluate(async()=>{
-  const g=(window as any).__game,p=g.pedestrians(),me=g.sim.player.position,node=p.nearestNode({x:me.x+8,y:me.y,z:me.z});
-  if(!node)return false;await p.spawnDealer(node,{x:me.x,z:me.z});return g.state().pedestrians.people.some((q:any)=>/drug/i.test(String(q.model)));
- }),{timeout:60000,intervals:[3000]}).toBe(true);
- await expect.poll(async()=>(await threads(page)).includes('DEALER'),{timeout:30000}).toBe(true);
- const dealer=await page.evaluate(()=>(window as any).__game.state().pedestrians.people.find((q:any)=>/drug/i.test(String(q.model))).id);
  await expect.poll(async()=>(await state(page)).pedestrians.people.find((q:any)=>q.id===dealer)?.reaction,{timeout:30000}).toBe('dealer_idle');
- const handle=await page.evaluate(()=>{const m=(window as any).__game.missionForProfiling();return m.runtime.game.conversations.all.find((c:any)=>c.ped!==undefined)?.ped;});
- expect(handle).toBeDefined();
- // Wait outside conversation range for the ten-second greeting interval to elapse.
- await page.evaluate(id=>{
-  const g=(window as any).__game,{position:q}=g.pedestrians().people.find((x:any)=>x.id===id).actor.player;
-  const x=q.x-10,y=g.groundAt(x,q.z,q.y+3);if(y===null)throw Error('No ground outside conversation range');
-  g.placePlayer(x,y+.03,q.z);
- },dealer);
+ // Stay outside conversation range until the ten-second greeting interval elapses.
  await expect.poll(()=>page.evaluate(h=>{
   const m=(window as any).__game.missionForProfiling(),c=m.runtime.game.conversations.forPed(h);
   return !c.inPosition&&m.clockMs-c.lastCloseEnough>10000;
