@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[Pausing during the opening ride](pausing.md) covers an unintended BMX dismount on keyboard and controller, 100 ms of play on unloaded terrain and the rooftop test that sampled the landing too early.
+
 [Interrupted boarding](boarding.md) covers the first two-thumb approach to the BMX, cancellation, death during mounting, rotation and driver lookup costs. The staged retry also checked that the opening chase awards exactly one pass and unlocks Ryder.
 
 [The first tap](vehicle-choice.md) covers the wrong Enter icon, competing vehicle entry tasks, dialogue left on screen after Skip and the menu comparison through the first steering choice.
@@ -26,11 +28,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,058 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,060 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `5d438af8` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,320 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 96 earlier files with changed measurements. A dash means no value. The scan counts 17,172 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `c0331bc3` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,333 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 96 earlier files with changed measurements. A dash means no value. The scan counts 17,173 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

@@ -32,13 +32,13 @@ src/engine/ScmThread.ts	1517	AST	23	3	1187,1326-1328,1499
 src/engine/ScmZones.ts	78	AST	19	1	23-24
 src/engine/ScriptCameraShake.ts	48	AST	4	0	-
 src/engine/areaCode.ts	3	AST	1	0	-
-src/input/GamepadInput.ts	104	AST	13	0	-
-src/input/Input.ts	261	AST	44	0	-
+src/input/GamepadInput.ts	118	AST	14	0	-
+src/input/Input.ts	264	AST	44	0	-
 src/input/TouchControls.ts	903	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11335	AST	2392	11	976-987,1218,2892,4671-4673,5251,5924,6568,7742,9205,9235,10881
+src/main.ts	11331	AST	2392	11	976-987,1218,2892,4670-4672,5250,5923,6567,7739,9201,9231,10877
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
