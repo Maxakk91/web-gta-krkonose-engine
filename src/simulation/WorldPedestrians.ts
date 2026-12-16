@@ -105,6 +105,7 @@ import {NativeCharacter} from '../render/NativeCharacter';
 import {openWorldPedestrians} from '../assets/worldPedestrians';
 import type {PathArea,PathNode} from '../assets/pathNodes';
 import type {Simulation} from './Simulation';
+import type {WadeWalker} from './fx/WorldFx';
 import {aiTyreBurstChance,WorldCar} from './WorldCar';
 import type {WorldFleet} from './WorldFleet';
 import type {NativeAnimation} from '../assets/ifp';
@@ -3195,8 +3196,21 @@ export class WorldPedestrians {
  }
  /** The allowed path node nearest a point, however far: one scan rather than a sort of every node. */
  private nearestNode(position:{x:number;z:number}){return this.closestNode(position,Number.POSITIVE_INFINITY);}
-  /** Living on-foot pedestrians as wading walkers for foot splashes (stable keys). */
-  walkers(){return this.people.filter(p=>p.health>0&&p.down===0).map(p=>({key:p as object,position:{...p.actor.player.position},speed:p.actor.player.speed,grounded:true}));}
+  /** Fill the frame's scratch list after any player sample. The effect
+   * consumes positions synchronously and keys stride state by ped. */
+  walkers(out:WadeWalker[],start=0){
+   let count=start;
+   for(const ped of this.people){
+    if(!(ped.health>0&&ped.down===0))continue;
+    const {position,speed}=ped.actor.player;
+    const row=out[count];
+    if(row){row.key=ped;row.position=position;row.speed=speed;}
+    else out[count]={key:ped,position,speed,grounded:true};
+    count++;
+   }
+   out.length=count;
+   return out;
+  }
   /** A driver dragged out or leaving a car becomes a street ped that flees (the usual decision-maker response to EVENT_DRAGGED_OUT_CAR). */
   /** A driver put out of his car. `flee` is CTaskComplexSmartFleeEntity from the car (its stopped position, `safe`
    * units); without it the ped runs 8 s from the jacking. */

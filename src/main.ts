@@ -317,7 +317,7 @@ import type {NpcBulletShooter} from './weapons/skinnedPedBulletLine';
 import {bulletLine} from './weapons/bulletLine';
 import {AIM_CROSSHAIR_NDC,pickAimTarget} from './input/aimAssist';
 import {WeaponView} from './weapons/WeaponView';
-import {WorldFx} from './simulation/fx/WorldFx';
+import {WorldFx,type WadeWalker} from './simulation/fx/WorldFx';
 import {NativeWeather,WEATHER} from './world/nativeWeather';
 import {NativeWeatherEffects} from './render/NativeWeatherEffects';
 import {NativeRoadsigns} from './render/NativeRoadsigns';
@@ -2446,6 +2446,7 @@ async function boot() {
   };
   weapons.playerMove=()=>{const view=render.nativeCharacter;return view&&{blendRatio:view.moveBlendRatio,sprinting:view.sprinting};};
   const worldFx=new WorldFx(render.scene,sim,render.camera);
+  const wadeWalkers:WadeWalker[]=[];
   let ignitionEvents:(WorldBoat|ScriptCar)[]=[];
   const queueVehicleIgnition=(vehicle:WorldBoat|ScriptCar)=>{ignitionEvents.push(vehicle);};
   worldFx.onBoatIgnition=queueVehicleIgnition;
@@ -6805,7 +6806,20 @@ async function boot() {
     }else render.vehiclePose=undefined;
     if(render.vehiclePose?.frame.vehicle)render.vehiclePose.pose.scriptAnimation=playerTasks.animation;
     if(carEntry.error){hud.message(carEntry.error);carEntry.error=undefined;}
-    if(simulatedSeconds>0){const onFoot=!remoteMode()&&!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike&&(!carEntry.active||carEntry.phase==='approach');if(mission&&(mission.scriptFireCount()>0||scriptFiresBurning>0)){scriptFiresBurning=mission.scriptFireCount();mission.scriptFiresWentOut(weapons.fires.syncScriptFires(mission.scriptFires()));}worldFx.syncFires(weapons.fires.active);worldFx.step(simulatedSeconds,fleet?.cars??[],weapons.hazards,fleet?.planes??[],[...(onFoot?[{position:sim.player.position,speed:sim.player.speed,grounded:sim.player.grounded}]:[]),...(onFoot?(pedestrians?.walkers()??[]):[])],fleet?.boats??[]);}
+    if(simulatedSeconds>0){
+      if(mission&&(mission.scriptFireCount()>0||scriptFiresBurning>0)){
+        scriptFiresBurning=mission.scriptFireCount();
+        mission.scriptFiresWentOut(weapons.fires.syncScriptFires(mission.scriptFires()));
+      }
+      worldFx.syncFires(weapons.fires.active);
+      const onFoot=!remoteMode()&&!drivenVehicle&&(!carEntry.active||carEntry.phase==='approach');
+      if(onFoot){
+        wadeWalkers[0]=sim.player;
+        if(pedestrians)pedestrians.walkers(wadeWalkers,1);
+        else wadeWalkers.length=1;
+      }else wadeWalkers.length=0;
+      worldFx.step(simulatedSeconds,fleet?.cars??[],weapons.hazards,fleet?.planes??[],wadeWalkers,fleet?.boats??[]);
+    }
     frameProfile.between+=performance.now()-tBetween;const tRender=performance.now();
     // Held by an overlay, the start screen or a blocking load, the world does not move: it is drawn a few times, then again
     // only when something may change it (a touch, a key, a setting, a resize, a restored display, a streamed window

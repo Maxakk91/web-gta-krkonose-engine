@@ -22,6 +22,7 @@ export const toNative=(v:Vec3):FxVec=>[v.x,-v.z,v.y];
 /** Wading-foot splashes (Fx_c::TriggerFootSplash port): one water_splsh_sml
  * per stride travelled in 2–60 cm of water, with native gait-scaled stride
  * length (0.34 + 0.12 × speed: 0.7 m at 3 m/s). */
+export interface WadeWalker {key?:object;position:Vec3;speed:number;grounded:boolean}
 export const WADE={minDepth:.02,maxDepth:.6,stride:.7,minSpeed:.5} as const;
 export function wadeStride(speed:number){return 0.34+Math.max(0,speed)*0.12;}
 export function wadeStep(state:{distance:number},dt:number,speed:number,grounded:boolean,depth:number|undefined){
@@ -306,8 +307,8 @@ export class WorldFx implements WeaponFxHost {
   const forward=this.camera.getWorldDirection(this.weatherForward);
   effects.weatherParticles(toNative(this.camera.position),toNative(forward),input.rain,input.wind,wind);
  }
-  /** Fx_c::Update for one rendered frame (FX run on frame time, not the fixed simulation step). */
-  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly {kind:'flame'|'gas';position:Vec3}[],planes:Iterable<WorldPlane>=[],walkers:readonly {key?:object;position:Vec3;speed:number;grounded:boolean}[]=[],boats:Iterable<WorldBoat>=[]){
+  /** Fx_c::Update once per draw with the game time completed since the previous draw. */
+  step(dt:number,cars:Iterable<WorldCar>,hazards:readonly {kind:'flame'|'gas';position:Vec3}[],planes:Iterable<WorldPlane>=[],walkers:readonly WadeWalker[]=[],boats:Iterable<WorldBoat>=[]){
    const manager=this.manager;if(!manager||!(dt>0))return;
    this.frame++;this.syncHazards(hazards);this.updateCars(cars,dt);this.updateAircraft(planes);this.updateBoats(boats);this.updateWade(walkers,dt);
   if(this.area){this.area.seconds+=dt;if(this.area.seconds>.2){this.area.system.kill();this.area=undefined;}}
@@ -318,14 +319,17 @@ export class WorldFx implements WeaponFxHost {
   /** Wading feet, player plus pedestrians (authored TriggerFootSplash): small
    * splashes while walking through shallow water, one big splash per airborne entry. */
   private wadePlayer={distance:0,wasWet:false};
-  private wadePeds=new Map<object,{distance:number;wasWet:boolean}>();
-  private updateWade(walkers:readonly {key?:object;position:Vec3;speed:number;grounded:boolean}[],dt:number){
+  private wadePeds=new Map<object,{distance:number;wasWet:boolean;seen:number}>();
+  private updateWade(walkers:readonly WadeWalker[],dt:number){
    const effects=this.effects;if(!effects)return;
-   const seen=new Set<object>();
    for(const walker of walkers){
     let state:{distance:number;wasWet:boolean};
-    if(walker.key){seen.add(walker.key);let entry=this.wadePeds.get(walker.key);if(!entry){entry={distance:0,wasWet:false};this.wadePeds.set(walker.key,entry);}state=entry;}
-    else state=this.wadePlayer;
+    if(walker.key){
+     let entry=this.wadePeds.get(walker.key);
+     if(!entry){entry={distance:0,wasWet:false,seen:this.frame};this.wadePeds.set(walker.key,entry);}
+     else entry.seen=this.frame;
+     state=entry;
+    }else state=this.wadePlayer;
     const p=walker.position,level=this.waterLevel(p.x,-p.z),depth=level===undefined?undefined:level-p.y;
     if(waterEntrySplash(state.wasWet,walker.grounded,depth)&&level!==undefined)
      effects.waterSplash([p.x,-p.z,level],'big');
@@ -333,7 +337,7 @@ export class WorldFx implements WeaponFxHost {
     if(wadeStep(state,dt,walker.speed,walker.grounded,depth))
      effects.waterSplash([p.x,-p.z,p.y+.05],'foot');
    }
-   for(const key of [...this.wadePeds.keys()])if(!seen.has(key))this.wadePeds.delete(key);
+   for(const [key,state] of this.wadePeds)if(state.seen!==this.frame)this.wadePeds.delete(key);
   }
   /** Fx_c::Render after the camera is placed; `dayNightBalance` is 1 at night. */
  draw(dayNightBalance:number){this.dayNight=dayNightBalance;this.renderer?.update(this.camera,dayNightBalance);}
