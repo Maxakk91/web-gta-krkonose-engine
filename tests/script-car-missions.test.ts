@@ -1691,3 +1691,47 @@ test('a head-on collision turns away from centre, coasts for its duration and br
  missions.step(.02);
  expect(raw.autopilot).toMatchObject({native:{steerAngle:0,gas:0,brake:.5,handbrake:true}});
 });
+
+test.each(['leader','side','order','freeze','collision wait','dismount'] as const)(
+ 'a change of %s cancels an escort backing away from a wall',change=>{
+  const ai=new ScriptCarMissions(()=>undefined),car=sized(0,0).car;
+  const rear=vi.fn(()=>true);
+  Object.assign(car,{frontBlocked:true,reverseClear:rear});
+  const makeBike=()=>Object.assign(sized(0,-8).car,{modelId:481});
+  let bike=makeBike(),mounted=true;
+  ai.player=()=>({position:{x:0,y:0,z:-8},velocity:{x:0,y:0,z:0},vehicle:mounted?bike:undefined});
+  ai.carMission(car,{mission:29,target:bike,cruise:30,style:3});
+  const gas=(ticks:number)=>{
+   for(let i=0;i<ticks;i++)ai.step(.02);
+   return car.autopilot!.native!.gas;
+  };
+  expect(gas(15)).toBeGreaterThan(0);
+  expect(rear).not.toHaveBeenCalled();
+  expect(gas(5)).toBeLessThan(0);
+  expect(rear).toHaveBeenCalled();
+  if(change==='leader'){bike=makeBike();ai.escortCar(car,bike,'left');}
+  if(change==='side')ai.escortCar(car,bike,'right');
+  if(change==='order')ai.tempAction(car,TEMPACT.wait,.1);
+  if(change==='freeze')car.frozen=true;
+  if(change==='collision wait')car.waitingForCollision=true;
+  if(change==='dismount')mounted=false;
+  rear.mockClear();
+  expect(gas(1)).toBeGreaterThanOrEqual(0);
+  car.frontBlocked=false;car.frozen=false;car.waitingForCollision=false;mounted=true;
+  expect(gas(10)).toBeGreaterThan(0);
+  expect(rear).not.toHaveBeenCalled();
+ });
+
+test('a stationary bicycle formation waits at the wall without probing or reversing',()=>{
+ const ai=new ScriptCarMissions(()=>undefined),car=sized(-4,0).car;
+ const bike=Object.assign(sized(0,0).car,{modelId:481});
+ const rear=vi.fn(()=>true);
+ Object.assign(car,{frontBlocked:true,reverseClear:rear});
+ ai.player=()=>({position:{x:0,y:0,z:0},velocity:{x:0,y:0,z:0},vehicle:bike});
+ ai.carMission(car,{mission:29,target:bike,cruise:30,style:3});
+ for(let i=0;i<250;i++){
+  ai.step(.02);
+  expect(car.autopilot!.native!.gas).toBe(0);
+ }
+ expect(rear).not.toHaveBeenCalled();
+});

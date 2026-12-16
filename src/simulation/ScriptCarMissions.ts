@@ -1,3 +1,4 @@
+import {BicycleEscort} from './BicycleEscort';
 import {BMX_MODELS} from '../vehicle/nativeVehicleAppearance';
 import {Quaternion,Vector3} from 'three';
 import type {NavigationNode,PathArea} from '../assets/pathNodes';
@@ -25,6 +26,8 @@ export interface ScriptDrivable extends ScriptVehicleBody {
  readonly partOfConvoy?:boolean;readonly forcedRandomRouteSeed?:number;
  readonly isBike?:boolean;readonly steerAngle?:number;
  hasBodyContact(other:ScriptVehicleBody):boolean;
+ readonly frontBlocked?:boolean;
+ reverseClear?(distance:number):boolean;
  playCarHorn?():void;
  readonly horn?:{counter:number};
  siren?:boolean;
@@ -113,52 +116,6 @@ export function escortStation(side:EscortSide,target:{position:{x:number;y:numbe
  const offset=(side==='left'||side==='rear')?-gap:gap;
  return {x:target.position.x+direction.x*offset+target.moveSpeed.x,y:target.position.y+direction.y*offset+target.moveSpeed.y};
 }
-/** A car joining from a side street can reach its station by driving directly
- * through the rider. Predict the crossing in the bicycle's direction of travel,
- * while there is still room for the car to yield outside the rider's path.
- * Velocities on the physics bodies are metres per second. */
-function crossingRider(car:FollowPathCar,at:{x:number;y:number;z:number},v:{x:number;z:number},
- bicycle:{x:number;y:number},own:{x:number;y:number}){
- const speed=Math.hypot(v.x,v.z);
- if(speed<3)return false;
- const fx=v.x/speed,fy=-v.z/speed;
- const dx=car.position.x-at.x,dy=car.position.y+at.z;
- const along=dx*fx+dy*fy,across=dy*fx-dx*fy;
- const vx=car.moveSpeed.x*50,vy=car.moveSpeed.y*50;
- const lateral=vy*fx-vx*fy;
- if(along<=0||across*lateral>=0||Math.abs(lateral)<3)return false;
- const sin=Math.abs(car.forward.y*fx-car.forward.x*fy);
- if(sin<.5)return false;
- const cos=Math.abs(car.forward.x*fx+car.forward.y*fy);
- const side=bicycle.x+own.x*cos+own.y*sin;
- const longitudinal=bicycle.y+own.y*cos+own.x*sin;
- // Once the nose is across the path, stopping here would barricade the lane.
- const enter=(Math.abs(across)-side)/Math.abs(lateral);
- if(enter<=0||enter>1.25)return false;
- const closing=speed-(vx*fx+vy*fy);
- if(closing<=0)return false;
- const leave=(Math.abs(across)+side)/Math.abs(lateral);
- return along-closing*enter>=-longitudinal&&along-closing*leave<=longitudinal;
-}
-/** A rider entering the escort's lane can still be pedalling. Check
- * relative motion along the car's heading before it closes the gap. */
-function catchingRider(car:FollowPathCar,dx:number,dy:number,velocity:{x:number;z:number},
- bicycle:{x:number;y:number},own:{x:number;y:number}){
- const {x:fx,y:fy}=car.forward;
- const ahead=-dx*fx-dy*fy;
- if(ahead<=own.y)return false;
- const vx=car.moveSpeed.x*50-velocity.x,vy=car.moveSpeed.y*50+velocity.z;
- const closing=vx*fx+vy*fy;
- if(closing<=0)return false;
- const side=dx*fy-dy*fx,inward=vy*fx-vx*fy;
- if(side*inward<=0||Math.abs(inward)<1)return false;
- // Allow for the length of the bike as it turns broadside to the car.
- const radius=own.x+bicycle.y;
- const enter=Math.max(0,(Math.abs(side)-radius)/Math.abs(inward));
- const leave=(Math.abs(side)+radius)/Math.abs(inward);
- const nose=(ahead-own.y-bicycle.y)/closing;
- return enter<=1.25&&nose<=Math.min(leave,1.25)&&ahead-closing*enter>0;
-}
 interface PursuitVehicle extends ScriptVehicleBody {
  readonly modelId?:number;readonly gasPedal?:number;
  readonly pedalPressures?:{accelerate:number;reverse:number};readonly brake?:boolean;
@@ -205,8 +162,7 @@ export const DRIVINGSTYLE={stopForCars:0,slowDownForCars:1,avoidCars:2,ploughThr
 export const CREATED_CRUISE_SPEED=13;
 
 interface Mission{
- blockedRider?:{since:number;last:number;release?:number;direction?:1|-1;swerve?:number};
- riderBrakedAt?:number;
+ bicycleEscort?:BicycleEscort;
  kind:ScriptCarMissionKind;
  /** m_vecDestinationCoors, renderer space. */
  goal:{x:number;y:number;z:number};
@@ -343,7 +299,7 @@ export class ScriptCarMissions{
  escortCar(car:ScriptDrivable,leader:ScriptDrivable|undefined,side:EscortSide){
   const m=this.missions.get(car)??this.idle(car);
   m.occupantResponse=undefined;
-  if(m.target!==leader||m.escort!==side){m.blockedRider=undefined;m.riderBrakedAt=undefined;}
+  if(m.target!==leader||m.escort!==side){m.bicycleEscort=undefined;}
   m.kind='escort';m.target=leader??null;m.escort=side;
   this.activate(car,m);
  }
@@ -681,93 +637,26 @@ export class ScriptCarMissions{
     const q=new Quaternion(r.x,r.y,r.z,r.w),forward=toNative(new Vector3(0,0,-1).applyQuaternion(q));
     const right=toNative(new Vector3(1,0,0).applyQuaternion(q)),moveSpeed={x:v.x/50,y:-v.z/50,z:v.y/50};
     const b=target.nativeBody.boundsMax,o=car.nativeBody.boundsMax;
-    if(!m.temp&&(m.escort==='left'||m.escort==='right')&&BMX_MODELS.has(target.modelId??-1)
-     &&Math.abs(state.position.z-p.y)<2){
-     // A parallel escort can overrun its station as the rider brakes into
-     // a turn. Respond to brake input while the vehicles are still abreast.
-     const dx=state.position.x-p.x,dy=state.position.y+p.z;
-     const offset=dx*right.x+dy*right.y;
-     const longitudinal=Math.abs(dx*forward.x+dy*forward.y),lateral=Math.abs(offset);
-     const alongside=longitudinal<o.y+b.y&&lateral<o.x+b.x+4;
-     const matching=state.forward.x*forward.x+state.forward.y*forward.y>.8;
-     const braking=target.brake||(target.pedalPressures?.reverse??0)>.5;
-     const closing=(state.moveSpeed.x-moveSpeed.x)*forward.x+(state.moveSpeed.y-moveSpeed.y)*forward.y;
-     const moving=Math.hypot(v.x,v.z)>3;
-     const catching=moving&&catchingRider(state,dx,dy,v,b,o);
-     if(catching||(alongside&&matching&&moving&&braking&&closing>-.04))m.riderBrakedAt=this.seconds;
-     // A slow rider can still turn across the bonnet after releasing the
-     // brake. Measure clearance in the car's lane as the bicycle rotates.
-     if(m.riderBrakedAt!==undefined){
-      const along=Math.abs(dx*state.forward.x+dy*state.forward.y);
-      // Lateral separation grows as soon as the car turns away. The rider
-      // must also face along the lane before the car resumes early.
-      if((matching&&along>=o.y+b.y+1)||this.seconds-m.riderBrakedAt>=1)m.riderBrakedAt=undefined;
-     }
-     const turning=m.riderBrakedAt!==undefined;
-     if(turning||catching||crossingRider(state,p,v,b,o)){
-      m.blockedRider=undefined;
-      return {...COAST,brake:1};
-     }
-     // At its station the escort coasts with straight wheels. If it is
-     // still drifting across the lane at that point it can pin a bicycle
-     // alongside it. Correct the heading before the near corner closes in.
-     if(alongside&&matching&&moving&&lateral>b.x){
-      const side=Math.sign(offset);
-      const inward=-side*((state.moveSpeed.x-moveSpeed.x)*right.x+(state.moveSpeed.y-moveSpeed.y)*right.y)*50;
-      const angle=-side*(state.forward.x*right.x+state.forward.y*right.y);
-      const clearance=lateral-b.x-o.x-o.y*Math.abs(angle);
-      if(inward>0&&clearance<.4+inward*.45){
-       return {...COAST,swerve:-side*Math.min(.45,Math.max(0,angle+.12))};
-      }
-     }
+    const bicycle=!m.temp&&BMX_MODELS.has(target.modelId??-1);
+    if(!bicycle)m.bicycleEscort=undefined;
+    const escort=bicycle?(m.bicycleEscort??=new BicycleEscort()):undefined;
+    const side=m.escort??'rear';
+    const rider=escort&&{bike:target,pedals:target.pedalPressures,position:p,velocity:v,moveSpeed,forward,right,bounds:b};
+    if(escort&&rider){
+     const avoid=escort.avoid(state,o,rider,side,this.seconds);
+     if(avoid)return avoid;
     }
-    const station=escortStation(m.escort??'rear',{position:{x:p.x,y:-p.z},right,forward,moveSpeed,halfWidth:b.x,halfLength:b.y},{halfWidth:o.x,halfLength:o.y});
+    const station=escortStation(side,{position:{x:p.x,y:-p.z},right,forward,moveSpeed,halfWidth:b.x,halfLength:b.y},{halfWidth:o.x,halfLength:o.y});
     const pedals=steerInEscort(state,station,forward,moveSpeed,weave);
-    return this.clearBlockedRider(car,m,state,pedals);
+    if(!escort||!rider)return pedals;
+    if(m.cruise<=0||this.player?.().vehicle!==target||car.frozen||car.waitingForCollision){
+     escort.resetRecovery();
+     return pedals;
+    }
+    return escort.recover(car,state,rider,side,this.seconds,pedals);
    }
   }
   return undefined;
- }
- /** Browser physics can leave the escort holding its brake across a bicycle indefinitely.
-  * Escorted vehicles normally wait in formation and are exempt from general jam recovery.
-  * Only move away from a rider actively pedalling against a stopped car. */
- private clearBlockedRider(car:ScriptDrivable,m:Mission,state:FollowPathCar,pedals:Pedals):Pedals{
-  const bike=this.player?.().vehicle,now=this.seconds;
-  if(!bike||bike!==m.target||!BMX_MODELS.has(bike.modelId??-1)||m.temp||m.cruise<=0){
-   m.blockedRider=undefined;return pedals;
-  }
-  const position=bike.car.body.translation();
-  const ahead=(position.x-state.position.x)*state.forward.x+(-position.z-state.position.y)*state.forward.y;
-  const away=ahead>0?-1:1;
-  const block=m.blockedRider;
-  if(block?.release!==undefined&&now-block.release<(block.swerve?1.1:.85)&&block.direction===away){
-   // Let the rear bumper clear the front wheel before turning. A straight
-   // departure followed by a stop leaves the same obstacle a few metres on.
-   return {...COAST,accel:away*.65,swerve:now-block.release>.15?block.swerve??0:0};
-  }
-  if(moveSpeedMagnitude(bike)>.025||moveSpeedMagnitude(car)>.012){
-   m.blockedRider=undefined;return pedals;
-  }
-  // Rear-wheel torque can be zero under load or during a rider animation.
-  // Read the player's forward request before the drivetrain changes it. Let
-  // a brief contact gap or a pedal tap interrupt the wait without resetting it.
-  const pressure=bike.pedalPressures;
-  const pedalling=!bike.brake&&!(pressure?.reverse)&&((pressure?.accelerate??0)>0||(bike.gasPedal??0)>0);
-  if(!pedalling||pedals.brake<=0||!car.hasBodyContact(bike)){
-   if(block&&now-block.last>.25)m.blockedRider=undefined;
-   return pedals;
-  }
-  if(!block||block.release!==undefined||now-block.last>.25){
-   m.blockedRider={since:now,last:now};return pedals;
-  }
-  block.last=now;
-  if(now-block.since<1)return pedals;
-  block.release=now;block.direction=away;
-  if(away>0&&(m.escort==='left'||m.escort==='right')){
-   const f=this.forward3(bike),alignment=f.x*state.forward.x+f.y*state.forward.y;
-   if(alignment>.8)block.swerve=m.escort==='left'?.48:-.48;
-  }
-  return {...COAST,accel:away*.65};
  }
  private forward3(car:ScriptVehicleBody){const q=car.car.body.rotation();return toNative(new Vector3(0,0,-1).applyQuaternion(new Quaternion(q.x,q.y,q.z,q.w)));}
  private forward(car:ScriptDrivable){const f=this.forward3(car),l=Math.hypot(f.x,f.y)||1;return {x:f.x/l,y:f.y/l};}
@@ -829,7 +718,7 @@ export class ScriptCarMissions{
    const p=car.car.body.translation();
    const assigned=this.updateCoordinateTask(car,current,p);
    const m=this.switchTargetMission(car,assigned,p,pedTarget)??assigned;
-   if(m.kind!=='escort'||m.temp){m.blockedRider=undefined;m.riderBrakedAt=undefined;}
+   if(m.kind!=='escort'||m.temp){m.bicycleEscort=undefined;}
    if(m.kind==='cruise'||m.speedMult!==undefined&&m.speedMult!==1){
     m.speedMult=stepRoadSpeedMultiplier(m.speedMult??1,m.kind==='cruise'?m.speedCode??0:undefined,dt);
    }

@@ -1854,12 +1854,12 @@ export class WorldCar {
   * Fixed contacts use ApplyCollisionAlt. Ordinary car pairs share a point and use ApplyCollision.
   * Other dynamic bodies retain solver impulses unless the prop pass supplied a replacement. */
  private collisions(overrides:ReadonlyMap<number,VehicleContactImpact|null>|undefined){
-  this.stepBodyContacts.clear();
+  this.stepBodyContacts.clear();this.frontBlocked=false;
   const body=this.car.body;if(!body.isEnabled()){this.entitiesCollided=0;return;}
   const touched=this.touchedScratch;touched.clear();
   // Rapier retains the last solved impulse on sleeping bodies.
   const pre=this.stepVelocity,preTurn=this.stepTurn,record=!!pre&&!this.wrecked&&!body.isSleeping();
-  let fixedFrame:{motion:Parameters<typeof fixedCarImpactIntensity>[0];center:V3}|undefined;
+  let fixedFrame:{rotation:RAPIER.Rotation;forward?:V3;motion:Parameters<typeof fixedCarImpactIntensity>[0];center:V3}|undefined;
   let strongest:VehicleContactImpact|undefined;
   // A prop the props pass removed has left the world with its contacts.
   for(const [collider,other] of this.stepPairs){if((other as {removed?:boolean}).removed)continue;
@@ -1879,7 +1879,13 @@ export class WorldCar {
       const f=Math.fround,q=body.rotation(),up=1-2*(q.x*q.x+q.z*q.z);
       const velocity=(v:V3):Vec=>[f(v.x/50),f(-v.z/50),f(v.y/50)];
       const slowLimit=up<-.3&&!this.drowning?f(f(f(this.sim.world.timestep*50)*f(.008))*f(1.4)):0;
-      fixedFrame={motion:{mass:this.mass,turnMass:this.turnMass,linear:velocity(pre),angular:velocity(preTurn),slowLimit},center:body.worldCom()};
+      fixedFrame={rotation:q,motion:{mass:this.mass,turnMass:this.turnMass,linear:velocity(pre),angular:velocity(preTurn),slowLimit},center:body.worldCom()};
+     }
+     // Only solid, upright surfaces opposing forward travel qualify. A
+     // wheel touching the road or a parked car cannot trigger this.
+     if(this.autopilot&&!this.frontBlocked&&Math.abs(normal.y)<.5){
+      const f=fixedFrame.forward??=rotate(fixedFrame.rotation,{x:0,y:0,z:-1});
+      this.frontBlocked=f.x*normal.x+f.z*normal.z<-.65;
      }
      const {motion,center}=fixedFrame,rotation=collider.rotation(),translation=collider.translation(),axis=native(normal);
      for(let i=0;i<count;i++){
@@ -1937,6 +1943,14 @@ export class WorldCar {
  }
  private touchedScratch=new Set<number>();
  private stepBodyContacts=new Set<number>();
+ frontBlocked=false;
+ /** Check the space directly behind the rear bumper, above the road. */
+ reverseClear(distance:number){
+  const body=this.car.body,q=body.rotation(),b=this.nativeBody;
+  const center=rotate(q,{x:0,y:.15,z:-b.boundsMin.y+distance/2}).add(body.translation());
+  const box=new RAPIER.Cuboid(this.boundsMaxX+.25,.45,distance/2);
+  return !this.sim.world.intersectionWithShape(center,q,box,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,body);
+ }
  /** The last physics step recorded a chassis contact, independent of which impact caused damage. */
  hasBodyContact(other:{car:{body:RAPIER.RigidBody}}){return this.stepBodyContacts.has(other.car.body.handle);}
  /** The car's collider pairs in contact this step, read once (World.contactPairsWith) for the props and the collisions:

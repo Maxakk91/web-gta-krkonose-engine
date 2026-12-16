@@ -260,7 +260,7 @@ function observe(keepDamage = false) {
         cruise: ai?.cruise,
         temp: ai?.temp?.action,
         leader: ai?.target === b,
-        block: ai?.blockedRider,
+        block: ai?.bicycleEscort?.blockedRider,
         gas: c.gasPedal,
         brake: c.brakePedal,
         steer: c.steerAngle,
