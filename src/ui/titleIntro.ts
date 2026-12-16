@@ -22,12 +22,17 @@ export function showTitleIntro(urls: URL[], settings: AudioSettings, done: () =>
     movie.playsInline = true;
     movie.muted = settings.muted || settings.master === 0;
     movie.volume = settings.master;
-    const timeout = setTimeout(() => dialog.close(), 10000);
-    movie.onplaying = () => clearTimeout(timeout);
     const advance = () => { if (movie.isConnected) dialog.close(); };
+    // A stalled stream can stop advancing after 'playing' without an error.
+    // Check progress infrequently so a long, healthy movie can finish.
+    let lastTime = 0;
+    const progress = setInterval(() => {
+      if (movie.currentTime === lastTime) advance();
+      else lastTime = movie.currentTime;
+    }, 10000);
     movie.onerror = movie.onended = movie.onclick = skip.onclick = advance;
     dialog.onclose = () => {
-      clearTimeout(timeout);
+      clearInterval(progress);
       movie.remove();
       movie.pause();
       movie.removeAttribute('src');

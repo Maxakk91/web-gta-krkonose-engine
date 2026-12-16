@@ -85,3 +85,29 @@ test('skipping the optional logo advances to the titles and a broken movie relea
  await expect(page.locator('body')).toHaveAttribute('data-finished','yes');
  await expect(page.locator('.title-intro')).toHaveCount(0);
 });
+
+test('a movie can play past the startup deadline but a later stall releases the menu',async({page})=>{
+ await page.clock.install();
+ await page.goto('/models.html');
+ let release!:()=>void;
+ const hold=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/GTAtitles.mp4',async route=>{await hold;await route.abort();});
+ try{
+  await page.evaluate(async()=>{
+   const path='/src/ui/titleIntro.ts';
+   const {showTitleIntro}=await import(path);
+   // Simulate successful playback followed by a network stall, without a movie file.
+   HTMLMediaElement.prototype.play=async function(){this.dispatchEvent(new Event('playing'));};
+   showTitleIntro([new URL('GTAtitles.mp4',location.href)],{master:.5,muted:true},()=>{
+    document.body.dataset.finished='yes';
+   });
+   const movie=document.querySelector('video')!;
+   Object.defineProperty(movie,'currentTime',{value:9});
+  });
+  await page.clock.fastForward(10000);
+  await expect(page.getByRole('dialog',{name:'Opening movie'})).toBeVisible();
+  await page.clock.fastForward(10000);
+  await expect(page.locator('body')).toHaveAttribute('data-finished','yes',{timeout:1500});
+  await expect(page.locator('.title-intro')).toHaveCount(0);
+ }finally{release();}
+});
