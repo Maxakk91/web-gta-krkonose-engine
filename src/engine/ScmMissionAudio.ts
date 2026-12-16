@@ -1,3 +1,5 @@
+import {SCRIPT_SLOT_FIRST,SCRIPT_SLOT_USE_CUSTOM} from '../audio/scriptAudioEvents';
+export {SCRIPT_BANK_SAMPLE_FIRST,SCRIPT_BANK_NULL,SCRIPT_BANKS_LOOKUP,scriptBankOfSample} from '../audio/scriptAudioEvents';
 import {requireAsset} from '../assets/binary';
 /* CAEScriptAudioEntity, gta-reversed 7beed6d, Audio/Entities/AEScriptAudioEntity.cpp.
  * The script loads, plays and clears a one-based slot. Browser voices report
@@ -34,13 +36,6 @@ export function speechLengthMs(subtitle:string){
  const spoken=subtitle.replace(/~[a-zA-Z0-9]~/g,'').trim().length;
  return spoken?Math.max(SHORTEST_LINE_MS,LEAD_MS+spoken*MS_PER_CHARACTER):DEFAULT_SAMPLE_MS;
 }
-/** CAEAudioUtility::GetBankAndSoundFromScriptSlotAudioEvent's whole-bank samples: AE_SCRIPT_BANK_FIRST (1800) to 1829
- * name a SCRIPT bank through gScriptBanksLookup (gta-reversed's; the iOS executable's at 0x10062a64c is the same), which
- * PreloadMissionAudio loads whole for ProcessMissionAudioEvent's mission-bank sounds. SND_BANK_SCRIPT_NULL is 291. */
-export const SCRIPT_BANK_SAMPLE_FIRST=1800,SCRIPT_BANK_NULL=291;
-export const SCRIPT_BANKS_LOOKUP:readonly number[]=[352,310,296,291,242,291,222,209,291,167,163,160,265,304,158,291,291,292,171,198,226,293,319,345,351,266,183,153,298,339];
-/** The bank a whole-bank sample names, or undefined for any other sample. */
-export function scriptBankOfSample(sample:number){return sample>=SCRIPT_BANK_SAMPLE_FIRST&&sample<SCRIPT_BANK_SAMPLE_FIRST+SCRIPT_BANKS_LOOKUP.length?SCRIPT_BANKS_LOOKUP[sample-SCRIPT_BANK_SAMPLE_FIRST]:undefined;}
 /** The one-based slot a command's operand names, or undefined for none. Every iOS handler hands the engine the
  * operand less one as a byte (CLEAR_MISSION_AUDIO 0x1001e0b48 and its neighbours), and CAEScriptAudioEntity's slot
  * calls skip anything past the fourth (`cmp #3; b.hi`): loading, playing and clearing do nothing, and the loading
@@ -115,7 +110,7 @@ export class ScmMissionAudio {
  interruptBackgroundSpeech(clear?:(scriptSlot:number)=>void){
   for(let i=0;i<2;i++){
    const slot=this.slots[i];
-   if(!slot.background||slot.audioEvent<2000||slot.finished)continue;
+   if(!slot.background||slot.audioEvent<SCRIPT_SLOT_FIRST||slot.audioEvent===SCRIPT_SLOT_USE_CUSTOM||slot.finished)continue;
    this.clear(i+1);clear?.(i+1);
   }
  }
@@ -134,10 +129,10 @@ export class ScmMissionAudio {
  /** The lengths of the samples played last frame, from what a host can tell of them now: the decoded line's when it
   * has one, else its subtitle's, which the script prints beside the PLAY in either order (INTRO1 prints three of its
   * four after it): the brief the whole frame left up is the one that belongs to it. */
- settleLengths(lengthOf:(audioEvent:number)=>number|undefined){
-  for(const slot of this.slots){
+ settleLengths(lengthOf:(audioEvent:number,scriptSlot:number)=>number|undefined){
+  for(const [index,slot] of this.slots.entries()){
    if(!slot.sizing)continue;slot.sizing=false;
-   const ms=lengthOf(slot.audioEvent);
+   const ms=lengthOf(slot.audioEvent,index+1);
    if(ms!==undefined&&slot.playing){requireAsset(Number.isFinite(ms)&&ms>=0,'Invalid mission audio length.');slot.remainingMs=ms;}
   }
  }

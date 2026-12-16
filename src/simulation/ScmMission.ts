@@ -330,7 +330,7 @@ export interface ScmMissionWorld {
  beatTracks?:BeatTrackStream;
  /** CAudioEngine round those tracks: the radio and the ambience give way to them, and the radio comes back. */
  trackAudio?:TrackAudio;
- scriptSpeech?:{load(sample:number,scriptSlot?:number,signal?:AbortSignal):Promise<boolean>;play(scriptSlot:number,sample:number):MissionVoice|void;stop(scriptSlot:number):void;lengthMs(sample:number):number|undefined};
+ scriptSpeech?:{load(sample:number,scriptSlot?:number,signal?:AbortSignal):Promise<boolean>;play(scriptSlot:number,sample:number):MissionVoice|void;stop(scriptSlot:number):void;lengthMs(sample:number,scriptSlot?:number):number|undefined};
  /** A whole SCRIPT bank into mission audio slot `index` (zero-based), and the slot letting it go. */
  loadMissionBank?(index:number,bank:number,signal?:AbortSignal):Promise<boolean>;clearMissionBank?(index:number):void;
  /** CModelInfo::GetModelInfo by name: the model index, or -1. */
@@ -3332,7 +3332,7 @@ export class ScmMission {
     if(voice)audio.follow(slot,voice);
    },
    clearMissionAudio:slot=>{this.world.scriptSpeech?.stop(slot);this.world.clearMissionBank?.(slot-1);},
-   missionAudioLengthMs:(sample,subtitle)=>this.world.scriptSpeech?.lengthMs(sample)??(subtitle?speechLengthMs(gxtText(subtitle,'')):undefined),
+   missionAudioLengthMs:(sample,subtitle,slot)=>this.world.scriptSpeech?.lengthMs(sample,slot)??(subtitle?speechLengthMs(gxtText(subtitle,'')):undefined),
    // PRINT checks the raw ~z~ prefix, before the HUD strips formatting.
    resolveText:key=>gxtText(key,''),
    loadMissionText:name=>{this.missionText=name;this.world.loadMissionText(name);},
@@ -3693,7 +3693,7 @@ export class ScmMission {
     loaded:()=>game.missionAudio.hasLoaded(1),
     play:()=>{
      const audio=game.missionAudio,sample=audio.slots[0].audioEvent,subtitle=game.messages.briefs[0]?.key;
-     if(audio.play(1,this.adapterRef.missionAudioLengthMs?.(sample,subtitle)))this.adapterRef.playMissionAudio?.(1);
+     if(audio.play(1,this.adapterRef.missionAudioLengthMs?.(sample,subtitle,1)))this.adapterRef.playMissionAudio?.(1);
     },
     finished:()=>game.missionAudio.hasFinished(1),
    },

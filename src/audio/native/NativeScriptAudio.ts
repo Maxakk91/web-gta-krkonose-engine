@@ -4,7 +4,7 @@ import type {NativeBankLoader} from './NativeBankLoader';
 import {randomInt,type AudioRandom} from './nativeAudioUtility';
 import {NativeDoorAudio} from './NativeDoorAudio';
 import {AE_WEAPON,NativeExplosionAudio} from './NativeWeaponAudio';
-import {SCRIPT_BANK_FIRST,SCRIPT_SLOT_FIRST,SOUNDS_PER_BANK} from '../ScriptSpeech';
+import {SCRIPT_SLOT_USE_CUSTOM,scriptSpeechSound} from '../scriptAudioEvents';
 /* CAEScriptAudioEntity::ProcessMissionAudioEvent (0x4ECCF0), which REPORT_MISSION_AUDIO_EVENT_AT_* hands a script's
  * sound to. gta-reversed leaves it a call into the exe; its commented decompilation has the right handlers but case
  * labels it says need fixing (they are script-slot names, 7000 and up, not the 1000 to 1190 the scripts report). The
@@ -289,9 +289,9 @@ export class NativeScriptAudio implements NativeAudioEntity {
   * bank slot); else the line asked into bank slot 26 plus the slot, and the link reset to follow nothing, nowhere.
   * (The whole banks of samples 1800 to 1829 are loadMissionBank's.) */
  preloadMissionAudio(index:number,sample:number){
-  const link=this.missionLinks[index];if(!link||sample<SCRIPT_SLOT_FIRST)return;
+  const link=this.missionLinks[index],where=scriptSpeechSound(sample,index);if(!link||!where)return;
   if(index>=2?this.manager.areSoundsPlayingInBankSlot(MISSION_BANK_SLOT_FIRST+index):link.sound)return;
-  link.bank=SCRIPT_BANK_FIRST+Math.floor((sample-SCRIPT_SLOT_FIRST)/SOUNDS_PER_BANK);link.soundId=(sample-SCRIPT_SLOT_FIRST)%SOUNDS_PER_BANK;
+  link.bank=where.bank;link.soundId=where.sound;
   this.bank.loadSound(link.bank,link.soundId,MISSION_BANK_SLOT_FIRST+index);
   link.event=sample;link.physical=undefined;link.position={...NOWHERE};
  }
@@ -312,7 +312,7 @@ export class NativeScriptAudio implements NativeAudioEntity {
   const link=this.missionLinks[index];if(!link||link.bank<0||link.soundId<0)return false;
   const slot=MISSION_BANK_SLOT_FIRST+index;if(!this.bank.isSoundLoaded(link.bank,link.soundId,slot))return false;
   let volume=-100,speech=false;
-  if(link.event!==0xffff){volume=this.defaultVolume(link.event);if(index<=1){speech=true;if(volume===-128)volume=6;}}
+  if(link.event!==SCRIPT_SLOT_USE_CUSTOM){volume=this.defaultVolume(link.event);if(index<=1){speech=true;if(volume===-128)volume=6;}}
   let position:NativeVec,frontEnd=false;const p=link.position;
   if(link.physical)position=link.physical.position()??{x:0,y:0,z:0};
   else if(p.x===NOWHERE.x&&p.y===NOWHERE.y&&p.z===NOWHERE.z||p.x===0&&p.y===0&&p.z===0){frontEnd=true;position={x:0,y:1,z:0};}

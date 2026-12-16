@@ -1,20 +1,11 @@
+import {SCRIPT_BANK_FIRST,SOUNDS_PER_BANK,scriptSpeechSound} from './scriptAudioEvents';
+export {SCRIPT_SLOT_FIRST,SCRIPT_BANK_FIRST,SOUNDS_PER_BANK,scriptSpeechSound} from './scriptAudioEvents';
 import { stallGuard, watchDownload } from '../assets/downloadStall';
 import { decodeAudioWithDeadline } from './decodeAudioWithDeadline';
 
 /* Mission dialogue: the SCRIPT sound pack's banks, packaged from the iOS port's SCRIPT.osw by
  * scripts/content/package-script-speech.mjs into public/play/audio/script/. A bank file is a u16 sound count, then per
  * sound a u32 offset from the file's start and a u32 size, then the MP3s. */
-/** AE_SCRIPT_SLOT_FIRST, the first sample a mission-audio slot plays one sound of (eAudioEvents.h). */
-export const SCRIPT_SLOT_FIRST=2000;
-/** SND_BANK_SCRIPT_FIRST (eSoundBank.h), and the sounds each script bank's samples are numbered in. */
-export const SCRIPT_BANK_FIRST=147,SOUNDS_PER_BANK=200;
-/** CAEAudioUtility::GetBankAndSoundFromScriptSlotAudioEvent (0x4D9CC0) for a sample that names one sound. The
- * samples below 2000 name a whole bank (the casino games' and the like), which no slot plays as one line. */
-export function scriptSpeechSound(sample:number){
- if(!Number.isInteger(sample)||sample<SCRIPT_SLOT_FIRST||sample===0xffff)return undefined;
- const n=sample-SCRIPT_SLOT_FIRST;
- return {bank:SCRIPT_BANK_FIRST+Math.floor(n/SOUNDS_PER_BANK),sound:n%SOUNDS_PER_BANK};
-}
 /** One sound's MP3 out of a packaged bank, or nothing for a sound the bank does not have. */
 export function scriptSpeechMp3(bank:Uint8Array,sound:number){
  const view=new DataView(bank.buffer,bank.byteOffset,bank.byteLength);
@@ -107,5 +98,5 @@ export class ScriptSpeech {
   return pending;
  }
  /** The decoded line, once load has resolved. */
- line(sample:number){const where=scriptSpeechSound(sample);return where&&this.decoded.get(where.bank*SOUNDS_PER_BANK+where.sound);}
+ line(sample:number,index?:number){const where=scriptSpeechSound(sample,index);return where&&this.decoded.get(where.bank*SOUNDS_PER_BANK+where.sound);}
 }

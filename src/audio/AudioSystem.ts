@@ -110,7 +110,7 @@ export class AudioSystem {
     finally {signal?.removeEventListener('abort',cancel);}
   }
   /** The loaded line's length, which the script's HAS_MISSION_AUDIO_FINISHED waits out. */
-  speechLengthMs(sample:number){const line=this.speech?.line(sample);return line&&line.duration*1000;}
+  speechLengthMs(sample:number,scriptSlot?:number){const line=this.speech?.line(sample,scriptSlot===undefined?undefined:scriptSlot-1);return line&&line.duration*1000;}
   /** PLAY_MISSION_AUDIO: CAEScriptAudioEntity::PlayLoadedMissionAudio (the iOS executable's) plays the line in its bank
    * slot, at its point or what it follows, at the sample's volume. Without native audio (or the line not in its slot)
    * the line plays at the listener under the effects level, as before. */

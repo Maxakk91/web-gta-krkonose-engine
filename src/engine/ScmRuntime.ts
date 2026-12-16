@@ -230,7 +230,7 @@ export class ScmRuntime {
    // The audio engine's service of the last frame: a sample asked for is in, a playing one may have run out. A
    // line played last frame is first sized from the subtitle that frame left up.
    const world=this.world;
-   if(world?.missionAudioLengthMs)this.game.missionAudio.settleLengths(sample=>world.missionAudioLengthMs!(sample,this.game.missionAudioSubtitle));
+   if(world?.missionAudioLengthMs)this.game.missionAudio.settleLengths((sample,slot)=>world.missionAudioLengthMs!(sample,this.game.missionAudioSubtitle,slot));
    this.game.hiddenSubtitle=undefined;
    this.game.missionAudio.service(delta);
    // The streamer's pass: the animation blocks requested last frame are in.

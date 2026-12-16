@@ -87,7 +87,9 @@ describe('mission dialogue from the SCRIPT pack',()=>{
   expect(scriptSpeechSound(20000)).toEqual({bank:237,sound:0});// AE_SCRIPT_SLOT_INT1_AA, SND_BANK_SCRIPT_INT1
   expect(scriptSpeechSound(20004)).toEqual({bank:237,sound:4});
   expect(scriptSpeechSound(1800)).toBeUndefined();// a whole bank, not one line
-  expect(scriptSpeechSound(0xffff)).toBeUndefined();// AE_SCRIPT_SLOT_USE_CUSTOM
+  expect(scriptSpeechSound(0xffff)).toBeUndefined();// Never play the placeholder as ordinary speech.
+  expect([0,1,2,3].map(index=>scriptSpeechSound(0xffff,index))).toEqual([0,2,0,2].map(sound=>({bank:291,sound})));
+  expect(scriptSpeechSound(0xffff,4)).toBeUndefined();
  });
 
  test('a packaged bank gives each sound its own bytes',()=>{

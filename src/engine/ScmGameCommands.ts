@@ -740,7 +740,7 @@ const handlers:Record<string,ScmCommandHandler>={
  PLAY_MISSION_AUDIO:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0])),g=game(t,i),audio=g.missionAudio;if(slot===undefined)return;
   const sample=audio.slots[slot-1].audioEvent,subtitle=g.missionAudioSubtitle;
-  if(audio.play(slot,t.host?.world?.missionAudioLengthMs?.(sample,subtitle)))t.host?.world?.playMissionAudio?.(slot);
+  if(audio.play(slot,t.host?.world?.missionAudioLengthMs?.(sample,subtitle,slot)))t.host?.world?.playMissionAudio?.(slot);
  },
  HAS_MISSION_AUDIO_FINISHED:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0]));

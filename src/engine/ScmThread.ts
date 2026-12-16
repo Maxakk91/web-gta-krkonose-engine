@@ -241,7 +241,7 @@ export interface ScmWorldCommands extends ScmCarCheckWorld {
  playMissionAudio?(scriptSlot:number):void;
  /** How long the sample runs, in ms. `subtitle` is the key of the brief on screen as it starts, which the
   * dialogue routines print just before they play the line. */
- missionAudioLengthMs?(sampleId:number,subtitle:string|undefined):number|undefined;
+ missionAudioLengthMs?(sampleId:number,subtitle:string|undefined,scriptSlot?:number):number|undefined;
  clearMissionAudio?(scriptSlot:number):void;
  /** CMissionCleanup::Process's part in the world, as a mission script ends: the peds, cars and objects on the mission's
   * cleanup list are let go (CleanUpThisPed, CleanUpThisVehicle, CleanUpThisObject) and the camera put back. */

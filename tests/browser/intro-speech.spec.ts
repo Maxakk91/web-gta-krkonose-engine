@@ -81,3 +81,31 @@ test('a playing voice outlives a short estimate and ends when the audio host sto
  });
  expect(observed).toEqual({playing:{script:true,sound:true},stopped:{script:false,sound:false}});
 });
+
+test('the custom mission event uses one shared bank and plays silently in all four slots',async({page})=>{
+ let requests=0;
+ page.on('request',req=>{if(req.url().endsWith('/script/bank-291.bin'))requests++;});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
+ await endStoryMission(page);
+ await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime;
+  for(let slot=1;slot<=4;slot++){
+   r.game.missionAudio.preload(slot,0xffff);r.world.loadMissionAudio(slot,0xffff);
+  }
+ });
+ await page.waitForFunction(()=>!(window as any).__game.missionForProfiling().runtime.game.missionAudio.anyLoading);
+ const state=await page.evaluate(()=>{
+  const g=(window as any).__game,r=g.missionForProfiling().runtime,m=r.game.missionAudio;
+  const lengths=[1,2,3,4].map(slot=>{
+   const ms=r.world.missionAudioLengthMs(0xffff,undefined,slot);
+   if(m.play(slot,ms))r.world.playMissionAudio(slot);
+   return ms;
+  });
+  return {lengths,links:g.state().audio.native.script.links};
+ });
+ expect(requests).toBe(1);
+ for(const ms of state.lengths)expect(ms).toBeGreaterThan(2000);
+ for(const link of state.links)expect(link).toMatchObject({playing:true,event:65535,volume:-100});
+ await page.waitForFunction(()=>!(window as any).__game.missionForProfiling().runtime.game.missionAudio.anyPlaying);
+});
