@@ -248,15 +248,22 @@ test('the rooftop tag corner releases a placed player before the SWEET1 camera w
    const hit=s.world.getCollider(id).contactShape(c.shape,s.playerBody.translation(),c.rotation(),0);
    if(hit)depth=Math.max(depth,-hit.distance);
   }
-  return {x:p.x,y:-p.z,z:p.y,depth,grounded:s.player.grounded};
+  return {x:p.x,y:-p.z,z:p.y,depth,grounded:s.player.grounded,tick:g.state().tick};
  });
  const frozen=await sample();
  expect(frozen.x).toBeCloseTo(target.x,3);expect(frozen.y).toBeCloseTo(target.y,3);
  expect(frozen.z).toBeCloseTo(target.z,3);expect(frozen.depth).toBeGreaterThan(.25);
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.freezePedPosition(1,false));
  await page.waitForFunction(()=>(window as any).__game.sim.player.grounded);
+ // The first grounded step can still be descending. Check the corner
+ // immediately, then allow one physics step for the feet to settle.
+ const contact=await sample();
+ expect(contact.depth).toBeLessThan(.02);
+ expect(Math.hypot(contact.x-target.x,contact.y-target.y)).toBeLessThan(.6);
+ await page.waitForFunction(tick=>(window as any).__game.state().tick>tick,contact.tick);
  const clear=await sample();
- expect(clear.depth).toBeLessThan(.02);expect(clear.z).toBeCloseTo(27,1);
+ expect(clear.grounded).toBe(true);
+ expect(clear.depth).toBeLessThan(.02);expect(clear.z).toBeCloseTo(27.025,2);
  expect(Math.hypot(clear.x-target.x,clear.y-target.y)).toBeLessThan(.6);
  const loader=await page.evaluate(async()=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
