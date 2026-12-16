@@ -52,3 +52,13 @@ export function bicycleOverPivot(forwardY:number,upY:number,along:number,height:
 export function bicycleWheelieYaw(yaw:number,steerAngle:number,wheelieSteer:number,dt:number){
  return yaw-steerAngle*wheelieSteer*.5*dt*2500;
 }
+
+/** Angular velocity about world up includes part of a banked bicycle's
+ * roll correction whenever the nose points up or down. Differentiate the
+ * horizontal heading of the forward vector (dF = angular × F) instead.
+ * Fade out the ill-defined heading as the bike goes vertical, limiting
+ * amplification of off-axis impacts to twice their angular speed. */
+export function bicycleHeadingRate(forward:Vec3,angular:Vec3){
+ const {x,y,z}=forward,horizontal=x*x+z*z;
+ return (angular.y*horizontal-y*(x*angular.x+z*angular.z))/Math.max(.25,horizontal);
+}

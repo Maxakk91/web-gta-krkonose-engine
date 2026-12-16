@@ -16,7 +16,7 @@ import {nativeSuspensionCompression,nativeSuspensionLine} from './nativeSuspensi
 import {nativeSuspensionRestHeight} from './nativeSuspensionRestPose';
 import {stepNativeBikeContactTimers,stepNativeBikeSuspension,type BikeSuspensionContact,type BikeSuspensionLines} from './nativeBikeSuspension';
 import {motorcycleWheelBasis,motorcycleWheelSpeed,stepMotorcycleTyre,type MotorcycleMotion,type MotorcycleTyreState} from './nativeMotorcycleTires';
-import {bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
+import {bicycleHeadingRate,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,bicycleMassShift,bicycleLeanImpulse,bicycleBalanceImpulse} from './nativeBicycleBalance';
 import {dampMotorcycleTurn} from './nativeMotorcycleTurnDamping';
 import {nativeWetGripByte,nativeWetMultiplier} from './nativeSurfaceGrip';
 import {nativeVehicleSuspension} from './nativeVehicleSuspension';
@@ -656,7 +656,7 @@ export class WorldBike extends DrivableVehicle {
    // CPhysical applies drag after gravity in native 50 Hz units.
    const w=this.body.angvel(),air=nativeAirResistance({x:v.x/50,y:-v.z/50,z:verticalSpeed/50},
     {x:w.x/50,y:-w.z/50,z:w.y/50},dt*50,airCoefficient,cullAirResistance.multiplier);
-   v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=air.angular;
+   v.x=air.linear.x*50;v.z=-air.linear.y*50;v.y=verticalSpeed=air.linear.z*50;airTurn=browserBikeSpeed(air.angular);
   }
   const forward=rotate(q,{x:0,y:0,z:-1});
   // CBmx runs CBike's steering before applying pedal forces. Keep the front
@@ -801,10 +801,11 @@ export class WorldBike extends DrivableVehicle {
    wheelAngle*=1+(this.assets.bike.speedSteer-1)*Math.min(1,Math.abs(speed)/15);
   }
   const steerAngle=-wheelAngle;
-  let yaw=tyres?(airTurn?airTurn.z*50:this.body.angvel().y)
+  const freeTurn=motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5);
+  let yaw=tyres?bicycleHeadingRate(forward,airTurn??this.body.angvel())
+   :freeTurn?(airTurn??this.body.angvel()).y
    :Math.max(-2.5,Math.min(2.5,speed*Math.tan(steerAngle)/KINEMATIC_WHEELBASE));
-  if(motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5)){
-   yaw=airTurn?airTurn.z*50:this.body.angvel().y;
+  if(freeTurn){
    // A ridden CBmx can keep turning with the stick in the air (CBmx::ProcessAI, iOS 0x100458ddc).
    if(bicycle&&this.occupied){
     const x=Math.max(-1,Math.min(1,input.steer)),spin=yaw/50;

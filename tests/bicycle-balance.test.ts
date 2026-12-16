@@ -3,7 +3,7 @@ import {expect,test} from 'vitest';
 import {readHandling} from '../src/assets/handling';
 import {readBikeHandling} from '../src/assets/bikeHandling';
 import {
- bicycleBalanceImpulse,bicycleLeanImpulse,bicycleMassShift,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,
+ bicycleBalanceImpulse,bicycleHeadingRate,bicycleLeanImpulse,bicycleMassShift,bicycleOverPivot,bicycleRoadDirection,bicycleWheelieYaw,
 } from '../src/simulation/nativeBicycleBalance';
 
 const handling=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8'));
@@ -65,4 +65,23 @@ test('rear wheel steering adds a small yaw impulse to the existing turn',()=>{
  expect(bicycleWheelieYaw(.3,.2,bmx.wheelieSteer,.02)).toBeCloseTo(.335);
  expect(bicycleWheelieYaw(.3,-.2,bmx.wheelieSteer,.02)).toBeCloseTo(.265);
  expect(bicycleWheelieYaw(.3,0,bmx.wheelieSteer,.02)).toBe(.3);
+});
+
+test('a pitched frame keeps genuine spin independently of its roll rate',()=>{
+ for(const pitch of [-.95,-.6,0,.55,.95])for(const heading of [0,1,2.9]){
+  const forward={x:Math.cos(pitch)*Math.sin(heading),y:Math.sin(pitch),z:-Math.cos(pitch)*Math.cos(heading)};
+  for(const roll of [-5,0,5])for(const spin of [-3,0,3]){
+   const angular={x:forward.x*roll,y:spin+forward.y*roll,z:forward.z*roll};
+   expect(bicycleHeadingRate(forward,angular)).toBeCloseTo(spin,8);
+  }
+ }
+});
+
+test('a bike balanced on end cannot amplify an impact into unlimited spin',()=>{
+ const impact={x:1,y:0,z:0};
+ for(const x of [0,.0001,.01,.1,.25,.5]){
+  const rate=bicycleHeadingRate({x,y:Math.sqrt(1-x*x),z:0},impact);
+  expect(Math.abs(rate)).toBeLessThanOrEqual(2);
+  if(!x)expect(rate).toBe(0);
+ }
 });
