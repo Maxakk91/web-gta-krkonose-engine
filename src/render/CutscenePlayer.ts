@@ -119,12 +119,27 @@ export class CutscenePlayer {
   return true;
  }
  private async download(file: string, signal: AbortSignal) {
+  const url = new URL(`cuts/${file}`, this.playBase);
   const guard = stallGuard(signal);
   try {
-   const response = await fetch(new URL(`cuts/${file}`, this.playBase), { signal: guard.signal });
-   if (!response.ok) { void response.body?.cancel().catch(() => {}); throw new Error(`Cutscene file ${file}: HTTP ${response.status}.`); }
-   if (!response.body) throw new Error(`Cutscene file ${file} is empty.`);
-   return new Uint8Array(await new Response(watchDownload(response.body, guard)).arrayBuffer());
+   // A failed file lets the script finish this scene immediately. Give a
+   // transient read failure one more GET under the same inactivity guard.
+   for (let attempt = 0; ; attempt++) {
+    guard.signal.throwIfAborted();
+    try {
+     const response = await fetch(url, { signal: guard.signal, cache: attempt ? 'reload' : 'default' });
+     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      if (!attempt && [408, 500, 502, 503, 504].includes(response.status) && !response.headers.has('Retry-After')) continue;
+      throw new Error(`Cutscene file ${file}: HTTP ${response.status}.`);
+     }
+     if (!response.body) throw new Error(`Cutscene file ${file} is empty.`);
+     return new Uint8Array(await new Response(watchDownload(response.body, guard)).arrayBuffer());
+    } catch (error) {
+     // Fetch reports network failures before or during a body read as TypeError.
+     if (attempt || guard.signal.aborted || !(error instanceof TypeError)) throw error;
+    }
+   }
   } catch (error) {
    if (!signal.aborted && guard.signal.aborted) throw new Error(`Cutscene file ${file} download stalled.`, { cause: error });
    throw error;

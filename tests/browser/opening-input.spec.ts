@@ -605,3 +605,26 @@ for(const device of ['keyboard','gamepad'] as const){
     await enter(false);
   });
 }
+
+test('New Game plays the first scene after a transient prologue download failure',async({page})=>{
+  let requests=0;
+  await page.route('**/play/cuts/prolog1.csb',route=>++requests===1
+    ?route.fulfill({status:503,body:'Temporarily unavailable'})
+    :route.continue());
+  await page.goto('/?campaign');
+  for(const name of ['Start Game','New Game','Start new game'])
+    await page.getByRole('button',{name,exact:true}).click({timeout:60000});
+  const first=await page.waitForFunction(()=>{
+    const g=(window as any).__game,scene=g?.cutscene?.(),mission=g?.missionForProfiling?.();
+    if(!mission||!scene)return;
+    if((scene.running&&scene.timeMs>=500)||(mission.playerControl&&g.sim.money===350))
+      return {name:scene.name,cast:scene.cast.length,skipped:mission.runtime.game.cutscene.wasSkipped};
+  },undefined,{timeout:30000});
+  const scene=await first.jsonValue();
+  console.log('First scene',requests,scene);
+  expect(scene).toMatchObject({name:'prolog1',skipped:false});
+  expect(scene?.cast).toBeGreaterThan(0);
+  expect(requests).toBe(2);
+  await page.keyboard.press('Space');
+  await tutorial(page);
+});

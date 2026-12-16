@@ -26,8 +26,35 @@ test('a cutscene requested before its catalog arrives waits and opens the correc
     releaseManifest(manifest());
     await vi.waitFor(() => expect(cutscene.state).toBe('failed'));
     expect(onTrack).toHaveBeenCalledExactlyOnceWith(42);
-    expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual(['/cuts/manifest.json', '/cuts/recovery.csb']);
+    expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual(['/cuts/manifest.json', '/cuts/recovery.csb', '/cuts/recovery.csb']);
     expect(cutscene.error).toContain('HTTP 503');
+  } finally { cutscene.dispose(); }
+});
+
+test('a broken manifest body gets one fresh read without duplicating the scene request', async () => {
+  const broken = new ReadableStream({ start(controller) { controller.error(new TypeError('connection lost')); } });
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(broken)).mockResolvedValueOnce(manifest());
+  vi.stubGlobal('fetch', fetch);
+  const cutscene = player();
+  try {
+    await cutscene.whenReady();
+    expect(cutscene.publishes('recovery')).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1][1]).toMatchObject({ cache: 'reload', signal: fetch.mock.calls[0][1].signal });
+  } finally { cutscene.dispose(); }
+});
+
+test.each([404, 503])('an unavailable file or server backoff (%i) prevents an immediate retry', async status => {
+  const response = new Response(null, { status, headers: status === 503 ? { 'Retry-After': '60' } : undefined });
+  const fetch = vi.fn().mockResolvedValueOnce(manifest()).mockResolvedValue(response);
+  vi.stubGlobal('fetch', fetch);
+  const cutscene = player();
+  try {
+    await cutscene.whenReady();
+    cutscene.begin('recovery');
+    await vi.waitFor(() => expect(cutscene.state).toBe('failed'));
+    expect(cutscene.error).toContain('HTTP ' + status);
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally { cutscene.dispose(); }
 });
 
@@ -57,6 +84,7 @@ test('progress extends the download deadline and replacing a cutscene aborts the
     expect(cutscene.state).toBe('loading');
     await vi.advanceTimersByTimeAsync(1);
     expect(second.signal.aborted).toBe(true);
+    expect(bodies).toHaveLength(2);
     expect(cutscene.state).toBe('failed');
     expect(cutscene.error).toContain('download stalled');
   } finally { cutscene.dispose(); }
