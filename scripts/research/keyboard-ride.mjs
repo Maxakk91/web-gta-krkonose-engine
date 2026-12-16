@@ -5,6 +5,7 @@
 // --touch stages the trip to the house and uses touch for the chase.
 // --touch --full rides from the alley to the house on the original BMX too.
 // --touch --ryder continues on foot through the house to the next mission.
+// --street-scripts records the first script and pedestrian owners in the saved observations.
 // --incidents records bicycle exits, damage to nearby and distant cars and changes to the wanted level.
 // --pass-traffic compares early steering around oncoming and stopped cars with the usual fixed route.
 // --crossings adds a brake check for moving cross traffic to --pass-traffic.
@@ -49,9 +50,13 @@ const dir = 'artifacts/gameplay-audit/' + (mobile ? 'touch-' : 'keys-') + label;
 mkdirSync(dir, { recursive: true });
 writeFileSync(dir + '/trace.jsonl', '');
 if (passTraffic) writeFileSync(dir + '/passes.jsonl', '');
-const { rideTutorialToJohnsonHouse, skipPrologueScene } = await withSources((load) =>
-  load('/tests/browser/introTutorial.ts'),
-);
+const { rideTutorialToJohnsonHouse, skipPrologueScene, pedTypes } = await withSources(async load => {
+  const tutorial = await load('/tests/browser/introTutorial.ts');
+  if (!process.argv.includes('--street-scripts')) return tutorial;
+  const brains = await load('/src/engine/ScmScriptBrains.ts');
+  const pedTypes = [brains.BRAIN_RANDOM_PED, brains.BRAIN_PED_GENERATOR, brains.BRAIN_CODE, brains.BRAIN_ATTRACTOR];
+  return { ...tutorial, pedTypes };
+});
 const browser = await chromium.launch(
   process.env.PW_CHROMIUM_EXECUTABLE
     ? { executablePath: process.env.PW_CHROMIUM_EXECUTABLE }
@@ -62,6 +67,7 @@ const page = await browser.newPage(
     ? { viewport: compact ? { width: 667, height: 375 } : { width: 844, height: 390 }, hasTouch: true, isMobile: true }
     : { viewport: { width: 1280, height: 800 } },
 );
+if (pedTypes) await page.addInitScript(values => { window.ridePedTypes = new Set(values); }, pedTypes);
 if (process.argv.includes('--subtitles-off')) {
   await page.addInitScript(() => {
     localStorage.setItem('grove-display-v1', JSON.stringify({ subtitles: false }));
@@ -225,7 +231,8 @@ function observe(keepDamage = false) {
     r = m.runtime,
     w = r.world,
     cs = r.game.cutscene;
-  const t = r.active.find((s) => s.thread.name === 'INTRO1' && s.thread.thisMustBeTheOnlyMissionRunning)?.thread;
+  const slots = r.active;
+  const t = slots.find((s) => s.thread.name === 'INTRO1' && s.thread.thisMustBeTheOnlyMissionRunning)?.thread;
   const local = (i) => t?.locals.getInt32(i * 4, true);
   const bike = local(37),
     b = g.fleet().occupiedBike;
@@ -261,6 +268,19 @@ function observe(keepDamage = false) {
     abandoned: m.gaveUp,
     skipped: [...m.skipped.values()],
   };
+  if (window.ridePedTypes && !keepDamage) {
+    row.head = r.headName;
+    row.crowdScripts = [];
+    const player = g.sim.player.position;
+    for (const { thread } of slots) {
+      if (!thread.isExternal || !window.ridePedTypes.has(thread.externalType)) continue;
+      const handle = thread.locals.getInt32(0, true);
+      const body = m.peds.entity(handle);
+      const at = body?.actor?.player.position;
+      const distance = at ? +Math.hypot(at.x - player.x, at.z - player.z).toFixed(2) : null;
+      row.crowdScripts.push([thread.name, handle, body?.id, thread.externalType, distance]);
+    }
+  }
   // The cutscene releases its own pad lock before the chase setup
   // requests recording 201. Capture the browser hold independently.
   if (row.ip >= 2359 && row.ip < 2540) {
