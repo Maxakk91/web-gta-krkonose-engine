@@ -27,11 +27,13 @@ async function mountBmx(page:Page,x:number,y:number,z:number,heading:number){
 test('a rider can set off with steering held toward the skate park',async({page})=>{
  test.setTimeout(120000);
  await mountBmx(page,1891,-1345.64,14,270);
+ // The first driven step can already lift the front wheel. Sample
+ // before the key events, even when a draw falls between them.
+ const from=await page.evaluate(()=>(window as any).__game.fleet().occupiedBike.body.translation());
  await page.keyboard.down('ArrowRight');
  await page.keyboard.down('KeyW');
- const result=await page.evaluate(async()=>{
+ const result=await page.evaluate(async(from)=>{
   const g=(window as any).__game,b=g.fleet().occupiedBike,start=g.gameTimeMs();
-  const from=b.body.translation();
   let peak=0;
   while(g.gameTimeMs()-start<2200&&b.occupied){
    const at=b.body.translation();
@@ -41,7 +43,7 @@ test('a rider can set off with steering held toward the skate park',async({page}
   }
   const end=b.body.translation();
   return {occupied:b.occupied,dx:end.x-from.x,dz:end.z-from.z,peak,elapsed:g.gameTimeMs()-start};
- });
+ },from);
  await page.keyboard.up('KeyW');
  await page.keyboard.up('ArrowRight');
  console.log('Kerb restart',JSON.stringify(result));
@@ -101,20 +103,21 @@ test('a coasting rider can turn away from a diagonal street edge',async({page})=
  test.setTimeout(120000);
  await mountBmx(page,1795.66,-1179.78,24,255);
  // Pose and velocity from a companion sliding along road08_lan2.
- // Apply the same turn with no pedal pressure on the player bike.
- await page.evaluate(()=>{
+ // Keep the original street height even if the turn starts before the
+ // next Playwright evaluation. The kerb lift can happen in one tick.
+ const from=await page.evaluate(()=>{
   const b=(window as any).__game.fleet().occupiedBike;
   b.place({x:1795.6633,y:23.152,z:1179.778},{x:-.0047713,y:.7933167,z:.0041461,w:-.6087764});
   b.body.setLinvel({x:6.7384,y:-.0037,z:1.80105},true);
+  return b.body.translation();
  });
  await page.keyboard.down('ArrowRight');
- const result=await page.evaluate(async()=>{
+ const result=await page.evaluate(async(from)=>{
   const g=(window as any).__game,b=g.fleet().occupiedBike,start=g.gameTimeMs();
-  const from=b.body.translation();
   while(g.gameTimeMs()-start<1100&&b.occupied)await new Promise(requestAnimationFrame);
   const end=b.body.translation();
   return {occupied:b.occupied,dx:end.x-from.x,dz:end.z-from.z,rise:end.y-from.y,elapsed:g.gameTimeMs()-start};
- });
+ },from);
  await page.keyboard.up('ArrowRight');
  console.log('Coasting turn',JSON.stringify(result));
  expect(result.occupied).toBe(true);
