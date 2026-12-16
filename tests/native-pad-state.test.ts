@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {heldPadActions,padStateFromActions} from '../src/input/nativePadState';
+import {heldPadActions,padStateFromActions,updateScriptPad} from '../src/input/nativePadState';
 import {BUTTON,ScmPads} from '../src/engine/ScmPads';
 
 test('on foot the keys fill CPad as AffectControllerStateOn_ButtonDown_ThirdPersonOnly does',()=>{
@@ -42,4 +42,18 @@ test('bicycle weight shifts do not press the script accelerator or brake',()=>{
  expect(bike('ArrowUp')).toMatchObject({leftStickY:-128,cross:0,square:0});
  expect(bike('ArrowDown','KeyW')).toMatchObject({leftStickY:128,cross:255,square:0});
  expect(bike('ArrowUp','KeyS')).toMatchObject({leftStickY:-128,cross:0,square:255});
+});
+
+test('mission steering follows the phone tilt while driving and preserves a separate bicycle lean',()=>{
+ const pads=new ScmPads();
+ const sample=(tilt:number,stick?:{x:number;y:number},keys:string[]=[],driving=true)=>{
+  updateScriptPad(pads,{scriptDown:key=>keys.includes(key),scriptMouseMovement:{x:0,y:0},tilt,stick,bicycleLean:.5},
+   driving?'driving':'thirdPerson',driving,false,false);
+  return {...pads.pads[0]};
+ };
+ expect(sample(-.75)).toMatchObject({leftStickX:-96,leftStickY:-64,cross:0,square:0});
+ expect(sample(1,{x:0,y:0})).toMatchObject({leftStickX:127});
+ expect(sample(1,{x:-.5,y:0})).toMatchObject({leftStickX:-64});
+ expect(sample(-1,undefined,['KeyD'])).toMatchObject({leftStickX:128});
+ expect(sample(1,undefined,[],false)).toMatchObject({leftStickX:0,leftStickY:0});
 });

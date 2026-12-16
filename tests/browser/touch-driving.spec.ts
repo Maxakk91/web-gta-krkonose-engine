@@ -115,6 +115,8 @@ test('a phone steers by tilting with the Tilt setting',async({page})=>{
   const w=(wheel-screenAngle)*Math.PI/180,a=Math.SQRT1_2,c=Math.SQRT1_2;
   window.dispatchEvent(new DeviceOrientationEvent('deviceorientation',{alpha:0,beta:Math.asin(a*Math.cos(w))*180/Math.PI,gamma:Math.atan2(a*Math.sin(w),c)*180/Math.PI}));},wheel);
  await tilt(30);await finger('.touch-button.gas:not([hidden])','pointerdown',11);await gameWait(1.2);
+ const scriptSteering=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.pads.pads[0].leftStickX);
+ expect.soft(await scriptSteering()).toBe(127);
  const early=(await state()).nativeCar;await tilt(30);await gameWait(1.3);const turning=(await state()).nativeCar;
  const course=(v:{x:number;z:number})=>Math.atan2(v.x,v.z),turned=Math.atan2(Math.sin(course(turning.velocity)-course(early.velocity)),Math.cos(course(turning.velocity)-course(early.velocity)));
  expect(Math.abs(turned),JSON.stringify({early:early.velocity,turning:turning.velocity})).toBeGreaterThan(.3);
@@ -123,6 +125,7 @@ test('a phone steers by tilting with the Tilt setting',async({page})=>{
  await page.evaluate(()=>(window as any).__game.placeCar(2491,101.3,1687,-Math.PI/2));await gameWait(.5);
  await finger('.touch-button.gas:not([hidden])','pointerdown',11);
  await gameWait(.8);const a=(await state()).nativeCar;await gameWait(.8);const b=(await state()).nativeCar;
+ expect.soft(await scriptSteering()).toBe(0);
  const straight=Math.atan2(Math.sin(course(b.velocity)-course(a.velocity)),Math.cos(course(b.velocity)-course(a.velocity)));
  expect(Math.abs(straight)).toBeLessThan(Math.abs(turned)/2);
  await finger('.touch-button.gas:not([hidden])','pointerup',11);

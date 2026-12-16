@@ -10,14 +10,15 @@ export function takesBrowserShortcut(e: { code: string; altKey: boolean; ctrlKey
 }
 
 type VirtualSource = 'touch' | 'gamepad' | 'scriptMenu';
+type VirtualHold = { frame: number; pendingRelease: boolean; tapOwner?: object };
 const MOUSE_BUTTONS = ['MouseFire', 'MouseAim', 'MouseMiddle'] as const;
 
 export class Input {
   private physical = new Set<string>();
   private virtual = {
-    touch: new Map<string, { frame: number; pendingRelease: boolean }>(),
-    gamepad: new Map<string, { frame: number; pendingRelease: boolean }>(),
-    scriptMenu: new Map<string, { frame: number; pendingRelease: boolean }>(),
+    touch: new Map<string, VirtualHold>(),
+    gamepad: new Map<string, VirtualHold>(),
+    scriptMenu: new Map<string, VirtualHold>(),
   };
   private readonly sources = Object.values(this.virtual);
   private pressed = new Set<string>();
@@ -150,6 +151,7 @@ export class Input {
     if (state) {
       state.frame = this.frames;
       state.pendingRelease = false;
+      state.tapOwner = undefined;
     } else {
       held.set(code, { frame: this.frames, pendingRelease: false });
     }
@@ -162,12 +164,22 @@ export class Input {
     if (this.virtual[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
   }
   /** Keep a quick tap until physics has sampled the button at least once. */
-  releaseAfterFrame(code: string, source: VirtualSource = 'touch') {
+  releaseAfterFrame(code: string, source: VirtualSource = 'touch', tapOwner?: object) {
     const held = this.virtual[source];
     const state = held.get(code);
     if (!state) return;
     if (state.frame < this.frames) held.delete(code);
-    else state.pendingRelease = true;
+    else {
+      state.pendingRelease = true;
+      state.tapOwner = tapOwner;
+    }
+  }
+  /** A lifted finger has left the pointer list, but its tap may still be
+   * waiting for physics. Retire only taps from the controls going away. */
+  cancelTouchTaps(owner?: object) {
+    for (const [code, state] of this.virtual.touch) {
+      if (state.pendingRelease && (!owner || state.tapOwner === owner)) this.cancel(code);
+    }
   }
   /** Called at the start of each physics tick, independently of rendering. */
   frameStart() {

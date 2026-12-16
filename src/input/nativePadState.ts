@@ -118,7 +118,7 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
  * to the next pass only, even when several passes share a redraw. */
 export function updateScriptPad(
  pads:import('../engine/ScmPads').ScmPads,
- input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'>,
+ input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'|'tilt'>,
  controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,
 ){
  const {x,y}=input.scriptMouseMovement;
@@ -128,8 +128,12 @@ export function updateScriptPad(
  const pad=pads.pads[0],stick=input.stick;
  padStateFromActions(heldPadActions(code=>input.scriptDown(code),cycling),controls,false,pad);
  // A keyboard direction takes precedence on its own axis.
- if(stick&&Math.hypot(stick.x,stick.y)>.12){
-  if(!pad.leftStickX)pad.leftStickX=Math.max(-128,Math.min(127,Math.round(stick.x*128)));
+ // Match Input.axes: while driving, phone tilt takes over when the
+ // analog stick is at rest. It never supplies acceleration or rider lean.
+ const active=stick&&Math.hypot(stick.x,stick.y)>.12;
+ const steer=active?stick.x:controls==='driving'?input.tilt:undefined;
+ if(!pad.leftStickX&&steer!==undefined)pad.leftStickX=Math.max(-128,Math.min(127,Math.round(steer*128)));
+ if(active){
   if(!pad.leftStickY)pad.leftStickY=Math.max(-128,Math.min(127,Math.round(-stick.y*128)));
  }
  if(cycling&&input.bicycleLean&&!pad.leftStickY)pad.leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));

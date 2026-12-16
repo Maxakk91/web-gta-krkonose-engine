@@ -210,3 +210,76 @@ test('one finger leaving a shared pedal preserves the other finger and a short t
   });
   expect(states).toEqual({ remainingFinger: { gas: 1, on: true }, firstFrame: 1, secondFrame: 0 });
 });
+
+test('one rapid slide transfers the pedal or steering key before the next physics and script ticks', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    controls.apply({ ...controls.settings, steering: 'arrows', steeringChosen: true });
+    controls.setMode('vehicle');
+    const button = (name: string) => controls.element.querySelector('.touch-button.' + name + ':not([hidden])');
+    const send = (name: string, type: string, id: number, over = name) => {
+      const box = button(over).getBoundingClientRect();
+      button(name).dispatchEvent(new PointerEvent(type, {
+        pointerType: 'touch', pointerId: id, bubbles: true,
+        clientX: box.x + box.width / 2, clientY: box.y + box.height / 2,
+      }));
+    };
+    send('gas', 'pointerdown', 1);
+    send('steer-left', 'pointerdown', 2);
+    send('gas', 'pointermove', 1, 'reverse');
+    send('steer-left', 'pointermove', 2, 'steer-right');
+    input.frameStart();
+    const first = {
+      pedals: input.bicycleControls().pedals, car: input.vehiclePedals(), steer: input.axes().x,
+      script: ['KeyW', 'KeyS', 'KeyA', 'KeyD'].map(key => input.scriptDown(key)),
+    };
+    send('gas', 'pointerup', 1);
+    send('steer-left', 'pointerup', 2);
+    input.finishScriptFrame();
+    input.frameStart();
+    const released = input.bicycleControls().pedals;
+    // A different finger still owns Gas when its neighbour moves.
+    send('gas', 'pointerdown', 3);
+    send('gas', 'pointerdown', 4);
+    send('gas', 'pointermove', 4, 'reverse');
+    const both = input.bicycleControls().pedals;
+    send('gas', 'pointercancel', 4);
+    const remaining = input.bicycleControls().pedals;
+    send('gas', 'pointerup', 3);
+    input.frameStart();
+    const tap = input.bicycleControls().pedals;
+    return { first, released, both, remaining, tap };
+  });
+  const brake = { accelerate: 0, reverse: 1 }, gas = { accelerate: 1, reverse: 0 };
+  expect(result).toEqual({
+    first: { pedals: brake, car: brake, steer: 1, script: [false, true, false, true] },
+    released: { accelerate: 0, reverse: 0 }, both: { accelerate: 1, reverse: 1 }, remaining: gas, tap: gas,
+  });
+});
+
+test('a released pedal cannot become an on-foot step and a hidden Skip cannot carry into another scene', async ({ page }) => {
+  const states = await page.evaluate(() => {
+    const { input, controls } = (window as any).touchOwnership;
+    const tap = (name: string) => {
+      const button = controls.element.querySelector('.touch-button.' + name + ':not([hidden])');
+      for (const type of ['pointerdown', 'pointerup']) {
+        button.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 1, bubbles: true }));
+      }
+    };
+    controls.setMode('vehicle');
+    tap('gas');
+    controls.setMode('foot');
+    input.frameStart();
+    const onFoot = [input.axes().y, input.consume('KeyW'), input.scriptDown('KeyW')];
+    controls.setMode('cutscene');
+    controls.setOffered(['skip']);
+    tap('skip');
+    controls.setVisible(false);
+    controls.setVisible(true);
+    const hidden = [input.consume('SceneSkip'), input.scriptDown('SceneSkip')];
+    tap('skip');
+    const fresh = input.consume('SceneSkip');
+    return { onFoot, hidden, fresh };
+  });
+  expect(states).toEqual({ onFoot: [0, false, false], hidden: [false, false], fresh: true });
+});

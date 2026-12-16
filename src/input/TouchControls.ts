@@ -553,10 +553,11 @@ export class TouchControls {
    if(other.code===held.code)codeHeld=true;
    if(other.element===held.element)elementHeld=true;
   }
-  if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code);else this.input.cancel(held.code);}
+  if(!codeHeld){if(completed)this.input.releaseAfterFrame(held.code,'touch',held.element);else this.input.cancel(held.code);}
   if(!elementHeld)held.element.classList.remove('on');
  }
  private releaseElement(element:HTMLElement){
+  this.input.cancelTouchTaps(element);
   for(const [id,held] of this.held)if(held.element===element)this.releaseButton(id,false);
   this.swipeCancels.get(element)?.();
   element.classList.remove('on');
@@ -593,7 +594,7 @@ export class TouchControls {
    if(!finger.moved&&Math.hypot(dx,dy)<8)return;finger.moved=true;
    const clamp=(v:number)=>Math.max(-1,Math.min(1,v/reach));stick(clamp(dx),clamp(dy));},options);
   const up=(e:PointerEvent)=>{if(e.pointerId!==finger?.id)return;const canceled=e.type!=='pointerup',tapped=!finger.moved&&!canceled;finger=undefined;button.classList.remove('on');stick(0,0,canceled);
-   if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code);}};
+   if(tapped){this.input.hold(spec.code);this.input.releaseAfterFrame(spec.code,'touch',button);}};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
   this.dropCarGun=()=>{if(finger){finger=undefined;button.classList.remove('on');stick(0,0,true);}};
  }
@@ -609,7 +610,7 @@ export class TouchControls {
   const up=(e:PointerEvent)=>{const from=fingers.get(e.pointerId);if(!from)return;fingers.delete(e.pointerId);if(!fingers.size)button.classList.remove('on');
    if(e.type!=='pointerup'||button.hidden||this.element.hidden||this.keyboard)return;
    const dx=e.clientX-from.x,dy=e.clientY-from.y,reach=Math.max(16,button.getBoundingClientRect().width/3);
-   const code=dx<=-reach&&Math.abs(dx)>Math.abs(dy)?back:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code);};
+   const code=dx<=-reach&&Math.abs(dx)>Math.abs(dy)?back:spec.code;this.input.hold(code);this.input.releaseAfterFrame(code,'touch',button);};
   for(const type of POINTER_END)button.addEventListener(type,up,options);
  }
  /** A held finger moved: over another slide button showing now, the press moves to it (the old one let go unless another
@@ -619,7 +620,9 @@ export class TouchControls {
   const over=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('.touch-button');
   if(!over||over===from)return;
   const to=this.buttons.find(b=>b.element===over&&b.spec.slide&&!b.element.hidden);if(!to)return;
-  this.releaseButton(e.pointerId,true);this.holdButton(e.pointerId,to.element,to.spec.code);this.buzz();
+  // Transfer this finger immediately. Completing a short tap would keep
+  // the old pedal or direction pressed alongside the new one for a tick.
+  this.releaseButton(e.pointerId,false);this.holdButton(e.pointerId,to.element,to.spec.code);this.buzz();
  }
  /** The steering question, the first time at the wheel (not in a passenger seat). */
  private askSteering(){this.steeringPopup.hidden=!(this.mode==='vehicle'&&!this.passenger&&!this.settings.steeringChosen);}
@@ -725,6 +728,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
+  this.input.cancelTouchTaps();
   this.dropCarGun();
   this.cancelWeaponPress();
   for(const cancel of this.swipeCancels.values())cancel();

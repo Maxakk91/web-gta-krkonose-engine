@@ -105,3 +105,26 @@ test('the stick travels as far as the port\'s widgets let the thumb go, on its 6
  expect(portStickTravel('TouchDefaultPhoneWidescreen','vehicle')).toBeCloseTo(49.4,4);expect(portStickTravel('TouchDefaultTablet4x3','aircraft')).toBeCloseTo(49.4,4);
  expect(portStickTravel('TouchDefaultPhoneWidescreen','vehicle',45)).toBeCloseTo(26,4);
 });
+
+test('retiring one hidden button leaves other taps and independent device holds intact',()=>{
+ const target={addEventListener(){}};(globalThis as any).window??=target;
+ const input=new Input(target as unknown as HTMLCanvasElement,()=>{});
+ try{
+  const gas={},brake={};
+  input.hold('KeyW');input.releaseAfterFrame('KeyW','touch',gas);
+  input.hold('KeyS');input.releaseAfterFrame('KeyS','touch',brake);
+  input.hold('KeyW','gamepad');
+  input.cancelTouchTaps(gas);
+  expect(input.heldBy('KeyW','touch')).toBe(false);
+  expect(input.heldBy('KeyW','gamepad')).toBe(true);
+  expect(input.scriptDown('KeyW')).toBe(true);
+  expect(input.vehiclePedals()).toEqual({accelerate:1,reverse:1});
+  input.hold('KeyS');
+  input.cancelTouchTaps(brake);
+  expect(input.down('KeyS')).toBe(true);
+  input.release('KeyS');
+  input.hold('MenuSelect','scriptMenu');input.releaseAfterFrame('MenuSelect','scriptMenu');
+  input.cancelTouchTaps();
+  expect(input.scriptDown('MenuSelect')).toBe(true);
+ }finally{input.dispose();}
+});
