@@ -1095,3 +1095,56 @@ test('the house keeps the calendar and stored script clock when saving on Sunday
  expect(saved).toEqual({...expected,stored:{...expected.stored,seconds:52}});
  expect(await read()).toEqual(expected);
 });
+
+test('the first house reload preserves earned stunt records and the repair bill without another payout',async({page})=>{
+ test.setTimeout(120000);
+ const point=await enterHouse(page);
+ // Simulate wheel contacts and a start, landing and collision
+ // against a real script jump. This bypasses driving to the ramp.
+ const replayJump=()=>page.evaluate(()=>{
+  const g=(window as any).__game;
+  const manager=g.stuntJumps(),jump=manager.jumps[0];
+  const middle=(box:any)=>box.min.map((a:number,i:number)=>(a+box.max[i])/2);
+  const start=middle(jump.start),end=middle(jump.end);
+  const frame=(ms:number,[x,y,z]:number[],collided=0)=>manager.update(ms,{
+   driving:true,position:{x,y,z},moveSpeed:{x:.5,y:0,z:0},collided,lost:false,
+  });
+  const before=g.sim.money;
+  frame(33,start);frame(110,end);frame(33,end,1);frame(300,end,1);
+  return {id:jump.id,payout:g.sim.money-before,reward:jump.reward,state:manager.state};
+ });
+ const first=await replayJump();
+ expect(first.payout).toBeGreaterThan(0);
+ expect(first).toMatchObject({payout:first.reward,state:'waiting'});
+ await page.evaluate(()=>{
+  const game=(window as any).__game.missionForProfiling().runtime.game;
+  const wheel=(front:number)=>game.wheelStats.process({timeStep:50/30,vehicle:{
+   kind:'bike',ratios:[front,front,.5,.5],damageIntensity:0,movingSpeed:.25,
+  }});
+  for(let i=0;i<152;i++)wheel(1);
+  wheel(.5);
+  game.stats.increment(16,100);game.stats.increment(138,1);
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{stats}=g.missionForProfiling().runtime.game,manager=g.stuntJumps();
+  return {cash:g.sim.money,found:[...manager.found],done:[...manager.done],
+   totals:[144,145,17,10,16,138].map(id=>stats.get(id))};
+ });
+ const before=await read();
+ expect(before).toMatchObject({found:[first.id],done:[first.id],totals:[1,1,5,38,100,1]});
+ await page.evaluate(([x,y,z])=>{
+  const g=(window as any).__game,floor=g.groundAt(x,-y,z+1);
+  if(floor===null)throw Error('No floor beneath the save disc');
+  g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
+ },point.pickup);
+ await confirmSave(page);
+ await expect(saveMenu(page)).toBeHidden();
+ await page.reload();await play(page);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+ },undefined,{timeout:60000});
+ expect(await read()).toEqual(before);
+ expect(await replayJump()).toMatchObject({id:first.id,payout:0,state:'waiting'});
+ expect(await read()).toEqual(before);
+});

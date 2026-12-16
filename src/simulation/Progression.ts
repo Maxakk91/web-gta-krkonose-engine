@@ -12,7 +12,9 @@ import type {ScmRuntime} from '../engine/ScmRuntime';
 import type {ScmPickups} from '../engine/ScmPickups';
 import {bindFlightSchoolStory,parseFlightSchoolStory,type FlightSchoolStoryProgress} from './flightSchoolStory';
 import {NativeZonesVisited} from '../world/nativeZonesVisited';
-import {HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
+import {STAT_LONGEST_WHEELIE_DISTANCE,STAT_LONGEST_STOPPIE_DISTANCE,STAT_LONGEST_2_WHEELS_DISTANCE,
+ STAT_LONGEST_WHEELIE_TIME,STAT_LONGEST_STOPPIE_TIME,STAT_LONGEST_2_WHEELS_TIME} from './nativeWheelStats';
+import {STAT_AUTO_REPAIR_AND_PAINTING_BUDGET,STAT_VEHICLE_RESPRAYS,HIDEOUT_SLOT_COUNT,STORED_CARS_PER_GARAGE,readStoredCar,type StoredCar} from '../engine/ScmGarages';
 import {applyScriptMeleeMove} from './nativeMelee';
 import {assetRevenueKey,PICKUP_SLOTS} from '../assets/pickupTypes';
 import {nativePickupCoordinate} from '../assets/nativePickupPosition';
@@ -44,6 +46,9 @@ function readMissionRewards(value:unknown):MissionRewards|undefined{
  return {doesNotGetTired:doesNotGetTired===true,fireProof:fireProof===true,fastReload:fastReload===true,
   taxiBoost:taxiBoost===true,pimp:pimp===true};
 }
+const VEHICLE_STATS=[STAT_LONGEST_WHEELIE_DISTANCE,STAT_LONGEST_STOPPIE_DISTANCE,STAT_LONGEST_2_WHEELS_DISTANCE,
+ STAT_LONGEST_WHEELIE_TIME,STAT_LONGEST_STOPPIE_TIME,STAT_LONGEST_2_WHEELS_TIME,
+ STAT_AUTO_REPAIR_AND_PAINTING_BUDGET,STAT_VEHICLE_RESPRAYS] as const;
 const STAT_SAFEHOUSE_VISITS=136;
 const VISIT_STATS=[['arrests',STAT_TIMES_BUSTED],['days',STAT_DAYS_PASSED_IN_GAME],
  ['hospital',STAT_NUMBER_OF_HOSPITAL_VISITS],['safehouse',STAT_SAFEHOUSE_VISITS]] as const;
@@ -116,6 +121,7 @@ export class Progression {
  private highestVigilanteLevel=0;
  private rewards?:MissionRewards;
  private rewardBinding?:{game:ScmRuntime['game'];globals:DataView};
+ private readonly vehicleStats:Record<number,number>={};
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
  private killsByPedType=new Int32Array(32);
@@ -195,6 +201,14 @@ export class Progression {
     const value=data.visits?.[key];
     if(int32(value)&&value>=0)this.visits[key]=value;
    }
+   if(data.vehicleStats&&typeof data.vehicleStats==='object'&&!Array.isArray(data.vehicleStats)){
+    for(const id of VEHICLE_STATS){
+     const value=data.vehicleStats[id];
+     if(typeof value!=='number'||value<0||!Number.isFinite(Math.fround(value)))continue;
+     if(id===STAT_VEHICLE_RESPRAYS&&!int32(value))continue;
+     this.vehicleStats[id]=id===STAT_VEHICLE_RESPRAYS?value:Math.fround(value);
+    }
+   }
    const kills=data.killStats;
    for(const [key] of KILL_STATS)if(int32(kills?.[key]))this.killStats[key]=kills[key];
    const byType=kills?.byType;
@@ -234,7 +248,7 @@ export class Progression {
    if(this.savedLocation&&Number.isInteger(data.selected))inventory.select(data.selected);
    this.savedMapVisibility=readSavedMapVisibility(data.mapVisibility);
    this.savedBuildingSwaps=readSavedBuildingSwaps(data.buildingSwaps);
-   for(const [key,set] of [['stuntJumpsFound',this.stuntJumpsFound],['stuntJumpsDone',this.stuntJumpsDone]] as const)if(Array.isArray(data[key]))for(const id of data[key].slice(0,256))if(typeof id==='string'&&id.length<=64)set.add(id);
+   for(const [key,set] of [['stuntJumpsFound',this.stuntJumpsFound],['stuntJumpsDone',this.stuntJumpsDone]] as const)if(Array.isArray(data[key]))for(const id of data[key].slice(0,256))if(typeof id==='string'&&id.length<=64&&/^jump:\d+$/.test(id))set.add(id);
    if(Array.isArray(data.storedCars))this.storedCars.forEach((slot,i)=>{const row=data.storedCars[i];if(Array.isArray(row))for(let k=0;k<STORED_CARS_PER_GARAGE;k++)slot[k]=readStoredCar(row[k])??null;});
   }catch{/* Disabled storage or invalid saves leave the playable defaults intact. */}
  }
@@ -274,6 +288,15 @@ export class Progression {
  }
  /** CStats::Save persists recovery history alongside kill totals and counts by pedestrian type. */
  bindHistoryStats(stats:ScmStats){
+  // GET_WHEELIE_STATS consumes the last run. Only the permanent records
+  // in CStats survive a save, so loading cannot announce the stunt again.
+  for(const id of VEHICLE_STATS){
+   if(this.vehicleStats[id]===undefined&&stats.get(id)>0)this.vehicleStats[id]=stats.get(id);
+   stats.bind(id,{get:()=>this.vehicleStats[id]??0,set:value=>{this.vehicleStats[id]=value;}});
+  }
+  // The ID sets already prevent repeat payouts, including on older saves.
+  stats.set(144,this.stuntJumpsFound.size);
+  stats.set(145,this.stuntJumpsDone.size);
   for(const [key,id] of VISIT_STATS)stats.bind(id,{get:()=>this.visits[key],set:value=>{this.visits[key]=value;}});
   for(const [key,id] of KILL_STATS)stats.bind(id,{get:()=>this.killStats[key],set:value=>{this.killStats[key]=value;}});
   stats.pedsKilledOfThisType.set(this.killsByPedType);
@@ -428,7 +451,7 @@ export class Progression {
     maxArmour:rewards?.game.playerInfo.maxArmour??this.maxArmour,
     vigilanteCompleted:(rewards?rewards.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
     vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
-    visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
+    vehicleStats:this.vehicleStats,visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
     flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),
     flightSchoolStory:this.readFlightSchoolStory?this.readFlightSchoolStory()??null:this.flightSchoolStory,
     tags:this.tags,zonesVisited:this.zones.save(),storedCars:checkpoint?.storedCars??this.storedCars,mapVisibility,buildingSwaps,
