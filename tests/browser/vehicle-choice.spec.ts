@@ -70,7 +70,22 @@ test('the Enter icon follows the action when a nearer car is behind the player',
  console.log('Parked vehicles',distances,art);
  expect(distances[0]).toBeLessThan(distances[2]);
  expect(distances[2]).toBeLessThan(distances[1]);
- await enter.tap();
+ // A turn between prompt refreshes makes the car behind us win a new
+ // search. Tap while the Enter widget still offers the bicycle.
+ const shown=await enter.evaluate(button=>{
+  (window as any).__game.turnPlayer(-Math.PI/2);
+  const art=button.querySelector<HTMLElement>('.widget-art')!.dataset.art;
+  for(const type of ['pointerdown','pointerup'])button.dispatchEvent(new PointerEvent(type,{
+   pointerType:'touch',pointerId:51,bubbles:true
+  }));
+  return art;
+ });
+ expect(shown).toBe('hud_bicycle');
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return !!g.bikeApproach()||g.carEntry().active||g.bikeMount().active;
+ },undefined,{timeout:3000});
+ expect(await page.evaluate(()=>(window as any).__game.carEntry().active)).toBe(false);
  await page.waitForFunction(()=>(window as any).__game.bikeMount().phase==='mount',undefined,{timeout:5000});
  // Even if the script removes this bike from the search during the clip,
  // another tap must not begin a competing walk to one of the cars.

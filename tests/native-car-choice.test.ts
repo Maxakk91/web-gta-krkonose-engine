@@ -70,3 +70,23 @@ test('no door probe for a car outside the search radius or retired from the worl
  fleet.cars.add(retired).add(corner);
  expect(vehicleForEntry(fleet,player,()=>{throw Error('door check')},available)).toBeUndefined();
 });
+
+test('a tap rechecks only the pictured bicycle even when the nearby car would now win',()=>{
+ const fleet=pool(),car=vehicle<WorldCar>(2),bike=vehicle<WorldBike>(4);
+ fleet.bikes.add(bike);
+ const shown=vehicleForEntry(fleet,player,available,available)!;
+ fleet.cars.add(car);
+ expect(vehicleForEntry(fleet,player,available,available)?.vehicle).toBe(car);
+ const tap=(seat=available)=>vehicleForEntry(fleet,player,()=>{throw Error('unrelated door check');},seat,shown);
+ expect(tap()?.vehicle).toBe(bike);
+ expect(tap(()=>false)).toBeUndefined();
+ bike.distance=()=>11;
+ expect(tap()).toBeUndefined();
+ bike.distance=()=>4;
+ bike.consideredByPlayer=false;
+ expect(tap()).toBeUndefined();
+ bike.consideredByPlayer=true;
+ fleet.bikes.delete(bike);
+ bike.distance=()=>{throw Error('removed bike');};
+ expect(tap()).toBeUndefined();
+});

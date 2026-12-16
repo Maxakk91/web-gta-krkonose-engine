@@ -17,7 +17,7 @@ import {unpackStoredPaintjob} from './vehicle/nativeVehicleRemap';
 import {nitroBoostsFor,vehicleModSlot} from './vehicle/nativeVehicleUpgrades';
 import {playerFootstepSoundLevel,type SoundQuietEvent} from './ped/nativeSoundEvents';
 import {NativeWeaponAudio} from './audio/native/NativeWeaponAudio';
-import {vehicleForEntry} from './simulation/nativeCarChoice';
+import {type EntryTarget,vehicleForEntry} from './simulation/nativeCarChoice';
 import {VitalStats} from './ui/VitalStats';
 import {statUpdateBar,statNameKey} from './ui/nativeStatUpdate';
 import {nativeLungCapacity} from './simulation/nativeLungCapacity';
@@ -1571,8 +1571,8 @@ async function boot() {
     return length>.01&&!!sim.world.castRay(new RAPIER.Ray(from,{x:dx/length,y:dy/length,z:dz/length}),length,true,
       RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
   };
-  const entryTarget=()=>fleet&&vehicleForEntry(fleet,sim.player,
-    car=>!!carEntry.entrySide(car),bike=>!bikeTooFastToBoard(bike)&&!bikeEntryBlocked(bike));
+  const entryTarget=(shown?:EntryTarget)=>fleet&&vehicleForEntry(fleet,sim.player,
+    car=>!!carEntry.entrySide(car),bike=>!bikeTooFastToBoard(bike)&&!bikeEntryBlocked(bike),shown);
   const borrowedTrafficDrivers=new WeakMap<ScriptCar,ScriptRider>();
   const pendingRandomPassengers=new Set<{car:ScriptCar;model:string}>();
   type BorrowedPopulationSeat={rider:ScriptRider;entry?:{owner:NonNullable<typeof mission>;handle:number}};
@@ -4615,8 +4615,8 @@ async function boot() {
    if(select)(at<0?controls[0]:controls[at]).click();
   };
   // Phones and tablets: a stick, a camera drag and buttons over the game, feeding the same Input.
-  /** Whether the touch controls' Enter has something to do, and the frame count it is looked at by. */
-  let touchEntry:ReturnType<typeof entryTarget>,touchEnterTick=0;
+  /** The vehicle pictured on Enter. Bound searches by game time across display rates. */
+  let touchEntry:EntryTarget|undefined,nextEntrySearchMs=0;
   // Use the same action for the live control and the tutorial when changing rides.
   const offersBunnyHop=()=>!!fleet?.occupiedBike&&BMX_MODELS.has(fleet.occupiedBike.modelId);
   /** The ped the touch aim assist last eased onto, kept while it stays near the crosshair. */
@@ -5390,8 +5390,11 @@ async function boot() {
     // Enter prompt can force the button on but must not freeze its icon.
     const approaching=carEntry.active?carEntry.car:bikeApproach?.bike??(bikeMount.active?bikeMount.bike:fleet?.entryPlane);
     if(inVehicle||approaching||sim.jetPack||scene||out||sim.player.swimming||sim.climbing){
-     touchEntry=undefined;touchEnterTick=0;
-    }else if(touchEnterTick++%8===0)touchEntry=entryTarget();
+     touchEntry=undefined;nextEntrySearchMs=0;
+    }else if(gameTimeMs>=nextEntrySearchMs){
+     touchEntry=entryTarget();
+     nextEntrySearchMs=gameTimeMs+125;
+    }
     const target=ride??approaching??touchEntry?.vehicle;
     const touchEnterNear=inVehicle||!!sim.jetPack||!!target||asked.includes('VEHICLE_ENTER_EXIT');
     if(touchEnterNear){
@@ -5831,9 +5834,11 @@ async function boot() {
         else if(carEntry.phase==='approach')carEntry.cancel();
         else if(bikeApproach)bikeApproach=undefined;
         else if(!carEntry.active&&!bikeMount.active){
-          // Recheck at press time. Traffic or an occupied seat may have
-          // changed since the last touch prompt refresh.
-          const target=entryTarget();
+          // A turn can put a different car ahead between two prompt updates.
+          // If the pictured ride is gone, refresh the choice for the next tap.
+          const shown=input.heldBy('KeyF','touch')?touchEntry:undefined;
+          const target=entryTarget(shown);
+          if(shown&&!target)nextEntrySearchMs=0;
           if(target?.kind==='car')carEntry.enter(target.vehicle);
           else if(target&&sim.knockdown===0){
            // Only the car approach can wait for the player to stand up.
