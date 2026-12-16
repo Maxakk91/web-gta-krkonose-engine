@@ -205,7 +205,7 @@ export class NativeMap {
  }
  /** CHud's radar sprites from hud.txd (see loadHudSprites), as image URLs by raster name. */
  setRadarSprites(urls:Record<string,string>){
-  const image=(name:string,then:(img:HTMLImageElement)=>void)=>{const url=urls[name];if(!url)return;const img=new Image();img.onload=()=>{then(img);this.draw();};img.src=url;};
+  const image=(name:string,then:(img:HTMLImageElement)=>void)=>{const url=urls[name];if(!url)return;const img=new Image();img.onload=()=>{then(img);this.requestDraw();};img.src=url;};
   // CHud::DrawRadar draws RADAR_DISC in black: the texture's alpha, tinted.
   image('radardisc',img=>{const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d')!;g.drawImage(img,0,0);g.globalCompositeOperation='source-in';g.fillStyle='#000';g.fillRect(0,0,c.width,c.height);this.sprites.disc=c;});
   image('radar_north',img=>{this.sprites.north=img;});RADAR_SPRITE_NAMES.forEach((name,sprite)=>{if(name&&sprite>4)image(name,img=>{this.blipSprites.set(sprite,img);});});image('radarRingPlane',img=>{this.sprites.ring=img;});image('radar_centre',img=>{this.sprites.centre=img;});image('radar_waypoint',img=>{this.sprites.waypoint=img;});image('arrow',img=>{this.sprites.mapHere=img;});
@@ -244,6 +244,13 @@ export class NativeMap {
   this.draw();}
  update(position:{x:number;z:number},heading:number,radar?:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}){this.stepMapKeys();if(radar)this.radar=radar;this.position={x:position.x,z:position.z};this.heading=heading;this.draw();}
  snapshot(){return {position:{...this.position},heading:this.heading,...this.radar};}
+ /** Between held world frames only key repeat and the player blink need a timer.
+  * Gestures, waypoints and incoming artwork already schedule their own draws. */
+ updateHeld(){
+  if(this.mapKeys.size){this.stepMapKeys();this.draw();}
+  else if(!this.hideMapBlips&&this.blinkDue(performance.now()))this.draw();
+ }
+ private blinkDue(now:number){return now-this.hereTimer>700;}
  /** The companion marker must survive a waypoint at the same location
   * while riding and while held. Defer one marker, preferring a held bike. */
  private drawTraces(trace:(blip:LiveBlip)=>void){
@@ -300,7 +307,7 @@ export class NativeMap {
  private drawQueued=false;
  private requestDraw(){if(this.drawQueued)return;this.drawQueued=true;requestAnimationFrame(()=>{this.drawQueued=false;this.draw();});}
  private draw(){
-  const drawRadar=this.hudVisible&&!this.radarButton.hidden,drawMap=this.open;
+  const drawMap=this.open,drawRadar=!drawMap&&this.hudVisible&&!this.radarButton.hidden;
   if(!drawRadar&&!drawMap)return;
   const drawFullMap=()=>{
    const street=this.streetPosition,p=this.mapCentre();
@@ -325,7 +332,7 @@ export class NativeMap {
    // CRadar::DrawYouAreHereSprite: RADAR_SPRITE_MAP_HERE (hud.txd's arrow), shown and hidden in turn every 700 ms,
    // turned to the player's heading plus 180 degrees (the browser heading itself), corners 25 lines out, and set 17
    // screen pixels from him a quarter turn round from that angle.
-   const now=performance.now();if(now-this.hereTimer>700){this.hereTimer=now;this.hereShown=!this.hereShown;}
+   const now=performance.now();if(this.blinkDue(now)){this.hereTimer=now;this.hereShown=!this.hereShown;}
    if(this.hereShown&&!this.hideMapBlips){
     const angle=this.heading,circle=angle+Math.PI/2,px17=17*(w/shown),hx=px+px17*Math.cos(circle),hy=py-px17*Math.sin(circle);
     if(this.sprites.mapHere){const side=25*Math.SQRT2*u;c.save();c.translate(hx,hy);c.rotate(-angle);c.scale(1,-1);c.drawImage(this.sprites.mapHere,-side/2,-side/2,side,side);c.restore();}

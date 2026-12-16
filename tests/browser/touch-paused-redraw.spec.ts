@@ -49,3 +49,40 @@ test('a phone on the title or paused stops redrawing the held world, and draws a
  expect(await drawnOver(2000)).toBeGreaterThan(4);
  expect(errors).toEqual([]);
 });
+
+test('a stationary map repaints for the player blink and keeps the radar idle until close',async({page})=>{
+ test.setTimeout(120000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:90000});
+ await endStoryMission(page);
+ await page.locator('.minimap-button').tap();
+ await expect(page.locator('.world-map-panel')).toBeVisible();
+ await page.waitForTimeout(1000);
+ const counts=await page.evaluate(async()=>{
+  const game=(window as any).__game,time=game.gameTimeMs();
+  const context=(selector:string)=>document.querySelector<HTMLCanvasElement>(selector+' canvas')!.getContext('2d')!;
+  const full=context('.world-map-panel'),mini=context('.minimap-button');
+  const clear=full.clearRect,clearRadar=mini.clearRect;
+  let paints=0,radar=0;
+  full.clearRect=(...args)=>{paints++;clear.apply(full,args);};
+  mini.clearRect=(...args)=>{radar++;clearRadar.apply(mini,args);};
+  try{
+   await new Promise(resolve=>setTimeout(resolve,2400));
+   const idle={paints,radar,elapsed:game.gameTimeMs()-time};
+   const panel=document.querySelector<HTMLElement>('.world-map-panel')!;
+   const key=(type:string)=>panel.dispatchEvent(new KeyboardEvent(type,{code:'ArrowLeft',bubbles:true}));
+   key('keydown');
+   await new Promise(resolve=>setTimeout(resolve,550));
+   key('keyup');
+   document.querySelector<HTMLButtonElement>('.map-close')!.click();
+   return {...idle,panning:paints-idle.paints,closed:radar-idle.radar};
+  }finally{full.clearRect=clear;mini.clearRect=clearRadar;}
+ });
+ console.log('MAP ACTIVITY',counts);
+ expect(counts.elapsed).toBe(0);
+ expect(counts.paints).toBeGreaterThanOrEqual(2);
+ expect(counts.paints).toBeLessThanOrEqual(6);
+ expect(counts.radar).toBe(0);
+ expect(counts.panning).toBeGreaterThan(2);
+ expect(counts.closed).toBe(1);
+});

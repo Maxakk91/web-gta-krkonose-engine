@@ -7204,7 +7204,8 @@ async function boot() {
     hud.tripSkip(showTrip,showTrip?gxtHudText(gxtText('FEC_TSK','TRIP SKIP')):'');
     vitalStats.show(showVitals?hudGame?.stats:undefined);
     if(navigation){navigation.indoors=render.lighting.area!==0;navigation.showRadar(!showVitals&&hudGame?.displayRadar!==false,!paused&&!hudGame?.widescreenOn,flashOff===HUD_ITEM.radar);}
-    navigation?.update(fleet?.remoteVehicle?sim.worldFocus:sim.player.position,fleet?.remoteVehicle?.heading()??sim.player.heading,
+    if(navigation?.open&&!draw)navigation.updateHeld();
+    else navigation?.update(fleet?.remoteVehicle?sim.worldFocus:sim.player.position,fleet?.remoteVehicle?.heading()??sim.player.heading,
       // CRadar: the camera looks along viewYaw + pi; the range follows the vehicle's speed, or a plane's altitude (not a
       // helicopter's or the Vortex's, which go by speed).
       (()=>{const plane=ride instanceof WorldPlane?ride:undefined,body=rideBody,v=rideVelocity;
