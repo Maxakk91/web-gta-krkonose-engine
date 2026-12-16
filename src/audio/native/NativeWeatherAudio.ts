@@ -25,7 +25,8 @@ export class NativeWeatherAudio implements NativeAudioEntity {
  rainVolume=-100;
  private rainL:NativeTwinLoopSound;private rainR:NativeTwinLoopSound;private lastRainDrop=2;
   private thunderVariation=0;private windGust=false;private windOffset=0;private windFreq=0;private oldFreq=1;
-  private lastL?:unknown;private lastR?:unknown;
+ private readonly cityLeft={last:undefined as unknown,residue:0};
+ private readonly cityRight={last:undefined as unknown,residue:0};
  private input:NativeWeatherAudioInput={rain:0,windClipped:0,lightningDuration:0,noRain:false,outside:true,cameraZ:0};
  constructor(private manager:NativeSoundManager,private bank:NativeBankLoader,private random:AudioRandom,private defaultVolume:(event:number)=>number){
   this.rainL=new NativeTwinLoopSound(manager,random);this.rainR=new NativeTwinLoopSound(manager,random);
@@ -68,38 +69,48 @@ export class NativeWeatherAudio implements NativeAudioEntity {
    }else if(sound.event===EVENT.cityNoise){
     if(!input.outside){fadeOut();return;}
     const city=input.city;
-    if(!city){this.updateCitySound(sound,1,0);return;}
-    const right=sound.currPos.x===DEFAULT_POS.x&&sound.currPos.y===DEFAULT_POS.y&&sound.currPos.z===DEFAULT_POS.z;
-    const pov={...city.camPos};if(city.playerPos)pov.z=city.playerPos.z;
-    if(right)this.processCitySide(sound,pov,{x:pov.x+city.camRight.x*4,y:pov.y+city.camRight.y*4,z:pov.z+city.camRight.z*4},{x:pov.x+city.camRight.x,y:pov.y+city.camRight.y,z:pov.z+city.camRight.z},city,true);
-    else this.processCitySide(sound,pov,{x:pov.x-city.camRight.x*4,y:pov.y-city.camRight.y*4,z:pov.z-city.camRight.z*4},{x:pov.x-city.camRight.x,y:pov.y-city.camRight.y,z:pov.z-city.camRight.z},city,false);
+    this.processCitySide(sound,city);
    }
   }
-  /** UpdateSound (0x505F56): the ramp toward default + volume adds `volume` each step, so a whoosh jumps straight to its
-   * level and a far one drops at once. The boost residue is never set, so its branch is skipped. */
-  private updateCitySound(sound:NativeSound,speed:number,volume:number){
-   const target=volume+this.defaultVolume(AE.cityNoise);
-   if(sound.volume<target)sound.volume=Math.min(volume+sound.volume+.3,target);
-   else if(sound.volume>target)sound.volume=Math.max(volume+sound.volume-.3,target);
-   sound.speed=speed;
-  }
-  private processCitySide(sound:NativeSound,pov:NativeVec,origin:NativeVec,target:NativeVec,city:NonNullable<NativeWeatherAudioInput['city']>,right:boolean){
-   const hit=city.los(origin,target);
-   const last=right?this.lastR:this.lastL;
-   // Only the first frame an entity turns up in the probe answers; lastEntity changes only then.
-   if(hit&&hit.entity!==last&&Math.abs(city.camPos.z-pov.z)<6){
-    const vel=city.inVehicle?city.moveSpeed:{x:0,y:0,z:0};
-    const fwdLength=Math.hypot(city.camForward.x,city.camForward.y,city.camForward.z)||1;
-    const fwd={x:city.camForward.x/fwdLength,y:city.camForward.y/fwdLength,z:city.camForward.z/fwdLength};
-    const force=Math.abs((vel.x*fwd.x+vel.y*fwd.y+vel.z*fwd.z)-(hit.physical.x*fwd.x+hit.physical.y*fwd.y+hit.physical.z*fwd.z));
+ /** UpdateParameters, CITY_NOISE (PC 0x505BE5, iOS 0x10016fd74).
+  * Web Audio pans positive X right. Probe outwards on that side of the
+  * camera, from one metre to four, at the player's height. */
+ private processCitySide(sound:NativeSound,city:NativeWeatherAudioInput['city']){
+  const sign=sound.currPos.x>0?1:-1,side=sign>0?this.cityRight:this.cityLeft;
+  let speed=1,boost=0;
+  if(city){
+   const {camPos,camRight,camForward:fwd,playerPos}=city;
+   const offset=(d:number)=>({x:camPos.x+camRight.x*d,y:camPos.y+camRight.y*d,z:playerPos.z+camRight.z*d});
+   const hit=city.los(offset(sign),offset(4*sign));
+   if(hit&&hit.entity!==side.last&&Math.abs(camPos.z-playerPos.z)<6){
+    const scale=Math.hypot(fwd.x,fwd.y,fwd.z)||1;
+    const project=(v:NativeVec)=>v.x*fwd.x+v.y*fwd.y+v.z*fwd.z;
+    const force=Math.abs((city.inVehicle?project(city.moveSpeed):0)-project(hit.physical))/scale;
     if(force>.35){
-     const speed=(force-.35)/.95;
-     const dist=Math.hypot(pov.x+city.camRight.x*(right?1:-1)-hit.point.x,pov.y+city.camRight.y*(right?1:-1)-hit.point.y,pov.z+city.camRight.z*(right?1:-1)-hit.point.z);
-     this.updateCitySound(sound,speed*1.75+1.75,audioLog10((1-dist/.6)*speed)*20+30);
+     const ratio=(force-.35)/.95;
+     // Both branches measure from pov + camRight (0x1001700dc,
+     // 0x1001702c0). The falloff divisor in both is six metres.
+     const ref=offset(1);
+     const dist=Math.hypot(ref.x-hit.point.x,ref.y-hit.point.y,ref.z-hit.point.z);
+     speed=ratio*1.75+1.75;
+     boost=audioLog10((1-dist/6)*ratio)*20+30;
     }
-    if(right)this.lastR=hit.entity;else this.lastL=hit.entity;
-   }else this.updateCitySound(sound,1,0);
+   }
+   side.last=hit?.entity;
+  }else side.last=undefined;
+  // Each channel releases its own boost in steps of up to 1.3 dB in
+  // addition to the ordinary 0.3 dB ramp (iOS 0x10017019c).
+  const base=this.defaultVolume(AE.cityNoise),target=base+boost;
+  if(sound.volume<target){
+   sound.volume=Math.min(sound.volume+boost+.3,target);
+   side.residue=boost;
+  }else if(sound.volume>target){
+   const extra=Math.min(1.3,Math.max(0,side.residue));
+   sound.volume=Math.max(sound.volume-.3,base)-extra;
+   side.residue-=extra;
   }
+  sound.speed=speed;
+ }
  /** Service (0x5052F0), once per frame from CWeather::Update. */
   service(input:NativeWeatherAudioInput){
    this.input=input;
@@ -107,9 +118,11 @@ export class NativeWeatherAudio implements NativeAudioEntity {
     const flags=SOUND.forcedFront|SOUND.startPercentage|SOUND.requestUpdates|SOUND.frontEnd;
     for(const [sfx,event,playTime] of [[29,EVENT.windLeft,0],[30,EVENT.windRight,50]] as const)
      if(!this.manager.areSoundsOfThisEventPlayingForThisEntity(event,this))this.manager.playSound({slot:SLOT.frontendGame,sound:sfx,entity:this,position:DEFAULT_POS,volume:-50,flags,playTime,event});
-    // City noise is one event played twice at half-loop offset (stereo bed); check once so the second start is not blocked.
+    // The mobile service starts one loop per side, half a cycle apart
+    // (0x10016f29c..0x10016f340). Check the shared event only once.
     if(!this.manager.areSoundsOfThisEventPlayingForThisEntity(EVENT.cityNoise,this))
-     for(const playTime of [0,50] as const)this.manager.playSound({slot:SLOT.frontendGame,sound:0,entity:this,position:DEFAULT_POS,volume:-50,flags,playTime,event:EVENT.cityNoise});
+     for(const playTime of [0,50] as const)this.manager.playSound({slot:SLOT.frontendGame,sound:0,entity:this,
+      position:{x:playTime ? .906 : -.906,y:.423,z:0},volume:-50,flags,playTime,event:EVENT.cityNoise});
    }
   if(input.rain<=0||input.noRain||!input.outside)this.updateRainSounds(-100);
   else{this.rainVolume=Math.max(this.rainVolume,-50);this.updateRainSounds(this.defaultVolume(AE.rain)+audioLog10(Math.max(input.rain-.2,0)/.8)*20);}

@@ -1,4 +1,6 @@
 import {Quaternion,Vector3,type PerspectiveCamera} from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type {CityNoiseLos} from './NativeWeatherAudio';
 import type {WorldCar} from '../../simulation/WorldCar';
 import type {WorldPlane} from '../../simulation/WorldPlane';
 import type {WorldBike} from '../../simulation/WorldBike';
@@ -9,6 +11,19 @@ import type {NativeCamera,NativeVec} from './NativeSound';
 import type {NativeVehicleAudioInput} from './NativeVehicleAudio';
 /** Browser (x, y up, z south) to native (x, y north, z up). */
 const native=(v:{x:number;y:number;z:number}):NativeVec=>({x:v.x,y:-v.z,z:v.y});
+/** The city sound rays start at player height in native space. Cast
+ * against fixed scenery in Rapier space and report the hit in native axes. */
+export function cityNoiseProbe(world:RAPIER.World,rapier:typeof RAPIER){
+ const flags=rapier.QueryFilterFlags.ONLY_FIXED|rapier.QueryFilterFlags.EXCLUDE_SENSORS;
+ return (from:NativeVec,to:NativeVec):CityNoiseLos|undefined=>{
+  const x=to.x-from.x,y=to.y-from.y,z=to.z-from.z,length=Math.hypot(x,y,z);
+  if(!(length>0))return;
+  const ray=new rapier.Ray({x:from.x,y:from.z,z:-from.y},{x:x/length,y:z/length,z:-y/length});
+  const hit=world.castRay(ray,length,true,flags);
+  if(!hit)return;
+  return {point:native(ray.pointAt(hit.timeOfImpact)),physical:{x:0,y:0,z:0},entity:hit.collider.handle};
+ };
+}
 const q=new Quaternion(),v=new Vector3();
 function axes(rotation:{x:number;y:number;z:number;w:number}){
  q.set(rotation.x,rotation.y,rotation.z,rotation.w);
