@@ -2309,9 +2309,12 @@ async function boot() {
    },point=>{const hit=sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+3,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?point.y+3-hit.timeOfImpact:undefined;});
    // CPed::CreateDeadPedMoney: wads of cash from dead peds (CPickups::CreateSomeMoney).
    const moneyDrops=new MoneyDrops(render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,point=>{const hit=sim.world.castRay(new RAPIER.Ray({x:point.x,y:point.y+3,z:point.z},{x:0,y:-1,z:0}),6,true,RAPIER.QueryFilterFlags.ONLY_FIXED);return hit?point.y+3-hit.timeOfImpact:undefined;});
+  // Recovery takes ownership before the death animation or arrest fade has finished.
+  // Keep script pad reads independent of the gameplay controls.
+  const playerOutOfAction=()=>sim.player.health<=0||law.arrested;
   // Mission contacts, save discs and entrance markers must all wait for the jump
   // and landing tasks to release the player. Ground contact alone can precede that.
-  const playerInControlForMission=()=>sim.player.health>0&&!law.arrested&&!sim.knockdown&&sim.deathRemaining<=0&&
+  const playerInControlForMission=()=>!playerOutOfAction()&&!sim.knockdown&&sim.deathRemaining<=0&&
     !sim.playerInAir&&!sim.fallLanding&&!render.nativeCharacter?.jumping;
   const pickups=new WorldPickups(sim,render.scene,new URL(`${import.meta.env.BASE_URL}play/world/`,location.href).href,{
     weaponForModel:model=>WEAPONS.find(w=>w.model?.toLowerCase()===model.toLowerCase())?.id,
@@ -2720,7 +2723,14 @@ async function boot() {
     carEntry.cancel();bikeApproach=undefined;bikeMount.abandon();
     const car=worldCar?.occupied?worldCar:fleet?.occupied;
     car?.setPedOut(at);
-    (fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane)?.finishExit(at);
+    const bike=fleet?.occupiedBike;
+    if(bike&&sim.player.health<=0){
+      // Re-enabling the capsule at the saddle makes it stand on the frame through
+      // the failure fade. Prefer clear ground beside the bike, even on a slope.
+      const foot=bike.exitFoot();
+      bike.finishExit(foot??at);
+      if(!foot)sim.ignoreVehicleOnExit(bike.body);
+    }else (bike??fleet?.occupiedBoat??fleet?.occupiedPlane)?.finishExit(at);
   }
   /** Shared restoration; scripted resets keep the current native origin and do not run the death/arrest prelude. */
   function restorePlayerDuringResurrection(result:import('./simulation/nativeRestart').RestartResult,scripted=false){
@@ -2801,7 +2811,7 @@ async function boot() {
   // CPad::DisablePlayerControls includes SET_PLAYER_CONTROL, the cutscene flag, and bCamera during a trip skip.
   /** CPad's PLAYERCONTROL_GARAGE: a Pay 'n' Spray holds the player while his car is in it. */
   let garageHold=false;
-  const playerControlsDisabled=()=>loadingCheckpoint()||resumeModelLoad||mission?.playerControl===false||
+  const playerControlsDisabled=()=>playerOutOfAction()||loadingCheckpoint()||resumeModelLoad||mission?.playerControl===false||
     mission?.runtime.game.pads.safeForCutscene[0]===true||sim.playerHeld||skipPadCamera||garageHold;
   const remoteMode=()=>mission?.remote.inRemoteMode===true;
   sim.streamingFocus=()=>{const v=fleet?.remoteVehicle;return v&&!v.disposed?(isScriptCar(v)?v.car.body:v.body).translation():undefined;};
@@ -5288,7 +5298,7 @@ async function boot() {
     const game=mission?.runtime.game,scene=!!game&&(game.cutscene.running||game.widescreenOn),held=scene||playerControlsDisabled();
     // Wasted or busted, nothing CJ could do answers until he is back on his feet: the controls give way, as in a scene,
     // to the screen's own message and its fade.
-    const out=sim.player.health<=0||law.arrested;
+    const out=playerOutOfAction();
     // A side-mission vehicle (a taxi, an ambulance, a police car...) puts up Mission, the port's mission start and cancel.
     if(!playerPassenger){
      let model=ride?.modelId;
@@ -5721,14 +5731,19 @@ async function boot() {
     if (!paused&&!streamingPaused()&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
       worldCar=carEntry.car??fleet?.nearest()??(worldCar?.disposed?undefined:worldCar);
       // CTaskComplexLeaveCar keeps asking CanPedJumpOutCar each frame, slowing the aircraft, until the pilot can go.
-      const planeExitReady=!!fleet?.occupiedPlane?.exitPending&&fleet.occupiedPlane.leaveMode()!=='wait';
-      if(planeExitReady)fleet!.occupiedPlane!.exitPending=false;
+      const pilotPlane=fleet?.occupiedPlane;
+      if(playerOutOfAction()){
+        passengerExitPending=false;
+        if(pilotPlane)pilotPlane.exitPending=false;
+      }
+      const planeExitReady=pilotPlane?.exitPending&&pilotPlane.leaveMode()!=='wait';
+      if(planeExitReady)pilotPlane.exitPending=false;
       if(passengerExitPending){const ride=playerPassenger;if(!ride)passengerExitPending=false;else if(ride.car.disposed){passengerExitPending=false;leavePassengerSeat();}else if(ride.car.canStepOut()?leavePassengerSeat(false,true):ride.car.canJumpOut()&&leavePassengerSeat(false,true,true))passengerExitPending=false;}
       // CPad::DisablePlayerControls (SET_PLAYER_CONTROL off): every pad query answers 0, the exit button included.
       // A ledge drop uses the held level below. Retire the press here so it cannot board a vehicle on landing.
       const clickBeforeEntry=input.pressedBefore('MouseClick','KeyF');
       exitJustDown=input.consume('KeyF')&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
-      if(!sim.climbing&&(exitJustDown||planeExitReady)&&!law.arrested&&!fleet?.entryPlane){
+      if(!sim.climbing&&(exitJustDown||planeExitReady)&&!fleet?.entryPlane){
         // CTaskSimpleJetPack reads the exit-vehicle button itself, to drop the pack.
         if(sim.jetPack){/* the jetpack task owns the button */}
         // A passenger leaves through CTaskComplexLeaveCar too: CTaskSimpleCarWaitToSlowDown (SLOW_ENOUGH_TO_STEP_OR_JUMP,
@@ -5752,7 +5767,7 @@ async function boot() {
          if(fleet?.occupiedPlane){
           const exiting=fleet.occupiedPlane;
           const leave=exiting.leaveMode();
-          if(sim.player.health>0&&leave==='wait')exiting.exitPending=true;
+          if(leave==='wait')exiting.exitPending=true;
           // In the air a step or a jump both leave with the aircraft's velocity; the parachute is the player's choice after.
           else if(!exiting.grounded)exiting.exitAir();
           else if(leave==='jump'){const foot=exiting.exitFoot();if(foot)exiting.jumpOutOnGround(foot);}
@@ -5764,7 +5779,7 @@ async function boot() {
         else if(carEntry.seated)carEntry.exit();
         else if(carEntry.phase==='approach')carEntry.cancel();
         else if(bikeApproach)bikeApproach=undefined;
-        else if(!carEntry.active&&!bikeMount.active&&sim.player.health>0){
+        else if(!carEntry.active&&!bikeMount.active){
           // Recheck at press time. Traffic or an occupied seat may have
           // changed since the last touch prompt refresh.
           const target=entryTarget();
@@ -6154,7 +6169,7 @@ async function boot() {
         applyPlayerDamageEvents();
         const controlsOff=playerControlsDisabled();
         const gettingHit=render.nativeCharacter?.gettingHit;
-        const axes = law.arrested||weapons.stealth||entryBusy||controlsOff||gettingHit?{x:0,y:0}:input.axes();
+        const axes = weapons.stealth||entryBusy||controlsOff||gettingHit?{x:0,y:0}:input.axes();
         // At the wheel the touch stick steers on the iOS port's curve (stickSteering); on foot, and a pad's stick, read straight.
         const steerAxes='touchStick' in axes&&axes.touchStick?{...axes,x:stickSteering(axes.x)}:axes;
         let jumpPressed=input.consume('Space')&&!law.arrested&&!weapons.stealth&&!entryBusy&&!controlsOff&&!padSwitchedOff('jump')&&!playerDown&&!gettingHit&&sim.knockdown===0;
@@ -6214,7 +6229,7 @@ async function boot() {
           else bikeApproach=undefined;
         }
         if(carEntry.active&&(sim.player.health<=0||law.arrested&&!carEntry.seated))carEntry.abandon();
-        for(const pl of fleet?.planes??[])if(pl.entry&&(sim.player.health<=0||law.arrested))pl.cancelEntry();
+        for(const pl of fleet?.planes??[])if(pl.entry&&playerOutOfAction())pl.cancelEntry();
         const entryMotion=carEntry.step(step,{pedal:input.down('KeyW')||input.down('KeyS'),moving:Math.hypot(axes.x,axes.y)>0||input.down('MouseAim'),steer:{x:axes.x,y:axes.y,cameraYaw:controls.cameraYaw},fire:firing});
         carEntry.stepPassengers(step);
         surfaceSprintBlocked=false;
@@ -6319,12 +6334,12 @@ async function boot() {
         const yoke=input.stick&&Math.hypot(input.stick.x,input.stick.y)>.12?input.stick:undefined,yokeCurve=input.stickFromPad?(v:number)=>v:stickSteering;
         const planeControls={throttle:Number(input.down('KeyW'))-Number(input.down('KeyS')),pitch:yoke?-yokeCurve(yoke.y):Number(input.down('ArrowDown'))-Number(input.down('ArrowUp')),roll:yoke?yokeCurve(yoke.x):Number(input.down('KeyD'))-Number(input.down('KeyA')),rudder:Number(input.down('KeyE'))-Number(input.down('KeyQ')),brake:input.down('Space')};
         for(const plane of fleet?.planes??[]){
-         const permitted=!controlsOff&&!law.arrested&&sim.player.health>0&&(!fleet?.remoteVehicle||fleet.remoteVehicle===plane);
+         const permitted=!playerControlsDisabled()&&(!fleet?.remoteVehicle||fleet.remoteVehicle===plane);
          plane.movingPartPad=permitted&&plane.controlled?carPad.stick?.upDown??0:0;
          plane.beforeStep(step,permitted?planeControls:{throttle:0,pitch:0,roll:0,rudder:0,brake:false},aircraftWheelLight);
         }
         for(const plane of fleet?.planes??[])if(plane.entry&&advancePlaneEntry(plane.entry,step)){const {phase,foot}=plane.entry;plane.entry=undefined;if(phase==='getin')plane.finishEnter();else plane.finishExit(foot);}
-        const canDriveBoatOrBike=!controlsOff&&!law.arrested&&sim.player.health>0&&!remoteMode();
+        const canDriveBoatOrBike=!playerControlsDisabled()&&!remoteMode();
         const cycling=fleet?.occupiedBike&&!fleet.occupiedBike.motorbike?input.bicycleControls():undefined;
         const pedals=canDriveBoatOrBike&&(fleet?.occupiedBoat||fleet?.occupiedBike)?cycling?.pedals??input.vehiclePedals():undefined;
         const boatOrBikeInput=pedals?{throttle:pedals.accelerate-pedals.reverse,steer:steerAxes.x,brake:input.down('Space'),pedals}:undefined;

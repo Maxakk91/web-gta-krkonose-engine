@@ -1,10 +1,10 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Page} from '@playwright/test';
 import {skipPrologueScene} from './introTutorial';
 import {endStoryMission} from './freeRoam';
 
 test.setTimeout(120000);
 
-test('a death without an animation timer leaves the tutorial bike and camera at the hospital on foot',async({page})=>{
+async function boardTutorialBike(page:Page){
  await page.goto('/');
  await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click();
  await skipPrologueScene(page,'PROLOG1');
@@ -13,7 +13,14 @@ test('a death without an animation timer leaves the tutorial bike and camera at 
   return m.playerControl&&m.runtime.game.displayAreaName&&g.sim.money===350&&g.sim.player.grounded;
  });
  await page.keyboard.press('KeyF',{delay:100});
- await page.waitForFunction(()=>(window as any).__game.fleet()?.occupiedBike);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game,b=g.fleet()?.occupiedBike;
+  return b&&!g.bikeMount().active&&g.bikeMount().ready(b);
+ });
+}
+
+test('a death without an animation timer leaves the tutorial bike and camera at the hospital on foot',async({page})=>{
+ await boardTutorialBike(page);
  await page.evaluate(()=>{
   const g=(window as any).__game;
   if(g.sim.deathRemaining!==0)throw Error('Unexpected death timer');
@@ -99,3 +106,40 @@ test('a living reset does not count toward the seventh death and the next hospit
   return [g.sim.player.health,b.playerInfo.maxHealth,b.stats.get(24),b.stats.get(135)];
  })).toEqual([101,101,579,1]);
 });
+
+for(const exiting of [false,true]){
+ test(`the tutorial rider cannot ${exiting?'finish':'start'} a dismount while dying`,async({page})=>{
+  await boardTutorialBike(page);
+  if(exiting){
+   await page.keyboard.press('KeyF');
+   await page.waitForFunction(()=>(window as any).__game.bikeMount().active);
+  }
+  const start=await page.evaluate(()=>{const g=(window as any).__game;g.sim.killPlayer();return g.gameTimeMs();});
+  if(!exiting)await page.keyboard.press('KeyF',{delay:100});
+  await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+400,start);
+  expect(await page.evaluate(()=>{
+   const g=(window as any).__game;
+   return {dying:g.sim.deathRemaining>0,mounted:!!g.fleet().occupiedBike,dismounting:g.bikeMount().active};
+  })).toEqual({dying:true,mounted:true,dismounting:false});
+  // The recovery camera sees the body for several seconds before the hospital fade.
+  await page.waitForFunction(t=>{
+   const g=(window as any).__game;
+   return g.gameTimeMs()>t+4700&&!g.fleet().occupiedBike;
+  },start);
+  const fallen=await page.evaluate(()=>{
+   const g=(window as any).__game,p=g.sim.player.position;
+   return {health:g.sim.player.health,y:p.y,ground:g.groundAt(p.x,p.z,p.y+1)};
+  });
+  expect(fallen.health).toBe(0);
+  expect(fallen.ground).not.toBeNull();
+  expect(Math.abs(fallen.y-fallen.ground)).toBeLessThan(.15);
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game;
+   return g.sim.player.health>0&&g.sim.player.grounded&&!g.state().terrainHold;
+  });
+  expect(await page.evaluate(()=>{
+   const g=(window as any).__game;
+   return {mounted:!!g.fleet().occupiedBike,collider:g.sim.playerCollider.isEnabled(),visits:g.missionForProfiling().runtime.game.stats.get(135)};
+  })).toEqual({mounted:false,collider:true,visits:1});
+ });
+}

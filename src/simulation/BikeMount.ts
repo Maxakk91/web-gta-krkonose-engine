@@ -134,7 +134,7 @@ export class BikeMount {
  }
  /** CTaskComplexLeaveCar for the rider: step off, tumble off the back at speed, or brake until one is possible. */
  dismount(bike:WorldBike){
-  if(this.phase||!bike.occupied||!this.ready(bike))return false;
+  if(this.phase||this.sim.player.health<=0||!bike.occupied||!this.ready(bike))return false;
   this.bike=bike;
   const v=bike.body.linvel(),w=bike.body.angvel();
   if(bikeCanStepOut(v,w))return this.beginGetOff(bike);
@@ -188,9 +188,11 @@ export class BikeMount {
   // A bike deleted or cleared away under the mount or dismount ends it (its body is gone).
   if(bike.disposed){this.abandon();return;}
   if(bike.wrecked&&this.phase!=='jumpOff'){this.abandon();return;}
-  // An interrupted mount must not seat the player when its animation ends.
-  // A seated rider still belongs to the exit or recovery task.
-  if(this.entering&&(this.sim.player.health<=0||this.sim.knockdown>0||arrested)){this.abandon();return;}
+  // Recovery owns a seated rider. A voluntary exit must not detach them mid-fade.
+  // A forced pull-off or a jump already clear of the saddle has its own motion.
+  const leaving=this.phase==='waitSlow'||this.phase==='getOff'||this.phase==='jumpOff'&&!this.setOut;
+  const interrupted=(this.entering||leaving)&&(this.sim.player.health<=0||arrested);
+  if(interrupted||this.entering&&this.sim.knockdown>0){this.abandon();return;}
   // CTaskComplexLeaveCar::ControlSubTask winds the leave up once the rider is already out (a tip-over or knock-off).
   if(!this.entering&&!this.setOut&&!bike.occupied){this.finish();return;}
   const clip=this.clipFor(),previous=this.time;this.time+=dt;
