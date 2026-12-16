@@ -11,16 +11,20 @@ import {requireAsset} from '../assets/binary';
 export const NUM_BRIEF_MESSAGES=8,NUM_BIG_MESSAGE_SLOTS=4,NUM_MESSAGE_STYLES=7,NUM_PREVIOUS_BRIEFS=20;
 /** eMessageStyle indices used by ClearMessages' mission-title exemption. */
 export const STYLE_BOTTOM_RIGHT=1,STYLE_MIDDLE_SMALLER_HIGHER=4;
-const EMPTY_NUMBERS=[-1,-1,-1,-1,-1,-1] as const;
+const EMPTY_NUMBERS=Object.freeze([-1,-1,-1,-1,-1,-1]);
 
 export interface ScmMessage {key:string;insert?:string;flags:number;visibleTime:number;createdAt:number;numbers:readonly number[];previousBrief:boolean}
 export interface ScmPreviousBrief {key:string;numbers:readonly number[];insert?:string}
 type Slot=ScmMessage|undefined;
 
-function numbers(values?:readonly number[]){
- if(!values)return EMPTY_NUMBERS;requireAsset(values.length===6,'Messages carry exactly six insertable numbers.');return [...values];
+function checkNumbers(values:readonly number[]){
+ requireAsset(values.length===6,'Messages carry exactly six insertable numbers.');
 }
-function sameNumbers(a:readonly number[],b:readonly number[]){return a.every((n,i)=>n===b[i]);}
+function numbers(values?:readonly number[]){
+ if(!values||values===EMPTY_NUMBERS)return EMPTY_NUMBERS;
+ checkNumbers(values);return [...values];
+}
+function sameNumbers(a:readonly number[],b:readonly number[]){return a===b||a.every((n,i)=>n===b[i]);}
 
 export class ScmMessages {
  readonly briefs:Slot[]=new Array(NUM_BRIEF_MESSAGES).fill(undefined);
@@ -52,16 +56,18 @@ export class ScmMessages {
  }
  /** CMessages::AddToPreviousBriefArray (0x69DD50): skip duplicates, shift the used prefix right, insert at zero. */
  addToPreviousBriefArray(key:string,values:readonly number[]=EMPTY_NUMBERS,insert?:string){
-  const entry:ScmPreviousBrief={key,numbers:numbers(values),insert};
+  // Process offers the front brief every frame. Compare in place and only
+  // take a snapshot when adding a new entry to the history.
+  if(values!==EMPTY_NUMBERS)checkNumbers(values);
   let i=0;
   for(;i<NUM_PREVIOUS_BRIEFS;i++){
    const previous=this.previousBriefs[i];
    if(!previous)break;
-   if(previous.key===key&&previous.insert===insert&&sameNumbers(previous.numbers,entry.numbers))return;
+   if(previous.key===key&&previous.insert===insert&&sameNumbers(previous.numbers,values))return;
   }
   if(i===NUM_PREVIOUS_BRIEFS)i=NUM_PREVIOUS_BRIEFS-1;
   for(let k=i;k>0;k--)this.previousBriefs[k]=this.previousBriefs[k-1];
-  this.previousBriefs[0]=entry;
+  this.previousBriefs[0]={key,numbers:values===EMPTY_NUMBERS?values:[...values],insert};
  }
  /** CMessages::ClearMessages (0x69DCD0). */
  clearMessages(ignoreMissionTitle:boolean){

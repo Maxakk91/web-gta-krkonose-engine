@@ -40,6 +40,33 @@ test('previous briefs skip exact duplicates, keep twenty entries and shift older
  expect(()=>m.addToPreviousBriefArray('X',[1,2])).toThrow('six');
 });
 
+test('reprinting a chase warning refreshes its expiry without copying its empty number slots',()=>{
+ const m=new ScmMessages();
+ m.addMessageJump('INTRO2G',6000,1,true,100);
+ const first=m.previousBriefs[0]!;
+ expect(Object.isFrozen(first.numbers)).toBe(true);
+ for(let now=120;now<=900;now+=20){
+  m.addMessageJump('INTRO2G',6000,1,true,now);m.process(now);
+  expect(m.briefs[0]!.numbers).toBe(first.numbers);
+  expect(m.previousBriefs[0]).toBe(first);
+ }
+ expect(m.previousBriefs[1]).toBeUndefined();
+ m.process(6900);expect(m.briefs[0]?.key).toBe('INTRO2G');
+ m.process(6901);expect(m.briefs[0]).toBeUndefined();
+});
+
+test('history snapshots caller-owned number slots and validates even a matching prefix',()=>{
+ const m=new ScmMessages(),values=[5,4,3,2,1,0];
+ m.addToPreviousBriefArray('TALLY',values);
+ const first=m.previousBriefs[0]!;
+ values[0]=6;
+ m.addToPreviousBriefArray('TALLY',values);
+ expect(first.numbers[0]).toBe(5);
+ expect(m.previousBriefs[1]).toBe(first);
+ expect(m.previousBriefs[0]?.numbers[0]).toBe(6);
+ expect(()=>m.addToPreviousBriefArray('TALLY',[...values,0])).toThrow('six');
+});
+
 test('process expires the front message, promotes the next with a fresh timestamp and mirrors the front into previous briefs',()=>{
  const m=new ScmMessages();
  m.addMessageQ('A',100,0,false,0);m.addMessageQ('B',100,0,false,0);
