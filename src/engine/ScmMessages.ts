@@ -28,6 +28,10 @@ function sameNumbers(a:readonly number[],b:readonly number[]){return a===b||a.ev
 
 export class ScmMessages {
  readonly briefs:Slot[]=new Array(NUM_BRIEF_MESSAGES).fill(undefined);
+ /** A brief issued and withdrawn in the same script frame never reaches
+  * the HUD queue. Navigation can still identify the interrupted direction. */
+ private withdrawn?:ScmMessage;
+ get withdrawnKey(){return this.withdrawn?.key;}
  readonly big:Slot[][]=Array.from({length:NUM_MESSAGE_STYLES},()=>new Array<Slot>(NUM_BIG_MESSAGE_SLOTS).fill(undefined));
  readonly previousBriefs:(ScmPreviousBrief|undefined)[]=new Array(NUM_PREVIOUS_BRIEFS).fill(undefined);
  /** ClearThisPrintBigNow also blanks CHud's big-message buffer for the style. */
@@ -42,6 +46,7 @@ export class ScmMessages {
   let index=showInstantly?0:this.briefs.findIndex(slot=>!slot);
   if(index<0)return;
   this.briefs[index]=message;
+  if(index===0)this.withdrawn=undefined;
   if(previousBrief&&(showInstantly||index===0))this.addToPreviousBriefArray(key,message.numbers,insert);
  }
  addMessageQ(key:string,time:number,flags:number,previousBrief:boolean,nowMs:number){this.addMessage2(key,time,flags,previousBrief,false,nowMs);}
@@ -77,7 +82,7 @@ export class ScmMessages {
   }
   this.clearSmallMessagesOnly();
  }
- clearSmallMessagesOnly(){this.briefs.fill(undefined);}
+ clearSmallMessagesOnly(){this.briefs.fill(undefined);this.withdrawn=undefined;}
  clearPreviousBriefArray(){this.previousBriefs.fill(undefined);}
  private static clearThisPrintImpl(messages:Slot[],key:string,nowMs:number,onFirstCleared?:(message:ScmMessage)=>void){
   for(;;){
@@ -98,7 +103,9 @@ export class ScmMessages {
  }
  /** CMessages::ClearThisPrint (0x69EA30): a promoted front message re-enters the previous briefs. */
  clearThisPrint(key:string,nowMs:number){
+  const front=this.briefs[0];
   ScmMessages.clearThisPrintImpl(this.briefs,key,nowMs,message=>this.addToPreviousBriefArray(message.key,message.numbers,message.insert));
+  if(front?.key===key&&!this.briefs[0]&&front.createdAt===(nowMs>>>0))this.withdrawn=front;
  }
  /** CMessages::ClearThisBigPrint (0x69EBE0). */
  clearThisBigPrint(key:string,nowMs:number){for(const stack of this.big)ScmMessages.clearThisPrintImpl(stack,key,nowMs);}
@@ -114,6 +121,7 @@ export class ScmMessages {
   * forward, which is the behaviour reproduced. */
  process(nowMs:number){
   nowMs=nowMs>>>0;
+  if(this.withdrawn&&this.withdrawn.createdAt!==nowMs)this.withdrawn=undefined;
   const expire=(messages:Slot[])=>{
    const front=messages[0];
    if(!front)return;

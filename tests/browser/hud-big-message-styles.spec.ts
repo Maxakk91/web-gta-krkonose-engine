@@ -39,6 +39,34 @@ async function resultHud(page:Page){
  });
 }
 
+test('the companion direction yields to script and loading prompts without counting as a brief',async({page})=>{
+ await page.setViewportSize({width:667,height:375});
+ await resultHud(page);
+ const states=await page.evaluate(()=>{
+  const hud=(window as any).__resultHUD;
+  const prompt=document.querySelector('.prompt')!;
+  const lines:string[]=[];
+  const read=()=>lines.push(prompt.textContent!);
+  hud.setGraphicsNotice('Graphics adjusted');
+  hud.setCompanionNotice('Meet Ryder at the blue marker (1075 m).');
+  const active=hud.messageShowing;
+  read();
+  hud.message('Mission instruction');
+  read();
+  hud.setLoadingNotice('Loading');
+  read();
+  hud.setLoadingNotice('');
+  read();
+  hud.message('');
+  read();
+  hud.setCompanionNotice();
+  read();
+  return {active,lines};
+ });
+ const cue='Meet Ryder at the blue marker (1075 m).';
+ expect(states).toEqual({active:false,lines:[cue,'Mission instruction','Loading','Mission instruction',cue,'Graphics adjusted']});
+});
+
 test('a simultaneous mission result stays clear when a visible death or arrest message rotates',async({page})=>{
  await resultHud(page);
  for(const label of ['wasted','busted']){
@@ -130,13 +158,16 @@ test('regroup distances stay together between the steering arrows and pedals',as
   const layouts=await page.evaluate(async()=>{
    const path='/src/ui/nativeRadar.ts',{regroupInstruction}=await import(path);
    const h=(window as any).__resultHUD;
-   const measure=(x:number,waitingRider:boolean)=>{
+   h.message('');
+   const measure=(x:number,waitingRider:boolean,radar=true)=>{
     const key=waitingRider?'INTRO2J':'INTRO2G';
-    h.message(regroupInstruction(key,[{friendly:true,waitingRider,x,z:0}],{x:0,z:0},true,Math.PI/2));
+    const text=regroupInstruction(key,[{friendly:true,waitingRider,x,z:0}],{x:0,z:0},radar,Math.PI/2);
+    if(waitingRider)h.setCompanionNotice(text);
+    else h.message(text);
     const prompt=h.element.querySelector('.prompt'),node=prompt.firstChild;
     const range=document.createRange();
     if(waitingRider){
-     range.setStart(node,node.textContent.indexOf('445'));range.setEnd(node,node.length);
+     range.setStart(node,node.textContent.indexOf(String(x)));range.setEnd(node,node.textContent.indexOf('m',range.startOffset)+1);
     }
     const units=range.getClientRects().length;
     range.selectNodeContents(prompt);
@@ -144,9 +175,9 @@ test('regroup distances stay together between the steering arrows and pedals',as
     return {units,left:Math.min(...rects.map(r=>r.left)),right:Math.max(...rects.map(r=>r.right)),
      bottom:Math.max(...rects.map(r=>r.bottom)),lines:rects.length};
    };
-   return [measure(445,true),measure(82,false),measure(-82,false)];
+   return [measure(445,true),measure(1075,true),measure(1075,true,false),measure(82,false),measure(-82,false)];
   });
-  expect(layouts[0].units).toBe(1);
+  for(const layout of layouts.slice(0,3))expect(layout.units).toBe(1);
   for(const layout of layouts){
    expect(layout.lines).toBeGreaterThan(0);
    expect(layout.lines).toBeLessThanOrEqual(2);

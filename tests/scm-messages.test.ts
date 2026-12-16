@@ -16,6 +16,34 @@ function run(code:number[][],nowMs=0,world?:ScmWorldCommands){
 }
 const keys=(slots:readonly ({key:string}|undefined)[])=>slots.map(s=>s?.key??null);
 
+test('a same-frame print and clear can inform navigation without restoring the brief',()=>{
+ const m=new ScmMessages();
+ const withdraw=(now:number)=>{
+  m.addMessageJump('INTRO2J',6000,1,true,now);
+  m.clearThisPrint('INTRO2J',now);
+  m.process(now);
+ };
+ withdraw(100);
+ expect(m.withdrawnKey).toBe('INTRO2J');
+ expect(m.briefs.some(Boolean)).toBe(false);
+ expect(m.previousBriefs.filter(Boolean)).toHaveLength(1);
+ m.process(133);
+ expect(m.withdrawnKey).toBeUndefined();
+ withdraw(166);
+ m.clearSmallMessagesOnly();
+ expect(m.withdrawnKey).toBeUndefined();
+ withdraw(200);
+ m.addMessageJump('DIALOGUE',4000,1,true,200);
+ expect(m.withdrawnKey).toBeUndefined();
+ m.clearThisPrint('DIALOGUE',233);
+ expect(m.withdrawnKey).toBeUndefined();
+ m.addMessageJump('INTRO2J',6000,1,true,266);
+ m.addMessageQ('NEXT',1000,1,true,266);
+ m.clearThisPrint('INTRO2J',266);
+ expect(m.briefs[0]?.key).toBe('NEXT');
+ expect(m.withdrawnKey).toBeUndefined();
+});
+
 test('brief messages queue into free slots, jump to the front instantly and record previous briefs',()=>{
  const m=new ScmMessages();
  m.addMessageQ('A',1000,0,true,10);m.addMessageQ('B',1000,0,true,10);

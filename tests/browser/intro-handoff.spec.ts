@@ -155,9 +155,23 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
    await waitForRider(462591,1644.773,-1051.334,67,10,12,12);
    await stageRendezvous(1647.773,-1051.334,22.898,[67]);
    await waitForScript(466766,468865);
+   // Let the periodic rider check see Ryder in range before leaving him
+   // behind. The mission only freezes a bike on the transition out of range.
+   await page.waitForFunction(()=>(window as any).__game.intro1Retry.locals.getInt32(59*4,true)===1,undefined,{timeout:12000});
    await stageRendezvous(2493.820,-1669.910,12.800,['CJ']);
    await waitForRider(466839,2493.820,-1669.910,66,4,3.5,65);
+   // Smoke's arrival clears INTRO2J every frame, even with Ryder held
+   // across town. The direction stays outside the script's brief queue.
+   await stageRendezvous(2490.820,-1669.910,12.800,[65]);
+   await page.waitForFunction(()=>{
+    const g=(window as any).__game,m=g.missionForProfiling();
+    return m.radarBlips().some((b:any)=>b.friendly&&b.waitingRider)&&
+     !m.runtime.game.messages.briefs[0]&&!g.intro1Retry.registeredMissionPass;
+   },undefined,{timeout:12000});
+   const prompt=page.locator('.prompt');
+   await expect(prompt).toContainText('Meet Ryder at the blue marker');
    await stageRendezvous(2496.820,-1669.910,12.800,[66,65]);
+   await expect(prompt).not.toContainText('Meet Ryder');
    for(const label of [-17756,-18131]){
     await page.waitForFunction(label=>{
      const t=(window as any).__game.intro1Retry;

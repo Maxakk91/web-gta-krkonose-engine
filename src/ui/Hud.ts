@@ -32,6 +32,7 @@ export class Hud {
   private messageUntil = 0;
   private messageText = '';
   private graphicsNotice = '';
+  private companionNotice = '';
   private graphicsUntil = 0;
   private terrainNotice = '';
   private loadingNotice = '';
@@ -255,8 +256,13 @@ export class Hud {
     this.graphicsUntil=this.messageClock()+6000;
     this.drawPrompt();
   }
+  setCompanionNotice(text = '') {
+    if(this.companionNotice===text)return;
+    this.companionNotice=text;
+    this.drawPrompt();
+  }
   private drawPrompt() {
-    const text = this.terrainNotice || this.loadingNotice || this.messageText || this.graphicsNotice;
+    const text = this.terrainNotice || this.loadingNotice || this.messageText || this.companionNotice || this.graphicsNotice;
     if (this.prompt.textContent !== text) this.prompt.textContent = text;
   }
   /** CHud::SetHelpMessage: the top-left help box. DrawHelpText is not reversed; the box shows for `milliseconds`. */

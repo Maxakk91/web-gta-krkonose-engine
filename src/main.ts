@@ -7104,7 +7104,14 @@ async function boot() {
      if(game&&!paused){
       const text=scriptMessageText;
       const brief=game.messages.briefs[0];
-      const regroup=brief&&regroupInstruction(brief.key,missionBlips,sim.player.position,display.radarMode!=='off'&&game.displayRadar!==false,
+      const radar=display.radarMode!=='off'&&game.displayRadar!==false;
+      // INTRO1 clears Ryder's warning when the other companion is near,
+      // even if Ryder is frozen outside streaming range. With no bike
+      // heading, regroupInstruction only accepts an actual hold.
+      const withdrawn=game.messages.withdrawnKey;
+      hud.setCompanionNotice(!brief&&withdrawn&&!game.widescreenOn&&!game.cutscene.running&&mission?.playerControl&&sim.player.health>0
+       ?regroupInstruction(withdrawn,missionBlips,sim.player.position,radar):undefined);
+      const regroup=brief&&regroupInstruction(brief.key,missionBlips,sim.player.position,radar,
        touch&&fleet?.occupiedBike?sim.player.heading:undefined);
       const briefKey=brief?`${brief.key}|${brief.createdAt}|${regroup??''}`:'';
       if(briefKey!==shownScript.brief){
