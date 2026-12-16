@@ -4396,8 +4396,7 @@ async function boot() {
       prop.damaged({result:objectDamage(prop.state,hit.damage,prop.effect,prop.colDamageMultiplier),damage:hit.damage,point:hitPoint,normal:up});
     }
   };
-  let loadRequest = 0;
-  /** Set while the game waits for streamed terrain; cleared only when play resumes. */
+  /** Streaming and the pause menu can hold the simulation independently. */
   let terrainPause=false;
   /** The safety boundary hold: the simulation stands still until the window arrives, as the original hitches while
    * CStreaming catches up, but the view, the pointer lock and held keys stay; no menu opens. */
@@ -4804,7 +4803,6 @@ async function boot() {
   const scriptMessageText=(m:{key:string;insert?:string;numbers:readonly number[]})=>gxtHudText(insertNumbers(gxtText(m.key,m.key).replace('~a~',m.insert?gxtText(m.insert,m.insert):''),...m.numbers));
   function pause() {
     if(saveDialog.open)return;
-    loadRequest++;
     if (!started) return;
     // One overlay at a time: the pause menu closes the map and the arsenal rather than opening over them.
     paused = true;
@@ -4831,7 +4829,6 @@ async function boot() {
   const OPENING_LOADING_MS=1500;
   function play() {
     if(saveDialog.open||graphicsLost)return;
-    terrainHold(false);
     if (!started) {
       started = true;
       campaignActions.hidden=true;
@@ -4847,12 +4844,14 @@ async function boot() {
       if (storyStartupMessage && !mission && !checkpoint) hud.message(storyStartupMessage, 10000);
       if (checkpoint||openingHoldAt!==undefined) { cameraFade.alpha = 255; cameraFade.value = 255; cameraFade.fading = false; hud.drawCameraFade(255, true); }
     }
-    paused = false; sound.setPlaying(true); last = performance.now(); clock.reset(); input.clear(); hud.setMenu(false); hud.menuMessage(''); canvas.focus();
+    // Resume releases only the menu. The streaming pass runs after physics
+    // and must register the destination collision before releasing its hold.
+    if(pendingScriptScene&&!scriptSceneLoaded(pendingScriptScene))terrainHold(true);
+    paused = false; sound.setPlaying(!terrainPause); last = performance.now(); clock.reset(); input.clear(); hud.setMenu(false); hud.menuMessage(''); canvas.focus();
     // A tap on the menu's button is the gesture a phone needs to go fullscreen.
     if (touch) { void goFullscreen().then(onUpright); void screenAwake?.hold(true); screenIdled=false; armBackButton(); if(!storageAsked){storageAsked=true;void keepStorage(navigator.storage,installedAtLaunch);} }
     // Terrain loading that gave up after failures in a row tries again from where the player stands.
     follower?.retry();
-    if(pendingScriptScene&&!scriptSceneLoaded(pendingScriptScene))terrainHold(true);
     const preparation=scriptScenePreparation;
     if(preparation&&!preparation.ready&&preparation.failures>=REGION_FAILURE_LIMIT){
       preparation.failures=0;
@@ -5150,7 +5149,7 @@ async function boot() {
     scriptObjectViews:()=>scriptObjectViews,
     /** The mission itself, so a measurement can step it on its own and see what a frame of script costs. */
     missionForProfiling:()=>mission,
-    sceneForProfiling:()=>{const p=sim.player.position,area=mission?.runtime.game.currentArea??0;return{paused,terrainPause,scriptAreaHold,savedTransferInstalling,followBoundaryPaused,pendingFollowing:!!pendingFollowingData,pendingPrebuild:!!pendingPrebuild,area:importedScene?.area,wanted:area,interiorBounds:scriptInteriorBounds.length,nearbyInterior:scriptPointHasInterior(scriptInteriorBounds,area,{x:p.x,y:-p.z,z:p.y}),centre:interiorCentre,dirty:scriptSceneDirty,cutscene:cutscenes?.state,cutsceneReturn,cutsceneFocus,savedTransfer,interiorTransfer:!!interiorTransfer,installingScene,player:{...p}};},
+    sceneForProfiling:()=>{const p=sim.player.position,area=mission?.runtime.game.currentArea??0;return{paused,terrainPause,scriptAreaHold,savedTransferInstalling,pendingFollowing:!!pendingFollowingData,pendingPrebuild:!!pendingPrebuild,area:importedScene?.area,wanted:area,interiorBounds:scriptInteriorBounds.length,nearbyInterior:scriptPointHasInterior(scriptInteriorBounds,area,{x:p.x,y:-p.z,z:p.y}),centre:interiorCentre,dirty:scriptSceneDirty,cutscene:cutscenes?.state,cutsceneReturn,cutsceneFocus,savedTransfer,interiorTransfer:!!interiorTransfer,installingScene,player:{...p}};},
     /** The installed placement graph and model-swap ledger, for terrain measurements. */
     terrainForProfiling:()=>importedScene,
     buildingSwaps:()=>buildingSwaps.snapshot(),
@@ -7253,10 +7252,10 @@ async function boot() {
   let lastSwap:{ms:number;latencyMs:number;workerMs:number;timings:Record<string,number>;parts:number;placements:number;reusedPlacements:number;pooledModels:number;payloadMB:number;resident:number;prebuiltMs:number;stages:Record<string,number>}|undefined;
   /** The models the installed window holds, which the next request lets the worker leave out of its message. */
   let residentModels=new Map<string,ResidentModel>();
-  let pendingFollowingData:TerrainUpdate|undefined,followBoundaryPaused=false;
+  let pendingFollowingData:TerrainUpdate|undefined;
   /** How far round CJ an interior's scene counts as having its collision in. */
   const INTERIOR_COLLISION_REACH=150;
-  let follower:SceneRegionFollower|undefined,followResume=0;
+  let follower:SceneRegionFollower|undefined;
   function discardFollowWindow(id?:number){
     if(followRequest&&(id===undefined||followRequest.id===id)){
       clearTimeout(followRequest.replyTimeout);followRequest=undefined;
@@ -7437,7 +7436,7 @@ async function boot() {
       if(pendingScriptScene)follower.primeNext=true;
       console.warn(`Terrain window ${id} failed; retrying. ${message}`);return;
     }
-    followBoundaryPaused=false;pause();menuBusy(false);
+    pause();menuBusy(false);
     hud.menuMessage(navigator.onLine===false?'No connection: this part of San Andreas has not been downloaded yet. The current area is still available; Resume once the connection is back.'
       :`${message} Automatic terrain loading stopped; the current area is still available. Resume to try loading again.`);
   }
@@ -7625,7 +7624,6 @@ async function boot() {
     const followVelocity=motion?{x:motion.x,z:motion.z}:{x:Math.sin(sim.player.heading)*sim.player.speed,z:Math.cos(sim.player.heading)*sim.player.speed};
     const request=follower?.request(focus,eligible,focused&&!fleet?.remoteVehicle?{x:0,z:0}:followVelocity);
     if(!request)return;
-    followResume=loadRequest;followBoundaryPaused=false;
     followRequest={id:request.id,sentAt:performance.now(),
       scriptView:staticWorld?.scriptView,
       replyTimeout:setTimeout(()=>failFollowing(request.id,'The terrain request timed out.'),staticWorld?45000:30000)};
@@ -7696,7 +7694,7 @@ async function boot() {
     if(automatic&&(!tripSkipTerrain&&!playerMayTakeTerrain()||sim.deathRemaining>0)){pendingFollowingData=data;return;}
     if(!automatic&&follower?.snapshot().pending){sceneChannel?.postMessage({type:'region-error',message:'Wait for the following terrain request.'});return;}
     if(automatic&&installingScene){pendingFollowingData=data;return;}
-    let autoResume=false,completed=false,resumeVersion=loadRequest,replacementStarted=false;
+    let completed=false,replacementStarted=false;
     if(!importedScene||installingScene){
       data.prebuilt?.dispose();
       if(automatic)failFollowing(data.followId!,'The current terrain is unavailable.');
@@ -7720,7 +7718,6 @@ async function boot() {
       if(vegetation&&'proceduralAssets' in data)vegetation.proceduralAssets=data.proceduralAssets as SceneVegetation['proceduralAssets'];
       if(!alive||automatic&&!follower?.matches(data.followId!))return;
       if(automatic&&(!tripSkipTerrain&&!playerMayTakeTerrain()||sim.deathRemaining>0)){pendingFollowingData=data;return;}
-      resumeVersion=loadRequest;autoResume=automatic&&followBoundaryPaused&&followResume===loadRequest&&!document.hidden;
       const modifiers=data.timecycleBoxes??[];prepareTimecycleBoxes(modifiers);
       const preserve=data.preservePosition===true;
       if(preserve&&!quiet&&(!playerMayTakeTerrain()||sim.deathRemaining>0))throw new Error('Keep position requires a standing, flying or falling player.');
@@ -7825,8 +7822,7 @@ async function boot() {
       if(replacementStarted||pendingFollowingData!==data){data.prebuilt?.dispose();data.prebuilt=undefined;}
       installingScene=false;
       if(automatic&&(completed||!follower?.matches(data.followId!)))discardFollowWindow(data.followId!);
-      if(completed)followBoundaryPaused=false;
-      if(alive){if(!menuQuiet)menuBusy(false);if(completed&&autoResume&&paused&&loadRequest===resumeVersion&&!document.hidden)play();}
+      if(alive&&!menuQuiet)menuBusy(false);
     }
   };
   /** CEntryExit::TransitionFinished once the screen is black: CStreaming::LoadScene at the spawn point's exit in its
@@ -11254,7 +11250,7 @@ async function boot() {
               if(follower?.finish(data.followId,true)){
                 if(followRequest&&followRequest.id===data.followId&&pendingScriptScene&&
                    followRequest.scriptView===pendingScriptScene.point)pendingScriptScene.empty=true;
-                discardFollowWindow(data.followId);followBoundaryPaused=false;
+                discardFollowWindow(data.followId);
               }
               return;
             }

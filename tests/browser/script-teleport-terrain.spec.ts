@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {installTerrainReplyGate} from './terrainReplyGate';
 import {endStoryMission,stageGroveStreet} from './freeRoam';
 
 test('scripted transfers preserve the authored height and release as soon as the destination collision is ready',async({page})=>{
@@ -403,4 +404,59 @@ test('the OG Loc street clears the scripted player and pedestrian from the pavem
   expect(result.high).toBeLessThan(.08);
   expect(result.colliderDelta).toBeLessThan(.001);
  }
+});
+
+test('Resume during a delayed transfer to the barber keeps both physics and mission time held',async({page},info)=>{
+ test.setTimeout(100000);
+ await installTerrainReplyGate(page);
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const state=(window as any).__game.state();
+  return state.player.grounded&&!state.terrainHold&&state.following?.pending===null;
+ });
+ await page.evaluate(()=>{
+  const host=window as any;
+  host.terrainReplyGate.hold=true;
+  host.__game.missionForProfiling().runtime.world.setPedCoordinates(1,2074,-1793.9,12.66);
+ });
+ await page.waitForFunction(()=>(window as any).terrainReplyGate.replies.length===1);
+ const state=()=>page.evaluate(()=>{
+  const g=(window as any).__game,s=g.state();
+  return {held:s.terrainHold,tick:s.tick,time:g.gameTimeMs(),height:s.player.position.y,holds:s.following.holds.count,mission:g.missionForProfiling().elapsed};
+ });
+ const before=await state();
+ expect(before.held).toBe(true);
+ await page.keyboard.press('Escape');
+ // Delay presentation for 125 ms after the click, as on a busy phone.
+ await page.getByRole('button',{name:'Resume game'}).evaluate(async button=>{
+  const request=window.requestAnimationFrame;
+  const pending:FrameRequestCallback[]=[];
+  window.requestAnimationFrame=callback=>-pending.push(callback);
+  try{
+   await new Promise(request.bind(window));
+   (button as HTMLButtonElement).click();
+   await new Promise(resolve=>setTimeout(resolve,125));
+  }finally{
+   window.requestAnimationFrame=request;
+   for(const callback of pending)requestAnimationFrame(callback);
+  }
+ });
+ await page.screenshot({path:info.outputPath('waiting.png')});
+ await page.evaluate(async()=>{for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);});
+ const after=await state();
+ console.log('Pending terrain at Resume',{before,after});
+ expect(after).toEqual(before);
+ await page.evaluate(()=>{
+  const gate=(window as any).terrainReplyGate;
+  gate.hold=false;gate.release();
+ });
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return !s.terrainHold&&s.player.grounded;
+ });
+ const landed=await state();
+ expect(landed.time).toBeGreaterThan(before.time);
+ expect(landed.height).toBeGreaterThan(11.5);
 });
