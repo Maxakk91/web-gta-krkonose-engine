@@ -41,10 +41,10 @@ src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11392	AST	2396	11	976-987,1218,2903,4696-4698,5276,5958,6615,7804,9262,9292,10938
+src/main.ts	11412	AST	2401	11	986-997,1228,2913,4706-4708,5286,5968,6625,7821,9279,9309,10958
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
-src/render/NativeCharacter.ts	1188	AST	190	0	-
+src/render/NativeCharacter.ts	1189	AST	191	0	-
 src/render/NativeGrassPass.ts	117	AST	7	0	-
 src/render/Renderer.ts	506	AST	34	3	320,420,432
 src/render/VehicleOccupants.ts	166	AST	39	0	-
@@ -64,7 +64,7 @@ src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
 src/simulation/PlayerPhone.ts	94	AST	19	0	-
 src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
-src/simulation/ScmMission.ts	6027	AST	1182	34	109-111,1078-1082,1242,1402,1411,1701,1837,1838,1839,1905,1910,1999,2001,2003,2034,2229,2262,2387,2431,2517,2520,2522,2526,2578,2746,2756,2801,2968,3450,3641-3646,5049-5055,5082-5093,5306-5315,5444-5447
+src/simulation/ScmMission.ts	6030	AST	1182	34	109-111,1079-1083,1243,1403,1412,1702,1838,1839,1840,1906,1911,2000,2002,2004,2035,2230,2263,2388,2432,2518,2521,2523,2527,2579,2747,2757,2802,2969,3451,3642-3647,5050-5056,5083-5094,5307-5316,5445-5448
 src/simulation/ScmPedPool.ts	397	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1198	AST	97	1	833-838
 src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
@@ -110,10 +110,11 @@ src/simulation/vehiclePropContacts.ts	240	AST	18	0	-
 src/simulation/vehicleVisibility.ts	24	AST	2	0	-
 src/style.css	596	inventory	-	-	-
 src/ui/Hud.ts	570	AST	90	2	290-291,314-316
-src/ui/NativeMap.ts	410	AST	70	1	148
+src/ui/NativeMap.ts	412	AST	70	1	150
 src/ui/VitalStats.ts	52	AST	3	0	-
 src/ui/frontendMapView.ts	50	AST	10	0	-
 src/ui/nativeHudBars.ts	17	AST	6	0	-
+src/ui/nativeRadar.ts	61	AST	6	0	-
 src/ui/storagePanel.ts	42	AST	12	0	-
 src/vehicle/entry.ts	48	AST	2	0	-
 src/vehicle/nativeBikeWheels.ts	37	AST	8	0	-
