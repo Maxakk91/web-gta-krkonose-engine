@@ -24,6 +24,16 @@ try{
  await page.goto('http://127.0.0.1:'+Number(port)+'/?touch=1');
  await startNewGame(page,true);
  await page.waitForFunction(()=>window.__game?.missionForProfiling()?.runtime.game.cutscene.running,undefined,{timeout:90000});
+ if(process.argv.includes('--all-groups'))await page.evaluate(async()=>{
+  // Keep the placement selection, transforms and material fades intact.
+  window.__game.render().terrainGroups.draw=(_root,_camera,render)=>render();
+  const {NativeGrassPass}=await import('/src/render/NativeGrassPass.ts');
+  const update=NativeGrassPass.prototype.update;
+  NativeGrassPass.prototype.update=function(triangles,frame){
+   frame.frustum=undefined;
+   return update.call(this,triangles,frame);
+  };
+ });
  await touch.tap('Skip');
  const info=await page.waitForFunction(()=>{
   const g=window.__game,m=g.missionForProfiling(),r=m.runtime,bike=r.globals.getInt32(240,true);
@@ -80,6 +90,10 @@ try{
    const buckets={},pairs=new Map(),submitted=new Set();
    const names=new Map(world?.children.map((child,i)=>[child,g.terrainForProfiling().parts[i]?.name]));
 
+   // Check the actual submitted vertices, independently of the renderer's
+   // culling bounds. A shared clip plane excludes every triangle in a group.
+   const batches={draws:0,instances:0,outsideDraws:0,outsideInstances:0};
+   const terrain={groups:0,triangles:0,outside:0,outsideTriangles:0};
    let frame=g.state().frameProfile.frames;
    renderer.renderBufferDirect=function(camera,scene,geometry,material,object,group){
     let top=object;
@@ -91,6 +105,37 @@ try{
      let pair=pairs.get(id);
      if(!pair)pairs.set(id,pair={name:names.get(part),calls:0,transparent:material.transparent});
      pair.calls++;
+     const attr=geometry.attributes.position,index=geometry.index;
+     const start=Math.max(group?.start??0,geometry.drawRange.start);
+     const end=Math.min(index?.count??attr.count,group?group.start+group.count:Infinity,
+       geometry.drawRange.start+geometry.drawRange.count);
+     const clip=camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).multiply(object.matrixWorld);
+     const outside=m=>{
+      let mask=63;
+      for(let j=start;j<end&&mask;j++){
+       const i=index?index.getX(j):j,x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i);
+       const a=m[0]*x+m[4]*y+m[8]*z+m[12],b=m[1]*x+m[5]*y+m[9]*z+m[13];
+       const c=m[2]*x+m[6]*y+m[10]*z+m[14],w=m[3]*x+m[7]*y+m[11]*z+m[15];
+       mask&=(a< -w?1:0)|(a>w?2:0)|(b< -w?4:0)|(b>w?8:0)|(c< -w?16:0)|(c>w?32:0);
+      }
+      return mask!==0;
+     };
+     if(object.isInstancedMesh){
+      // Grass has a world transform and a different transform per plant.
+      const instance=clip.clone();
+      let missed=0;
+      for(let i=0;i<object.count;i++){
+       object.getMatrixAt(i,instance);
+       if(outside(instance.premultiply(clip).elements))missed++;
+      }
+      batches.draws++;batches.instances+=object.count;batches.outsideInstances+=missed;
+      if(missed===object.count)batches.outsideDraws++;
+     }else{
+      terrain.groups++;terrain.triangles+=(end-start)/3;
+      if(outside(clip.elements)){
+       terrain.outside++;terrain.outsideTriangles+=(end-start)/3;
+      }
+     }
     }
     const key=top===world?'map':top.name||top.type;
     const bucket=buckets[key]??={calls:0,triangles:0,skinned:0,transparent:0};
@@ -132,7 +177,7 @@ try{
     if(behind){skins.behind++;if(drawn)skins.behindSubmitted++;}
     if(inside&&!drawn)skins.missed++;
    });
-   return {skins,buckets,repeat:[...pairs.values()].filter(p=>p.calls>1),drawGroups:g.drawGroups(),breakdown:g.drawBreakdown(),groups:g.groupCounts(),potential:g.batchPotential(),
+   return {terrain,batches,skins,buckets,repeat:[...pairs.values()].filter(p=>p.calls>1),drawGroups:g.drawGroups(),breakdown:g.drawBreakdown(),groups:g.groupCounts(),potential:g.batchPotential(),
     matrices:g.forcedMatrices(),frames:g.state().frameProfile.frames-frame};
   });
   writeFileSync(dir+'/'+name+'.json',JSON.stringify(result,null,2)+'\n');

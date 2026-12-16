@@ -59,9 +59,12 @@ export class WalkingVegetation {
    else this.owner.simulate(position,this.updates%32!==0,((this.updates-1)<<24>>24)%8);
    this.updates++;
   }
-  this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-  this.owner.render({camera:position,night,wind:bending,quality:fxQuality(),visible:triangle=>{
-   const [x,y,z]=triangle.candidate.triangle.center;this.sphere.center.set(x,z,-y);this.sphere.radius=triangle.candidate.triangle.radius;return this.frustum.intersectsSphere(this.sphere);
+  // Test both the collision triangle and the plants in their native Z-up
+  // frame. The pass root carries the fixed conversion to renderer axes.
+  this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(this.owner.root.matrix);
+  this.frustum.setFromProjectionMatrix(this.projection,camera.coordinateSystem,camera.reversedDepth);
+  this.owner.render({camera:position,night,wind:bending,quality:fxQuality(),frustum:this.frustum,visible:triangle=>{
+   const [x,y,z]=triangle.candidate.triangle.center;this.sphere.center.set(x,y,z);this.sphere.radius=triangle.candidate.triangle.radius;return this.frustum.intersectsSphere(this.sphere);
   }});
   this.procedural?.updateView(camera,lodDistMultiplier());
   this.windState={...windState};this.bending=bending;

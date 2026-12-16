@@ -3402,6 +3402,7 @@ async function boot() {
     // CPlantMgr::Update runs once a 30 fps game frame.
     const plantFrame=gameFrameCounter,plantDue=plantFrame!==lastPlantFrame;lastPlantFrame=plantFrame;
     if(!paused&&plantDue)swimEffects();
+    render.terrainRoot=importedScene?.root;
     importedScene?.updateView(camera,render.lighting.lowLodScale,{milliseconds:Math.floor(elapsed*1000)>>>0,wind:weatherStarted?weather.windClipped:0,seed:0},!paused&&plantDue,cullZones.renderTunnels([camera.position.x,-camera.position.z,camera.position.y]));
   };
   const disposeWater=bindLocalWater(hud.element,render.lighting.water);

@@ -1,3 +1,4 @@
+import {TerrainGroups} from './terrainGroups';
 import {nativeDayNightBalance} from '../world/nativeDayNight';
 import {NativePointLights} from '../world/nativePointLights';
 import {withHiddenVehicle} from './vehicleRenderOwnership';
@@ -120,6 +121,8 @@ export class GameRenderer {
   nativeCharacter?: NativeCharacter;
   readonly nativeShadow=new NativeCharacterShadow();
   shadowReceivers?:ShadowReceiverQuery;
+  terrainRoot?:THREE.Object3D;
+  private readonly terrainGroups=new TerrainGroups();
   beforeRender?: (camera: THREE.PerspectiveCamera) => void;
   /** Runs right after the scene is drawn (CCamera's made-invisible entities come back). */
   afterRender?: () => void;
@@ -438,7 +441,8 @@ export class GameRenderer {
     // Forward MODE_1STPERSON culls the player's vehicle in SetupEntityVisibility.
     // Seated bodies belong to that vehicle draw; keep their pose updates above.
     const hiddenVehicle=!this.fixedCamera&&this.bumperView&&this.glance==='none'?this.bumper?.vehicle:undefined;
-    const draw=()=>this.renderer.render(this.scene,this.camera);
+    const renderScene=()=>this.renderer.render(this.scene,this.camera);
+    const draw=()=>this.terrainRoot?this.terrainGroups.draw(this.terrainRoot,this.camera,renderScene):renderScene();
     const player=this.nativeCharacter?.root;
     // The player can cross the camera while its smoothed target lags behind. Test against the drawn body.
     const close=player?.visible&&!this.fixedCamera&&!this.vehicleView&&!fp&&
