@@ -6,6 +6,8 @@ At `26455688` the [entry check](../../../scripts/research/first-load.mjs) matche
 
 The [title tests](../../../tests/browser/title-start.spec.ts) cover a dropped renderer import, drawing the street after a delayed download, the first music request and the campaign layout at three landscape sizes. Chrome and WebKit passed all four tests including recovery from a stalled movie. The [idle check](entry-page.md#idle-menu-and-opening-movies) covers the work between redraws. The [media guide](../../ASSETS.md#startup-movies-and-music) describes how the browser uses the four loading cues and where the optional movies fit. The tests exercise skipping and a broken movie. The original videos were unavailable for playback checks.
 
+[Steering the marked rider](bike-cornering.md#steering-the-marked-rider) covers a reversed wheel command, an eight-second stop on the way home and the section where Sweet still gets ahead. Both compact touch rides reached Ryder.
+
 [Pedalling out of the skatepark](bank-drive.md) covers two ways the bicycle lost drive while its tyres were touching the bank. The city tests replay both stalls, including a position that needs a short reverse before the rider can pedal out.
 
 [Health on the final approach](bank-drive.md#health-on-the-final-approach) accounts for all 14 losses in the ride to Ryder. [Street character cleanup](browser.md#b09--street-character-lifetime) covers a separate leak when a pedestrian disappears.
@@ -80,7 +82,7 @@ The production build passed. The latest Vitest run reported 20,141 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `92f94a17` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,659 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,303 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `d99f0c7a` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,668 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,303 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

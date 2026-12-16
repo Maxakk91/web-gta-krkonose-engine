@@ -78,7 +78,7 @@ src/simulation/ScriptCarMissions.ts	1211	AST	98	1	845-850
 src/simulation/ScriptObjectViews.ts	794	AST	94	1	125-126
 src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/VehiclePool.ts	54	AST	8	0	-
-src/simulation/WorldBike.ts	1781	AST	156	6	80,207,297-299,348-350,352-354,475-479
+src/simulation/WorldBike.ts	1790	AST	156	6	80,207,299-301,350-352,354-356,477-481
 src/simulation/WorldBoat.ts	550	AST	67	0	-
 src/simulation/WorldCar.ts	2063	AST	215	5	85,201-203,338-339,764-768,1026
 src/simulation/WorldFleet.ts	1622	AST	284	1	1034

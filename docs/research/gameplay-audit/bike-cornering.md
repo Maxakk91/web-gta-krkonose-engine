@@ -81,3 +81,45 @@ node scripts/research/bmx-hedge.mjs 5386
 The full unit run finished with 20,004 passing and 51 skipped. The production build succeeded with a warning for chunks over 500 kB. Across the targeted browser groups, 113 distinct cases passed after reruns. One opt-in full prologue test remained disabled. The independent uninterrupted ride above used its own recorder. The opening group initially reported one failure in the bike row test. Its three subsequent passes and the two same-frame checks used the input fix.
 
 Phone checks included 568 × 320 and 844 × 390 landscape, 320 × 568 and 390 × 844 portrait, plus [button size and inset checks](../../../tests/browser/touch-pad-fit.spec.ts). The death and arrest [recovery checks](../../../tests/browser/opening-recovery.spec.ts) both restored access to the first house mission at zero passes. The [scripted rider checks](../../../tests/browser/script-bike-rider.spec.ts) included boarding on a slope, an interrupted boarding task, loss of the last available seat and continuing on foot.
+
+## Steering the marked rider
+
+On December 16, a [wheel test](../../../tests/browser/bike-steering.spec.ts) reproduced two errors on both the BMX (481) and FCR-900 (521). After six 60 Hz steps at +0.08 radians and a starting speed of 9 m/s, the route changed direction. The old [bike controller](../../../src/simulation/WorldBike.ts) fed the wheel angle through the same filter as a thumbstick. The rider kept turning the wrong way and the player's first neutral input still turned the wheel.
+
+| Wheel command | Before | Corrected |
+| --- | ---: | ---: |
+| Change direction to −0.08 rad | +0.03101 | −0.08000 |
+| Straighten next step | +0.02584 | 0 |
+| Turn to +0.70 rad after removing the input filter | +0.61087 | +0.70000 |
+| Player takes over after a +0.08 command | +0.02905 | 0 |
+
+The [PC steering entry](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/CarCtrl.cpp#L961-L963) delegates to the executable. The [PC steering limit](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/CarCtrl.cpp#L1129-L1131) allows up to 0.70 radians. Both handling rows give the player 35° (0.611 rad).
+
+In the [mobile build](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a), CBike and CBmx call the route controller at `0x10045449c` and `0x100458ff0`. It writes the angle at `0x1001986bc`. For a moving AI rider the multiplier at `0x100452d58` is 1. The pad blends input at `0x1004563c4` and applies handling lock at `0x100456558`. The browser now clears pad history when a bike receives a native steering command and preserves the commanded angle. Player control, quad steering and recovery actions that send pad input retain their filters.
+
+### Following the group on a small screen
+
+The [touch replay](../../../scripts/research/keyboard-ride.mjs) ran in desktop Chrome at 667 × 375 with the largest controls. Both new runs used the Skip buttons and staged travel to the house. The driver used touch and advance knowledge of street waypoints for both chase legs, then walked through the house to Ryder. Traffic and timing vary. These observations cannot establish a typical completion time or a change in difficulty.
+
+| Return leg | Time in the bend | Lowest speed there | Longest stall timer | Time off the bike | Distance warning |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier ride with pad filtering | 5.70 s | 7.56 m/s | 0.10 s | 0 | 23.00 s |
+| Direct steering with pad limit, `49e399e5` | 13.13 s | 0.11 m/s | 7.93 s | 3.77 s | 34.63 s |
+| Full route angle, `d99f0c7a` | 5.57 s | 9.38 m/s | 0 | 0 | 0 |
+
+The bend includes the target at Y = −1191.3 and the building at (1782, −1209). With the pad limit, Ryder stayed against the building until the [eight-second recovery](../../../src/simulation/ScriptCarMissions.ts) moved him along the road. In the last run he kept moving. His return route requested more than 35° in 39 of 818 observations. The peak separation on the way back was 93.7 m.
+
+**Still open.** Sweet got 81.9 m away on the outbound leg. The warning appeared for 15.43 s, up from zero in the previous run. Health fell to 39.02 on the way out and 32.42 on the way back. The steering fixes make the physical response match the command. Following the group and surviving the ride can still be difficult.
+
+The [offline comparison](../../../scripts/research/ride-companions.mjs) reads the marked rider at offsets 7319 and 11567. It measures the interval between the first and last samples inside −1240 < Y < −1170. Warning and dismount totals exclude gaps of 500 ms or more and script transitions. Run the first command against a test server on port 5395. The second accepts multiple saved traces.
+
+```sh
+node scripts/research/keyboard-ride.mjs 5395 turns --touch --compact --health --ryder --crossings --regroup
+node scripts/research/ride-companions.mjs artifacts/gameplay-audit/touch-turns/trace.jsonl
+```
+
+### Can Skip send the rider home?
+
+At byte 462599 in the installed script, INTRO1 tests PS2 keyboard key 83. The branch at 462610 would move the player home. [PC registers the keyboard command as unused](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Scripts/Commands/UnusedCommands.cpp#L150). The [mission test](../../../tests/scm-missions.test.ts) starts at the original WAIT with a true condition and Skip held. It replaces the first instruction at 462637 with a stop to detect a normal continuation. The interpreter reached that stop. This rules out this particular shortcut in the test. Other skip paths need separate checks.
+
+The final run recorded one pass and started INTRO2 with no skipped commands, abandoned threads or faults in the handoff report. With retries disabled, 30 Chrome checks and six WebKit steering checks passed. All 36 tests in the mission, cutscene and unsupported-command suites passed.

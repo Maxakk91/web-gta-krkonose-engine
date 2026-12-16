@@ -5,7 +5,7 @@ import {ScmCameraFade} from '../src/engine/ScmCameraFade';
 import {STAT_RESPECT_MISSION_TOTAL} from '../src/engine/ScmGameState';
 import {scmOpcode} from '../src/engine/scmOpcodes';
 import {NATIVE_NOP_COMMANDS,NATIVE_NOP_OPCODES} from '../src/engine/ScmNativeNops';
-import type {ScmWorldCommands} from '../src/engine/ScmThread';
+import {ScmThread,type ScmWorldCommands} from '../src/engine/ScmThread';
 
 const int=(n:number)=>{const a=new Uint8Array(5);a[0]=1;new DataView(a.buffer).setInt32(1,n,true);return [...a];};
 const local=(n:number)=>[3,n&255,n>>8],global=(n:number)=>[2,n&255,n>>8];
@@ -141,6 +141,20 @@ test('native no-op commands consume operands without touching storage or the con
  const runtime=new ScmRuntime(space),{thread}=runtime.start(128);thread.condition=true;
  runtime.process(0,20);
  expect(thread.terminated).toBe(true);expect(thread.condition).toBe(true);expect(space[8]).toBe(42);
+});
+
+test('holding Skip during the INTRO1 ride cannot take the unused PS2 shortcut home',()=>{
+ const file=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ // Stop on the first instruction of the normal continuation. Keep the game's
+ // WAIT, IF, key 83 check and branch over SET_CHAR_COORDINATES intact.
+ file.set(op(0x4e),462637);
+ const world:ScmWorldCommands={fade(){},isCutsceneSkipButtonBeingPressed:()=>true};
+ const thread=new ScmThread(file,462591,455276,undefined,{startScript(){},world});
+ thread.condition=true;
+ expect(thread.run(0)).toBe('waiting');
+ expect(thread.run(20)).toBe('terminated');
+ expect(thread.ip).toBe(462639);
+ expect(thread.condition).toBe(false);
 });
 
 /** Records the world calls MAIN makes before its first mission. */
