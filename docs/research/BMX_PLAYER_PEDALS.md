@@ -54,6 +54,12 @@ The runtime supplies the current sprint association blend and hands the pedal
 coefficient to the bicycle rider animation. [Cycling training](CYCLING_STAT_TRAINING.md)
 consumes the gas, boost and velocity at the original stat-call position.
 
+The [player adapter](../../src/simulation/nativeBmxPedalControl.ts) clears
+stored taps and presents neutral sprint input during service braking or
+when reverse pressure cancels or exceeds acceleration. Released pedals
+still allow retained taps. This is a [browser handling choice](gameplay-audit/pedals-and-door.md)
+outside the captured block. Space operates the separate handbrake.
+
 ## Scripted bursts and rear-wheel traction
 
 The direct and road steering blocks request a coefficient of 10 when a

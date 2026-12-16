@@ -43,7 +43,7 @@ src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
 src/render/NativeGrassPass.ts	117	AST	7	0	-
-src/render/Renderer.ts	481	AST	34	3	316,395,407
+src/render/Renderer.ts	484	AST	34	3	319,398,410
 src/render/VehicleOccupants.ts	165	AST	39	0	-
 src/render/cameraLook.ts	46	AST	5	0	-
 src/render/cameraProjection.ts	29	AST	3	0	-
@@ -82,6 +82,7 @@ src/simulation/installNativeCar.ts	339	AST	57	0	-
 src/simulation/introCheckpoint.ts	386	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	54	AST	7	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
+src/simulation/nativeBmxPedalControl.ts	84	AST	8	0	-
 src/simulation/nativeCarChoice.ts	55	AST	2	0	-
 src/simulation/nativeMotorcycleTires.ts	134	AST	11	0	-
 src/simulation/nativeObjectSearch.ts	133	AST	18	0	-

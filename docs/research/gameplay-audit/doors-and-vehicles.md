@@ -8,9 +8,11 @@ In the opening ride the character faded after leaving the house. Stopping at eac
 
 A second test left a scripted shot in the room while walking out. The player had control on the street with only sky and HUD visible. The camera was 1,000.93 m from its intended target and still used the script's near plane. This was a deliberately staged camera conflict. The earlier touch replay only reproduced the fade.
 
-* [The transfer](../../../src/main.ts#L7992-L7996) now returns camera control when the move succeeds. The [PC transition](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/EntryExit.cpp#L421-L422) also calls [RestoreWithJumpCut](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Camera.cpp#L657-L681).
-* [The follow camera](../../../src/render/Renderer.ts#L151-L188) checks for room to the side when the door is too close. It keeps the direction of forward movement, pulls back as the player moves and yields to manual look. This framing is a browser adaptation. The normal fade remains available in confined spaces.
+* [The transfer](../../../src/main.ts#L8049-L8054) now returns camera control when the move succeeds. The [PC transition](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/EntryExit.cpp#L421-L422) also calls [RestoreWithJumpCut](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Camera.cpp#L657-L681).
+* [The follow camera](../../../src/render/Renderer.ts#L151-L192) checks for room to the side when the door is too close. It keeps the direction of forward movement, pulls back as the player moves and yields to manual look. This framing is a browser adaptation. The normal fade remains available in confined spaces.
 * [The touch test](../../../tests/browser/native-entry-exit.spec.ts) waits at both sides of the house and checks screen position, collision clearance, heading and camera ownership. Both views were fully opaque. The exit worked at 844 × 390, 568 × 320 and 390 × 844. A forward drag carried the player over three metres down the porch with less than 0.35 m sideways displacement.
+
+The [save lesson recheck](pedals-and-door.md) caught a second fade when a scripted camera interrupted this framing after arrival. The renderer now restores the door view on return to player control.
 
 ## V02 · What the script can see during entry
 

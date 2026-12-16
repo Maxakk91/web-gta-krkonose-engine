@@ -49,7 +49,7 @@ The [lean calculation](../../../src/simulation/nativeBikeLean.ts) uses lateral c
 
 [Bicycle and motorcycle wheel response](../../../src/simulation/nativeMotorcycleTires.ts) shares coasting, pressure limits and loss of traction. Coasting above the low speed threshold uses 0.9 × 0.6 / (mass + 200) per wheel. Below 5 m/s a bicycle uses 0.5 in place of 0.6, and a rider holding Accelerate bypasses this rolling resistance. The browser divides coasting across the two physics steps of a 30 Hz frame and shares service brake force between the two bicycle axles. Applying a full impulse twice caused contacts in the follower replay. Applying the full vehicle brake load to each axle disrupted the balance test.
 
-**Remaining handling gap.** W and S together still travel 11.24 m in 1.80 s in the alley. The control calculation zeros net gas while the straight-line boost still sees Accelerate. W with the handbrake held moved 0.32 m in 1.77 s, close to the previous 0.315 m in 1.73 s. The first-step correction has little effect on sustained creep. The handbrake alone held position. These timings vary slightly across browser profiles. Full native travel under simultaneous inputs and the bicycle's lateral and yaw response still need a whole-vehicle comparison.
+**Later pedal check.** W and S together travelled 11.24 m in 1.80 s in the alley here. The [player pedal correction](pedals-and-door.md) now cancels straight-line boost too. Holding W with the handbrake moved 0.32 m in 1.77 s here and 0.31 m in 1.73 s on the recheck. The handbrake alone held position. Sustained creep, lateral response and yaw still need a whole-vehicle comparison.
 
 ## Reference checks and reproduction
 

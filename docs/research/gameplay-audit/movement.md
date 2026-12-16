@@ -61,7 +61,7 @@ These trials begin at the fresh handoff. F mounts the original model 481. Each h
 | W and Left arrow, exhausted | 0 | 4.08 | 5.24 | −128.75 |
 | Left Shift alone, exhausted | 0 | 0 | ≈0 | −107.50 |
 
-**MVT04 · Partially resolved.** The [latest brake trials](bike-cornering.md) confirm that the handbrake acts on the extra pedal impulse and that the rear wheel must carry weight. W and S together cancel net gas. The [boost decision](../../../src/simulation/nativeBmxPedalControl.ts) still sees the separate accelerator pressure. Holding both keys moved the bike 11.24 m in 1.80 s. Sustained travel under opposing inputs and handbrake creep still need a full native vehicle comparison.
+**MVT04 · Partially resolved.** The [brake trials](bike-cornering.md) found 11.24 m of travel in 1.80 s while holding W and S. The [player pedal correction](pedals-and-door.md) reduced this to 0.053 m in 1.73 s. Slight creep with W and the separate handbrake remains open.
 
 **Controls that worked.** Disabling player control before W kept the bike still. Turning control off after sample four stopped boost at four samples. On foot, Alt+W, W and Shift+W produced walk, run and sprint, covering 2.69, 7.79 and 12.58 units. With energy forced to −150, Shift+W ended in a run and recovered to −132.04. The tap trial alternates W at roughly 115 ms intervals for the first eight samples, a different cadence from the [frame-driven test](../../../tests/browser/bmx-player-energy.spec.ts).
 

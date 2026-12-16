@@ -90,7 +90,7 @@ The return leg sets a friendly character blip at INTRO1 offsets 10774 and 10782.
 
 The [PC BMX implementation](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Bmx.cpp#L77-L87) delegates to CBike. The [base control function](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Bike.cpp#L522-L526) still calls the original executable. The [mobile reference](https://github.com/Google61/gta3sa.app/tree/67f70cb72eb207aeca650ea9e8c10b0e7dda166a) supplies the missing wheel routine. The [probe](../../../scripts/research/bike-brake-reference.py) samples combined slip and pedal response in the ARM64 range 0x1004779dc to 0x100477cf8 using a fixed basis and two loaded wheels. It reproduced the 90 slip cases and 80 brake cases byte for byte. These checks cover the wheel calculation. They leave full native suspension, rider dynamics, traffic and route equivalence unproven.
 
-The latest alley run with W and S held together still travelled 10.29 m in 1.734 s. The pedals cancelled net gas while the separate straight-line boost still saw Accelerate. W with Space crept 0.31 m in 1.733 s. Space alone held the bike. These remain open handling questions.
+At this revision W and S together travelled 10.29 m in 1.734 s. The pedals cancelled net gas while the separate straight-line boost still saw Accelerate. The [later recheck](pedals-and-door.md) covers the fix. W with Space still creeps slightly. Space alone held the bike.
 
 ## Reproduction
 
