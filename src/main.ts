@@ -341,7 +341,7 @@ const scratchLampForward=new Vector3(),scratchLampRight=new Vector3();
 const scriptVelocity = new Vector3(),scriptVehicleRotation = new Quaternion();
 import type {ScmSavePoint} from './assets/scmSavePoints';
 import type {FlightSchoolLayout} from './assets/scmFlightSchool';
-import {nativeSaveEffects} from './simulation/nativeSaveEffects';
+import {checkpointHealth,nativeSaveEffects} from './simulation/nativeSaveEffects';
 import {BMX_MODELS,nativeVehicleAppearance} from './vehicle/nativeVehicleAppearance';
 import {AE_FRONTEND} from './audio/native/NativeFrontendAudio';
 import {VEHICLE_AUDIO_TYPE_FOR_NAME} from './audio/native/NativePoliceScanner';
@@ -6877,6 +6877,10 @@ async function boot() {
       checkpoint.startedAt=undefined;
       if(checkpoint.terrain&&mission)mission.runtime.game.currentArea=checkpoint.location.area??0;
       restoreSavedLocation(checkpoint.location,checkpoint.terrain);
+      // Only the final handoff has the saved body stats and the derived health limit.
+      // Earlier terrain placement can run before MAIN, and loading must not pass six hours again.
+      const maxHealth=mission?.runtime.game.playerInfo.maxHealth;
+      if(maxHealth&&maxHealth>0)sim.player.health=checkpointHealth(maxHealth);
       if(checkpoint.terrain){
         restoreCheckpointEnvironment(checkpoint.location);
         render.camDirectlyBehind=undefined;render.camDirectlyInFront=undefined;

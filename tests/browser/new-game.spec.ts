@@ -75,15 +75,21 @@ test('New Game enters the prologue without a second page load or a change to exi
 
 test('Load Game restores only the selected slot and consumes the request once',async({page})=>{
  test.setTimeout(120000);
- await openTitle(page,{[first]:save,[first+'.slot4']:save.replace('1234','5678')});
+ const trained=JSON.stringify({...JSON.parse(save),money:5678,trainingStats:{maxHealth:1000,stamina:1000}});
+ await openTitle(page,{[first]:save,[first+'.slot4']:trained});
  await button(page,'Load Game').click();
  await expect(button(page,'Slot 2 Empty')).toBeDisabled();
  await button(page,'Slot 4 Saved game').click();
  await button(page,'Load selected game').click();
  await page.waitForFunction(()=>{
   const g=(window as any).__game;
-  return g?.state().money===5678&&g.state().player.grounded&&!g.state().paused;
+  return g?.state().money===5678&&g.state().player.grounded&&!g.state().paused&&g.state().fadeAlpha===0&&g.missionForProfiling()?.playerControl;
  },undefined,{timeout:90000});
+ expect(await page.evaluate(()=>{
+  const g=(window as any).__game;
+  return {health:g.sim.player.health,maxHealth:g.missionForProfiling().runtime.game.playerInfo.maxHealth,
+   energy:g.sim.player.stamina,capacity:g.sim.playerSprintCapacity()};
+ })).toEqual({health:176,maxHealth:176,energy:3150,capacity:3150});
  expect(page.url()).not.toContain('load-slot');
  expect(await page.evaluate(key=>localStorage.getItem(key),first)).toBe(save);
  await page.reload();
