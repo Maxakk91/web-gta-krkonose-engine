@@ -14,6 +14,8 @@ export function mapToWorld(x:number,y:number){return {x:x*6000-3000,z:y*6000-300
  * the player's (for the trace's up and down triangles), `shortRange` hides it off the radar, `fade` keeps its own
  * alpha instead of the distance fade. */
 export interface LiveBlip {
+ /** A friendly rider whose bike the script is explicitly holding. */
+ waitingRider?:boolean;
  /** The full map can show a different position and relative height while inside. */
  street?:{x:number;z:number;dz:number};
  x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}

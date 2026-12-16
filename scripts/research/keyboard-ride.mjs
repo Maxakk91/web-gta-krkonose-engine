@@ -12,6 +12,7 @@
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
+// --stage-return-hold repeats the separation check on the way home.
 // --check-map adds a phone map pause during that hold and measures the rendered companion.
 import { startNewGame } from './start-game.mjs';
 import { touchRideInput } from './touch-ride-input.mjs';
@@ -31,7 +32,8 @@ const regroup = process.argv.includes('--regroup');
 const crossings = process.argv.includes('--crossings');
 const passTraffic = crossings || process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
-const stageHold = process.argv.includes('--stage-hold');
+const returnHold = process.argv.includes('--stage-return-hold');
+const stageHold = returnHold || process.argv.includes('--stage-hold');
 const checkMap = process.argv.includes('--check-map');
 if (checkMap && !(mobile && stageHold)) throw Error('Use --check-map with --touch --stage-hold');
 if (stageHold && stageGap) throw Error('Choose one distance check');
@@ -183,9 +185,9 @@ async function checkCompanionMap() {
       x += (i / 4) % c.width + .5;
       y += Math.floor(i / 4 / c.width) + .5;
     }
-    if (!count) throw Error('Missing blue pixels for Sweet');
+    if (!count) throw Error('Missing blue pixels for companion');
     return {
-      time: g.gameTimeMs(), side, dx, dz, blueArea: count * scale * scale,
+      time: g.gameTimeMs(), side, dx, dz, height: companion.dz, viewport: innerHeight, blueArea: count * scale * scale,
       offsetX: (x / count - c.width / 2) * scale, offsetY: (y / count - c.height / 2) * scale,
     };
   });
@@ -195,8 +197,15 @@ async function checkCompanionMap() {
   writeFileSync(dir + '/map.json', JSON.stringify({ ...measurement, after }, null, 2));
   if (after !== measurement.time) throw Error('Chase advanced behind the map');
   const unit = measurement.side / 6000 * 1100 / 164;
-  if (measurement.blueArea < 28 || Math.hypot(
-    measurement.offsetX - measurement.dx * unit, measurement.offsetY - measurement.dz * unit,
+  // Elevated traces are triangles, with the centroid a third of a half-height
+  // towards the base. Only fully blue pixels count, excluding antialiased edges.
+  const direction = measurement.height > 2 ? 1 : measurement.height < -4 ? -1 : 0;
+  const line = measurement.viewport / 448;
+  const radius = Math.max(3, line) + line;
+  const centroid = direction * radius / 3;
+  const minArea = direction ? 0.8 * 2 * radius ** 2 : 28;
+  if (measurement.blueArea < minArea || Math.hypot(
+    measurement.offsetX - measurement.dx * unit, measurement.offsetY - measurement.dz * unit - centroid,
   ) > 1) throw Error('Companion marker is too small or misplaced');
   await page.locator('.map-close').tap();
 }
@@ -601,18 +610,21 @@ try {
   let stagedAt, awayAt, heldAt, heldPosition, returnedAt, waitingAt;
   for (;;) {
     const s = await page.evaluate(observe);
-    if (stageHold && s.ip === 7319 && s.ride && s.rider?.inRange && !awayAt && s.rider.position.x > 1050) {
+    const companion = returnHold ? s.convoy?.[1] : s.rider;
+    if (stageHold && s.ip === (returnHold ? 11567 : 7319) && s.ride && companion?.inRange &&
+        !awayAt && companion.position.x > (returnHold ? 1690 : 1050)) {
       awayAt = s.ms;
       await drive([]);
-      await page.evaluate(() => {
+      await page.evaluate(homeward => {
         const w = window.__game.missionForProfiling().runtime.world;
-        w.setVehicleCoordinates(w.pedVehicle(1), 1310, -1148, 23.5);
-      });
+        if (homeward) w.setVehicleCoordinates(w.pedVehicle(1), 1844, -1340, 13.3);
+        else w.setVehicleCoordinates(w.pedVehicle(1), 1310, -1148, 23.5);
+      }, returnHold);
     }
     if (awayAt) {
       appendFileSync(dir + '/trace.jsonl', JSON.stringify(s) + '\n');
-      if (!s.rider || s.ms - awayAt > 27000 || Date.now() > deadline) throw Error('Distance check unfinished');
-      const b = s.rider;
+      if (!companion || s.ms - awayAt > 27000 || Date.now() > deadline) throw Error('Distance check unfinished');
+      const b = companion;
       if (b.frozen && !heldAt) {
         heldAt = s.ms;
         heldPosition = b.position;
@@ -625,13 +637,19 @@ try {
           throw Error('Held bike moved or entered jam recovery');
         if (!returnedAt && s.ms - heldAt >= 10000) {
           returnedAt = s.ms;
-          await page.evaluate(({x, z}) => {
+          const name = returnHold ? 'Ryder' : 'Sweet';
+          const metres = Math.round(Math.hypot(b.position.x - s.player.x, b.position.z + s.player.y) / 5) * 5;
+          if (s.prompt !== `Meet ${name} at the blue marker (${metres}\u00a0m).`) throw Error('Wrong regroup instruction: ' + s.prompt);
+          await page.screenshot({ path: dir + '/regroup.jpg' });
+          await page.evaluate(({x, z, homeward}) => {
             const w = window.__game.missionForProfiling().runtime.world;
-            w.setVehicleCoordinates(w.pedVehicle(1), x + 60, -z, 23.5);
-          }, heldPosition);
+            if (homeward) w.setVehicleCoordinates(w.pedVehicle(1), 1750, -1080, 23.6);
+            else w.setVehicleCoordinates(w.pedVehicle(1), x + 60, -z, 23.5);
+          }, {...heldPosition, homeward: returnHold});
         }
       }
       if (returnedAt && b.inRange && !b.frozen && b.position.x > heldPosition.x + 10) {
+        if (s.prompt.startsWith('Meet ')) throw Error('Stale regroup instruction');
         console.log('Resumed', s.ms, b.position);
         break;
       }

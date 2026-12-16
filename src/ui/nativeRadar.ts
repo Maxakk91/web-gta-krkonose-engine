@@ -44,3 +44,18 @@ export const RADAR_SPRITE_NAMES:readonly (string|undefined)[]=[undefined,undefin
  'radar_THETRUTH','radar_waypoint','radar_TorenoRanch','radar_triads','radar_triadsCasino','radar_tshirt','radar_WOOZIE','radar_ZERO',
  'radar_dateDisco','radar_dateDrink','radar_dateFood','radar_truck','radar_cash','radar_flag','radar_gym','radar_impound','radar_light',
  'radar_runway','radar_gangB','radar_gangP','radar_gangY','radar_gangN','radar_gangG','radar_spray'];
+
+/** INTRO1 checks one companion at a time. The ordinary distance warning
+ * starts before the rider is held. Waiting at the finish works until that
+ * hold, then the player has to go to the marked rider to resume the route.
+ * Leave the script brief, history and timers alone. */
+export function regroupInstruction(key:string,blips:readonly import('./NativeMap').LiveBlip[],player:{x:number;z:number},radar:boolean){
+ if(key!=='INTRO2G'&&key!=='INTRO2J')return;
+ const rider=blips.find(b=>b.friendly&&b.waitingRider);
+ if(!rider)return;
+ const distance=Math.hypot(rider.x-player.x,rider.z-player.z);
+ // The script can take another scan to release the bike after re-entry.
+ if(Math.max(Math.abs(rider.x-player.x),Math.abs(rider.z-player.z))<=130)return;
+ const metres=Math.round(distance/5)*5,name=key==='INTRO2G'?'Sweet':'Ryder';
+ return radar?`Meet ${name} at the blue marker (${metres}\u00a0m).`:`${name} is waiting ${metres}\u00a0m away. Check the map.`;
+}

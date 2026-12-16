@@ -510,7 +510,7 @@ html.touch{-webkit-tap-highlight-color:transparent}
 .touch .menu-options button:active:not(:disabled){color:#d5e7a4;background:#374833}.touch #play:active:not(:disabled){background:#ecf5cc}.touch .arsenal button:active{background:#637b47;color:white}
 /* Subtitles a phone can read: a narrow window's 12 px is three percent of a sideways phone's height; on a touch screen
  * they follow the height instead, as the original's text scales with the screen, from 13 to 16 px. */
-.touch .prompt{font-size:clamp(13px,calc(4 * var(--screen-h) / 100),16px);line-height:1.3}
+.touch .prompt{text-wrap:balance;font-size:clamp(13px,calc(4 * var(--screen-h) / 100),16px);line-height:1.3}
 /* At narrow widths the 28% subtitle baseline crosses the mission title.
  * Keep the subtitle below the title while it is on screen, including during a fade. */
 @media (max-width:900px) {

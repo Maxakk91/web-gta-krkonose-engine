@@ -320,7 +320,7 @@ import {WantedSystem} from './simulation/WantedSystem';
 import {NEWS_HELI_MODEL,POLICE_HELI_MODEL} from './simulation/policeHeli';
 import {WantedHud} from './ui/WantedHud';
 import {hudAmmoText} from './ui/nativeAmmoText';
-import {radarRange} from './ui/nativeRadar';
+import {radarRange,regroupInstruction} from './ui/nativeRadar';
 import {carsStrikePlayer} from './simulation/playerCarHit';
 import {WeaponSystem,playerAimReach,SEATED_HEAD_OFFSET,seatedHeadPoint,type AttachedTarget,type ShotCreator,type SeatedTarget,type SeatedVehicle} from './weapons/WeaponSystem';
 import type {NpcBulletShooter} from './weapons/skinnedPedBulletLine';
@@ -7041,14 +7041,22 @@ async function boot() {
     if(navigation?.open&&!mapAllowed())navigation.toggle(false);
     hud.displayHud(hudGame?.displayHud??true);
     {const camera=mission?.runtime.game.camera;render.scriptNearClip=camera?.useNearClipScript?camera.nearClipScript:undefined;}
+    const mapOffset=entryExits?.stack.length&&render.lighting.area!==0?entryExits.mapOffset():undefined;
+    const missionBlips=navigation&&mission?mission.radarBlips(mapOffset):[];
     // CMessages::Display hands the front of each queue to the HUD: the
     // brief to the subtitle line, STYLE_MIDDLE and STYLE_WHITE_MIDDLE to their big messages, and CHud's help message.
     // The other styles go through CHud's own clocks (nativeHudBigMessages).
     {const game=mission?.runtime.game;
      if(game&&!paused){
       const text=scriptMessageText;
-      const brief=game.messages.briefs[0],briefKey=brief?`${brief.key}|${brief.createdAt}`:'';
-      if(briefKey!==shownScript.brief){if(brief)hud.message(text(brief),brief.visibleTime);else if(shownScript.brief)hud.message('',0);shownScript.brief=briefKey;}
+      const brief=game.messages.briefs[0];
+      const regroup=brief&&regroupInstruction(brief.key,missionBlips,sim.player.position,display.radarMode!=='off'&&game.displayRadar!==false);
+      const briefKey=brief?`${brief.key}|${brief.createdAt}|${regroup??''}`:'';
+      if(briefKey!==shownScript.brief){
+       if(brief)hud.message(regroup??text(brief),brief.visibleTime);
+       else if(shownScript.brief)hud.message('',0);
+       shownScript.brief=briefKey;
+      }
       for(const [style,show] of [[0,(t:string,ms:number)=>hud.bigMessage(t,'',ms)],[2,(t:string,ms:number)=>hud.whiteMiddleMessage(t,ms)]] as const){
        const big=game.messages.big[style][0],key=big?`${big.key}|${big.createdAt}`:'';
        if(key!==shownScript.big[style]){if(big)show(text(big),big.visibleTime);shownScript.big[style]=key;}
@@ -7126,9 +7134,8 @@ async function boot() {
      if(navigation){navigation.zones=progression.zones;navigation.placeAt??=(x,y)=>worldZones?zoneText(worldZoneAt(worldZones,[x,y,sim.player.position.y]).textLabel):undefined;navigation.hideMapBlips=!!(game?.hideAllFrontEndMapBlips||game?.playerIsOffTheMap);}}
     navigation?.setZoneOverlays((gangWars?.zoneOverlays(elapsed*1000)??[]).map(o=>({x1:o.zone.min[0],z1:-o.zone.max[1],x2:o.zone.max[0],z2:-o.zone.min[1],colour:`rgba(${o.colour[0]},${o.colour[1]},${o.colour[2]},${(o.colour[3]/255).toFixed(3)})`})));
     // The script's own blips join the browser's: CRadar's table, drawn where the things it names are.
-    const mapOffset=entryExits?.stack.length&&render.lighting.area!==0?entryExits.mapOffset():undefined;
     if(navigation)navigation.streetOffset=mapOffset;
-    navigation?.setLiveBlips([...(mission?.radarBlips(mapOffset)??[]),...(gangWarBlip&&gangWarBlip.visible?[{x:gangWarBlip.position.x,z:-gangWarBlip.position.y,sprite:attackBlipSprite(gangWarBlip.gang)}]:[]),...(pedestrians?.attackWavePositions()??[]).map(p=>{const c=GANG_COLOURS[p.gang??0]??[255,255,255];return {x:p.x,z:p.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:2};}),
+    navigation?.setLiveBlips([...missionBlips,...(gangWarBlip&&gangWarBlip.visible?[{x:gangWarBlip.position.x,z:-gangWarBlip.position.y,sprite:attackBlipSprite(gangWarBlip.gang)}]:[]),...(pedestrians?.attackWavePositions()??[]).map(p=>{const c=GANG_COLOURS[p.gang??0]??[255,255,255];return {x:p.x,z:p.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:2};}),
      // The drive-by car's driver: a char blip in the gang's colour, scale 3, cleared with his death.
      ...(driveby?.waveDrivers()??[]).map(d=>{const c=GANG_COLOURS[d.gang]??[255,255,255];return {x:d.position.x,z:d.position.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:3};})]);
     const allowRadarOverlays=!paused&&!navigation?.open&&!arsenal.open&&!hudGame?.widescreenOn&&!hudGame?.cutscene.running&&hudGame?.displayRadar!==false;
@@ -10193,6 +10200,7 @@ async function boot() {
                  setScriptVehicleConsideredByPlayer:(car,state)=>{if(car&&typeof car==='object'&&'consideredByPlayer' in car)(car as {consideredByPlayer:boolean}).consideredByPlayer=state;},
                  setScriptBoatAnchored:(car,anchored)=>{if(!(car instanceof WorldBoat))return false;car.setAnchored(anchored);return true;},
                  // Script freeze: hold motion with a Rapier constraint; full native physical flags remain partial.
+                 isHeldBicycle:vehicle=>isScriptBike(vehicle)&&!vehicle.motorbike&&vehicle.frozen,
                  setScriptVehicleFrozen:(car,frozen,preserveVelocity)=>{
                   const body=(car as ScriptCar).car.body;
                   // Every vehicle body keeps Rapier's gravity off (installNativeVehicleBody): the native forces, or the bike's

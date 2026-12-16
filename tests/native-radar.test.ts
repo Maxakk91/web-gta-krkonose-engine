@@ -1,5 +1,5 @@
 import {describe,expect,it,test} from 'vitest';
-import {limitRadarPoint,radarNorth,radarPoint,radarRange} from '../src/ui/nativeRadar';
+import {regroupInstruction,limitRadarPoint,radarNorth,radarPoint,radarRange} from '../src/ui/nativeRadar';
 
 describe('CRadar::DrawMap range',()=>{
  it('shows 180 units on foot and widens from 180 to 350 with vehicle speed',()=>{
@@ -41,4 +41,17 @@ test('CRadar::DisplayThisBlip indoors keeps only traces and the centre, north, w
 test('remote mode keeps the on-foot radar range even in a fast or high occupied vehicle',()=>{
  expect(radarRange({inVehicle:true,speed:1,remote:true})).toBe(180);
  expect(radarRange({inVehicle:true,plane:true,altitude:700,remote:true})).toBe(180);
+});
+
+test('regroup directions follow the marked, held rider and the script release box',()=>{
+ const home={x:2493,z:1670},rider={x:2052.52,z:1615.9,friendly:true,waitingRider:true};
+ expect(regroupInstruction('INTRO2J',[rider],home,true)).toBe('Meet Ryder at the blue marker (445\u00a0m).');
+ expect(regroupInstruction('INTRO2J',[rider],home,false)).toBe('Ryder is waiting 445\u00a0m away. Check the map.');
+ expect(regroupInstruction('INTRO2G',[rider],{x:rider.x+215,z:rider.z},true)).toBe('Meet Sweet at the blue marker (215\u00a0m).');
+ // Diagonal distance can exceed 130 m while the rider is inside the script's square.
+ expect(regroupInstruction('INTRO2G',[rider],{x:rider.x+130,z:rider.z-130},true)).toBeUndefined();
+ expect(regroupInstruction('INTRO2J',[{...rider,waitingRider:false}],home,true)).toBeUndefined();
+ expect(regroupInstruction('INTRO2J',[{...rider,friendly:false}],home,true)).toBeUndefined();
+ expect(regroupInstruction('INTRO2J',[],home,true)).toBeUndefined();
+ expect(regroupInstruction('INTRO2K',[rider],home,true)).toBeUndefined();
 });
