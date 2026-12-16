@@ -24,6 +24,9 @@ test('an original PCHAIR handoff walks a ped to a published shop effect and star
   if(!ped)throw new Error('Could not stage the ambient customer');
    const blocker=await crowd.spawnScripted('bmycr',{x:x+.45,y:z,z:-y},0);
    if(!blocker)throw new Error('Could not stage the standing customer');
+   // Direct spawns bypass the script pool that assigns the active interior.
+   // Both bodies must participate in the shop's collision sweep.
+   ped.areaCode=blocker.areaCode=g.state().lighting.area;
    ped.collisionWait=blocker.collisionWait=undefined;
   const saved={attractorsNear:crowd.attractorsNear,decide:crowd.decide};
    const notice=()=>{ped.order=undefined;crowd.noticeAttractor(ped);return m.peds.handleOf(ped);};
