@@ -29,7 +29,7 @@ import {vehicleExtraFrames,type TakeVehicleExtraSlots} from '../vehicle/nativeVe
 import {loadFixedWorldBike} from '../assets/fixedWorldBike';
 import {WorldBike,PLAYABLE_BIKES} from './WorldBike';
 import {WEATHER_REGION,nativeWeatherRegion} from '../world/weatherRegion';
-import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
+import {rollDoorLock,rollAlarm,generatorFlags,parkedCarLimit,generatorInRange,GENERATOR_RANGE,GENERATOR_HEIGHT,GENERATE_EVEN_IF_CLOSE_FRAMES,GENERATOR_TAKEN_WAIT_MS,GENERATOR_PROCESS_MS} from '../assets/worldCarGenerators';
 import {populationCycleAt,pickPopulationCarModel,pickCarModelFromGroup,gangCarShare,dominantGang,copCarShare,dealerStreamingSlot,populationTargets} from '../assets/populationCycle';
 import {CHEATS} from './nativeCheats';
 // StreamOneNewCar checks these independently: the last enabled group wins.
@@ -96,6 +96,13 @@ export function pickRandomCar(pool:readonly number[],info:(modelId:number)=>Pick
  }
  return undefined;
 }
+// Allow five metres of movement while a model loads and keep its body
+// throughout that same range. The generator measures horizontal distance
+// independently of elevation, including on hills and raised roads.
+function inParkedCarRange(focus:{x:number;y:number;z:number},x:number,y:number,z:number){
+ return Math.abs(y-focus.y)<=GENERATOR_HEIGHT+5&&Math.hypot(x-focus.x,z-focus.z)<GENERATOR_RANGE+5;
+}
+
 /** Native parked cars: fixed-model records plus random-model generators resolved through the popcycle car
  * membership, scheduled as CCarGenerator::Process does (the 140 to 160 unit approach band, the start window, the
  * day and night parked limits, a minute's wait after the player takes the car, regeneration once the car is gone)
@@ -1316,8 +1323,6 @@ export class WorldFleet {
   // 133 or 134 ms. Requiring 133.33 ms sometimes skipped the fourth.
   this.nextCheck=now+Math.floor(GENERATOR_PROCESS_MS);
   const focus=this.sim.worldFocus,distanceToFocus=(vehicle:{car:{body:Pick<RAPIER.RigidBody,'translation'>}})=>{const p=vehicle.car.body.translation();return Math.hypot(p.x-focus.x,p.y-focus.y,p.z-focus.z);};
-  // Keep the occupied car and starter. Released native cars retire outside the
-  // loaded neighborhood; a generator is used once per browser session.
   // A car park's car the player has not taken goes far off as a generator's does (one he has taken is his to keep a while).
   for(const car of this.carParkCars){
    if(car.disposed||car.occupied||car instanceof WorldCar&&this.driven.has(car)){this.carParkCars.delete(car);continue;}
@@ -1327,7 +1332,8 @@ export class WorldFleet {
   for(const [car,id] of this.generated){
    // CCarGenerator::Process: the player took the car, so the generator waits a minute and until he is far away.
    if(car.occupied||car.disposed){this.generated.delete(car);if(car.occupied){this.generatorState.set(id,{nextGen:(this.generatorState.get(id)?.nextGen??now)+GENERATOR_TAKEN_WAIT_MS,waitFar:true});this.randomModels.delete(id);}continue;}
-   if(distanceToFocus(car)>140&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(car.car.body.translation(),6)){this.cars.delete(car);this.generated.delete(car);car.dispose();}
+   const at=car.car.body.translation();
+   if(!inParkedCarRange(focus,at.x,at.y,at.z)&&!this.keepConvoyVehicle?.(car)&&this.canChangePopulation(at,6))this.removeVehicle(car);
   }
   for(const car of this.cars)if(car.occupied&&!car.missionCar&&!car.trafficOrigin&&!this.generated.has(car))this.driven.set(car,now);
   for(const [car,last] of this.driven){
@@ -1421,14 +1427,15 @@ export class WorldFleet {
     // A fresh random pick longer than 8 units (its bounding box's y extent) is dropped, to be picked again.
     const random=this.randomModels.get(chosen.id);
     if(random&&!random.colours){const b=assets.collision.bounds;if(b.max[1]-b.min[1]>8){this.randomModels.delete(chosen.id);return;}}
-    const focus=this.sim.worldFocus;if(Math.hypot(x-focus.x,z-focus.z)>=GENERATOR_RANGE+5)return;
     const hit=ground();if(!hit)return;
+    const y=top-hit.timeOfImpact-assets.collision.bounds.min[2];
+    if(!inParkedCarRange(this.sim.worldFocus,x,y,z))return;
     // Something stands where the car would go: try again 4 ms on, once the player has been far away.
     if(this.blocked(chosen.position,assets.collision.bounds)){const state=this.generatorState.get(chosen.id)??{nextGen:0,waitFar:false};this.generatorState.set(chosen.id,{nextGen:state.nextGen+4,waitFar:true});return;}
     const angle=Math.trunc(chosen.angle*256/(Math.PI*2))*Math.PI*2/256;
     this.installCustomPlate(assets,undefined,chosen.plateText?.());
-    const car=new WorldCar(this.sim,this.scene,assets,{x,y:top-hit.timeOfImpact-assets.collision.bounds.min[2],z},this.road,angle);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
-   car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;car.locked=rollDoorLock(chosen.doorLockChance);car.alarmArmed=rollAlarm(chosen.alarmChance);{const c=assets.colourIndices;if(random&&!random.colours&&c)random.colours=[c[0],c[1]];}this.trackCar(car);this.generated.set(car,chosen.id);this.generatorState.set(chosen.id,{nextGen:now+4,waitFar:this.generatorState.get(chosen.id)?.waitFar??false});chosen.spent?.();if(chosen.modelId===588&&car.modelId===588)this.onHotdogVan?.(car);
+    const car=new WorldCar(this.sim,this.scene,assets,{x,y,z},this.road,angle);car.fadeIn();car.otherCar=handle=>this.carByBody(handle);car.otherVehicle=handle=>this.vehicleByBody(handle);
+   car.driverless=true;car.playerVehicle=()=>this.occupied;car.playerBikeBody=()=>this.occupiedBike?.body.handle;car.waterLevel=this.waterLevel;car.locked=rollDoorLock(chosen.doorLockChance);car.alarmArmed=rollAlarm(chosen.alarmChance);{const c=assets.colourIndices;if(random&&!random.colours&&c)random.colours=[c[0],c[1]];}this.trackCar(car);this.generated.set(car,chosen.id);this.generatorState.set(chosen.id,{nextGen:now+4,waitFar:this.generatorState.get(chosen.id)?.waitFar??false});if(chosen.modelId===588&&car.modelId===588)this.onHotdogVan?.(car);
    }).catch(error=>{if(!this.disposed)this.failures.set(chosen.id,error instanceof Error?error.message:String(error));}).finally(()=>{this.attempted.delete(chosen.id);this.cleared.delete(chosen.id);});
   }
  }
