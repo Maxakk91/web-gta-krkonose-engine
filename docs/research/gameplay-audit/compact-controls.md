@@ -49,7 +49,9 @@ The local script stores the outfit at byte 2728, previews at 5139–5150 and req
 
 Control returned after all five visits. The browser setup ends the story mission and stages cash and position at the shop and chair. The shop script handles the decisions.
 
-### Shop 04 remains visually open
+### Shop 04 before the rendering fix
+
+The [later recheck](barber-rendering.md) covers visible previews, purchased styles and reloads.
 
 The earlier body-change control failed because normalised fat and muscle ratios could round a shared bone's influence to 1.0000001192092896. That exceeded the renderer's valid range. A scan of all 1,002,001 integer stat pairs from 0 through 1,000 yielded 5,135 instances of this sum for a fully shared influence. This counts arithmetic cases. The [body blender](../../../src/assets/blendPlayerBody.ts) corrects that single float32 overshoot before remapping. Source validation remains intact.
 

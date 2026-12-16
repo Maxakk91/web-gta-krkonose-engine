@@ -4,6 +4,8 @@ src/assets/carColors.ts	108	AST	17	0	-
 src/assets/cutscene.ts	127	AST	9	0	-
 src/assets/gxt.ts	214	AST	32	0	-
 src/assets/pickupTypes.ts	32	AST	5	0	-
+src/assets/playerAppearance.ts	44	AST	6	0	-
+src/assets/playerHair.ts	213	AST	11	0	-
 src/assets/scenePack.ts	196	AST	19	0	-
 src/assets/sceneRegion.ts	99	AST	10	0	-
 src/assets/sceneRegionFollower.ts	98	AST	16	0	-
@@ -35,10 +37,10 @@ src/input/TouchControls.ts	897	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11342	AST	2397	11	976-987,1218,2903,4679-4681,5259,5940,6584,7756,9218,9248,10888
+src/main.ts	11331	AST	2398	11	976-987,1218,2891,4667-4669,5247,5928,6572,7744,9207,9237,10877
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
-src/render/NativeCharacter.ts	1152	AST	188	0	-
+src/render/NativeCharacter.ts	1181	AST	190	0	-
 src/render/Renderer.ts	477	AST	33	3	313,392,404
 src/render/VehicleOccupants.ts	165	AST	39	0	-
 src/render/cameraLook.ts	46	AST	5	0	-

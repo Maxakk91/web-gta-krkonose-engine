@@ -2,7 +2,7 @@
 
 [Shop 01 and Shop 02 are fixed](food-menus.md#shop-01-and-shop-02-are-fixed). The recheck includes the first meal in Ryder and a health upgrade after reload.
 
-[Compact phone rechecks](compact-controls.md) cover overlapping controls, two rides to Ryder and five barber visits. Shop 03 is fixed. Shop 04 still needs visible hairstyle changes.
+[Compact phone rechecks](compact-controls.md) cover overlapping controls, two rides to Ryder and five barber visits. Shop 03 is fixed. [The Shop 04 recheck](barber-rendering.md) covers the new visual styles and the Ryder save.
 
 These results describe the baseline web build in [the audit](README.md). [Selected observations](shops.json) include balances, health, hunger, spending, hair keys, resource digests and mobile counter values. The Chrome runs used a fresh profile for each condition and ended the opening mission through the test helper. They placed the player at an entrance or counter and staged health and money. They test individual shop interactions outside the story sequence.
 
@@ -20,9 +20,9 @@ In two separate trials, health was set to 50 before each of 26 purchases worth 4
 
 The initial hair texture key was 338913607. Leaving before preview preserved it. Previewing and cancelling, or trying the same style without money, left 35494100 equipped without spending. Paying $50 produced that same key, and paying $100 produced 1164319867. The script stores the outfit at byte 2728, previews at 5150 and requests the model rebuild at 5164. The original [restore handler](../../../src/engine/ScmClothes.ts#L60-L80) only dropped the stored-state flag, consistent with [the PC function](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Shopping.cpp#L713-L718). The [updated implementation and five replays](compact-controls.md#shop-03-is-fixed) show that cancellation now restores the saved keys.
 
-## Shop 04 · The barber changes the ledger without changing the sampled model
+## Shop 04 · Before the renderer update, only the ledger changed
 
-All five visits had identical hashes of the mesh positions, UVs and indices (62,404 bytes) and sampled texture maps (475,136 bytes) from the player root. [The rebuild check](../../../src/main.ts#L1476-L1496) compares fat and muscle, while [the PC rebuild](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Clothes.cpp#L194-L207) accounts for clothing. The later body-change control timed out in these runs. [The repeat test](compact-controls.md#shop-04-remains-visually-open) now detects body changes and still finds no visual change after buying a haircut. Treat the hash result as evidence about the sampled resources. A separate rendering check still needs to establish the final appearance across all player models.
+All five visits had identical hashes of the mesh positions, UVs and indices (62,404 bytes) and sampled texture maps (475,136 bytes) from the player root. The old rebuild check compared fat and muscle, while [the PC rebuild](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Clothes.cpp#L194-L207) accounts for clothing. The later body-change control timed out in these runs. [The repeat test](compact-controls.md#shop-04-remains-visually-open) now detects body changes and still finds no visual change after buying a haircut. Treat the hash result as evidence about the sampled resources. A separate rendering check still needs to establish the final appearance across all player models.
 
 ## Reproduction
 
