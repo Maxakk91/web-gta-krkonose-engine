@@ -3,9 +3,10 @@
  * for an offline start. A phone's storage is the player's: the page says how much, whether the browser has promised
  * to keep it, and clears it on a second tap (a confirm dialog would leave fullscreen). The app shell stays: it is the
  * game itself, a few megabytes. */
+import {PLAY_CACHE} from '../core/serviceWorker';
 import {WORLD_CACHE} from '../assets/staticWorldArchive';
 /** The caches of downloaded game data: the world's and the service worker's (scripts/serviceWorker.mjs PLAY_CACHE). */
-export const GAME_DATA_CACHES=[WORLD_CACHE,'web-gta-play-v1'] as const;
+export const GAME_DATA_CACHES=[WORLD_CACHE,PLAY_CACHE] as const;
 type Storage={estimate?():Promise<{usage?:number}>;persisted?():Promise<boolean>};
 type Caches={delete(name:string):Promise<boolean>};
 const mb=(bytes:number)=>bytes<1048576*10?(bytes/1048576).toFixed(1):String(Math.round(bytes/1048576));

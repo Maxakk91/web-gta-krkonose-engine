@@ -143,17 +143,21 @@ async function decodeScenePack(reader: ReadableStreamDefaultReader<SceneBytes>):
 }
 /** `early`: a request for the same URL already on its way (index.html starts the bundled one with the page). */
 /** `onProgress` hears the package's bytes as they arrive, against the download's length when the server gives it. */
-export async function readScenePack(url:string,early?:PreloadedScenePack,onProgress?:(received:number,total:number|undefined)=>void){
+export async function readScenePack(url:string,early?:PreloadedScenePack,onProgress?:(received:number,total:number|undefined)=>void,
+ keep?:(url:string,response:Response)=>Promise<void>){
  const guard=stallGuard();
  const abortPreload=()=>early?.controller.abort(guard.signal.reason);
  if(early)guard.signal.addEventListener('abort',abortPreload,{once:true});
- let data: SceneData;
+ let data: SceneData,copy:Response|undefined;
  let reader:ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>|undefined;
  try{
   const response=await (early?.response??fetch(url,{signal:guard.signal}));
   if(!response.ok)throw new Error(`Scene download failed (${response.status}).`);
   if(!response.body)throw new Error('Scene download is empty.');
   guard.alive();
+  // Only an uncontrolled first visit keeps a second branch of the
+  // compressed stream. Never replace a good entry with a partial pack.
+  if(keep&&response.status===200&&!/\bno-store\b/i.test(response.headers.get('cache-control')??''))copy=response.clone();
   const length=Number(response.headers.get('content-length')),total=Number.isFinite(length)&&length>0&&!response.headers.get('content-encoding')?length:undefined;
   let received=0;
   const counted=response.body.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>,Uint8Array<ArrayBuffer>>({transform(chunk,out){
@@ -163,6 +167,7 @@ export async function readScenePack(url:string,early?:PreloadedScenePack,onProgr
   reader=counted.pipeThrough(new DecompressionStream('gzip')).getReader();
   data = await decodeScenePack(reader);
  }catch(error){
+  void copy?.body?.cancel(error).catch(()=>{});
   void reader?.cancel(error).catch(() => {});
   if(guard.signal.aborted)throw new Error('Scene download stalled.',{cause:error});
   throw error;
@@ -183,5 +188,9 @@ export async function readScenePack(url:string,early?:PreloadedScenePack,onProgr
   for (const key of Object.keys(value)) value[key] = decode(value[key]);
   return value;
  }
- return decode(scene);
+ const result=decode(scene);
+ // Cache writes are optional and must not delay play or retry a valid
+ // download in private browsing or when the storage quota is exhausted.
+ if(copy&&keep)void keep(url,copy).catch(()=>{});
+ return result;
 }

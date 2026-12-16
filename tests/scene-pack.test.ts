@@ -122,3 +122,20 @@ test('received bytes extend the deadline for a preloaded package before a stalle
   expect(canceled).toBe(true);
  }finally{vi.useRealTimers();}
 });
+
+test('only successfully decoded full scenes seed the first refresh and storage failures do not retry them',async()=>{
+ const gz=gzipSync(encodeScenePack({ready:true},[])),url='https://game.test/play/world-start.scene.bin';
+ const store=vi.fn(async(_url:string,_response:Response)=>{throw new Error('quota');});
+ const download=(response:Response)=>readScenePack(url,preload(response),undefined,store);
+ await expect(download(new Response(gz,{headers:{etag:'"world"'}}))).resolves.toEqual({ready:true});
+ expect(store).toHaveBeenCalledOnce();
+ const [key,copy]=store.mock.calls[0];
+ expect(key).toBe(url);
+ expect(copy.headers.get('etag')).toBe('"world"');
+ expect(new Uint8Array(await copy.arrayBuffer())).toEqual(new Uint8Array(gz));
+ await expect(download(new Response(gz.subarray(0,gz.length-1)))).rejects.toThrow();
+ await expect(download(new Response(gzipSync(encodeScenePack({$native:'File',buffer:0},[]))))).rejects.toThrow();
+ await download(new Response(gz,{status:206}));
+ await download(new Response(gz,{headers:{'cache-control':'private, no-store'}}));
+ expect(store).toHaveBeenCalledOnce();
+});

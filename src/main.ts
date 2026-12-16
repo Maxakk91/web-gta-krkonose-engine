@@ -437,7 +437,7 @@ import { AudioSystem } from './audio/AudioSystem';
 import { FixedClock, NATIVE_MAX_FRAME_SECONDS } from './core/FixedClock';
 import { Input } from './input/Input';
 import { GamepadInput } from './input/GamepadInput';
-import { registerShell } from './core/serviceWorker';
+import { initialSceneWriter, registerShell } from './core/serviceWorker';
 import { storagePanel } from './ui/storagePanel';
 import { TouchControls, enterWidgetArt, goFullscreen, offerInstall, showHelpIcons, touchSettingsPanel, wantsTouchControls } from './input/TouchControls';
 import { attackWidgetArt } from './input/nativeAttackWidgetArt';
@@ -566,7 +566,7 @@ async function boot() {
       // A download that fails (a dropped connection, a busy server) is tried twice more, after 1 and 3 s, before the
       // menu reports it: the first attempt reads the response index.html started, the others fetch afresh.
       const progress=(received:number,total:number|undefined)=>{startDownload.received=received;startDownload.total=total;showStartDownload();};
-      const attempt=(tries:number):ReturnType<typeof readScenePack>=>readScenePack(url,useEarly&&tries===0&&early?.url===url?early:undefined,progress)
+      const attempt=(tries:number):ReturnType<typeof readScenePack>=>readScenePack(url,useEarly&&tries===0&&early?.url===url?early:undefined,progress,initialSceneWriter(import.meta.env.PROD,navigator))
         .catch(async error=>{if(tries>=2)throw error;await new Promise(resolve=>setTimeout(resolve,1000*3**tries));return attempt(tries+1);});
       startDownload.done=false;
       return attempt(0).finally(()=>{startDownload.done=true;});

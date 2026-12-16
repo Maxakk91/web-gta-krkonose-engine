@@ -1,3 +1,17 @@
+/** Shared with the worker's PLAY_CACHE and the storage panel. */
+export const PLAY_CACHE='web-gta-play-v1';
+
+/** The initial terrain fetch precedes service-worker installation. Preserve
+ * its validators so the first refresh can use the same conditional request
+ * as every subsequent visit. A controlled page already has a cache writer. */
+export function initialSceneWriter(production:boolean,nav:Pick<Navigator,'serviceWorker'|'webdriver'>){
+ if(!production||nav.webdriver||!nav.serviceWorker||nav.serviceWorker.controller)return;
+ return async(url:string,response:Response)=>{
+  const cache=await caches.open(PLAY_CACHE);
+  await cache.put(url,response);
+ };
+}
+
 /** Registers the build's sw.js (scripts/serviceWorker.mjs): the installed game's page, scripts and styles come from the
  * phone's own storage, so it opens without waiting on the network and still opens without one. A production build
  * only (the dev server's modules are not hashed), not under automation (the browser specs load each build fresh), and
