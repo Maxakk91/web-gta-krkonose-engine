@@ -119,3 +119,22 @@ test('only live external pedestrian scripts reserve the handle in local zero',()
  runtime.process(40,16);
  expect(owners().some(Boolean)).toBe(false);
 });
+
+test('a retry with the same name and slot does not own the previous cutscene',()=>{
+ const runtime=new ScmRuntime(new Uint8Array(512));
+ const original=runtime.start(256,[],{base:256,mission:true});
+ original.thread.name='INTRO';
+ expect(runtime.hasThread(original.thread)).toBe(true);
+ expect(runtime.hasNamedThread('INTRO',true)).toBe(true);
+ runtime.terminateAllWithName('INTRO');
+ const retry=runtime.start(256,[],{base:256,mission:true});
+ retry.thread.name='INTRO';
+ expect(retry.id).toBe(original.id);
+ expect(runtime.hasThread(original.thread)).toBe(false);
+ expect(runtime.hasThread(retry.thread)).toBe(true);
+ const helper=runtime.start(128);
+ helper.thread.name='PSAVE1';
+ expect(runtime.hasNamedThread('PSAVE1')).toBe(true);
+ expect(runtime.hasNamedThread('PSAVE1',true)).toBe(false);
+ expect(runtime.hasNamedThread('INTRO',true)).toBe(true);
+});

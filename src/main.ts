@@ -2190,7 +2190,7 @@ async function boot() {
       runtime.game.radar.restorePropertyBlip(access.key,owned);
       if(owned)for(const name of access.garages)runtime.game.garages.activate(name);
       const thread=owned?access.followUp:access.offer;
-      if(thread&&!runtime.active.some(slot=>slot.thread.name===thread.name))runtime.start(thread.offset);
+      if(thread&&!runtime.hasNamedThread(thread.name))runtime.start(thread.offset);
     }
     runtime?.game.stats.set(STAT_MONEY_SPENT_ON_PROPERTY,spent);
   }
@@ -5528,7 +5528,7 @@ async function boot() {
       streamMissionCollision(mission);
       playerTasks.releaseFinishedAnimation(render.nativeCharacter);
       const watchOpening=!startupStatsBound||openingHoldAt!==undefined||checkpoint&&!introSkipped;
-      const openingActive=watchOpening&&mission.runtime.active.some(slot=>slot.thread.base>0&&slot.thread.name==='INTRO');
+      const openingActive=watchOpening&&mission.runtime.hasNamedThread('INTRO',true);
       const startupScriptsEnded=!startupStatsBound&&!mission.stopped&&mission.runtime.headName===undefined;
       if(!startupStatsBound&&(mission.stopped||openingActive||startupScriptsEnded)){
         restoreSavedMapVisibility();
@@ -5575,7 +5575,7 @@ async function boot() {
       }
       if(!introSkipped&&checkpoint&&openingActive){
         introSkipped=true;const runtime=mission.runtime;
-        for(const slot of [...runtime.active])if(slot.thread.base>0)runtime.terminateAllWithName(slot.thread.name);
+        for(const slot of runtime.active)if(slot.thread.base>0)runtime.terminateAllWithName(slot.thread.name);
         runtime.game.alreadyRunningAMissionScript=false;runtime.game.displayAreaName=true;
         // The mission's own end clears the global DECLARE_MISSION_FLAG names; ended from here, it is cleared by hand, as
         // a saved game holds it clear: left set, every trigger that asks whether CJ is on a mission (the story's
@@ -5607,7 +5607,7 @@ async function boot() {
     // Publish script pickup edits before the next world step can collect them. A script can replace a handle
     // without changing the count. The IDE supplies the model and texture dictionary for each new handle.
     if(mission&&scriptPickupModels){
-     if(!scriptSaveDiscs&&mission.runtime.active.some(({thread})=>thread.name==='PSAVE1')){
+     if(!scriptSaveDiscs&&mission.runtime.hasNamedThread('PSAVE1')){
       scriptSaveDiscs=true;pickups.useScriptSavesOnly();
      }
      const revision=mission.scriptPickupRevision();

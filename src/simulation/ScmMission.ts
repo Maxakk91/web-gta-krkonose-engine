@@ -1201,10 +1201,10 @@ export class ScmMission {
   }
   return model;
  }
- private cutsceneThread?:unknown;
- private get cutsceneOpen(){const thread=this.cutsceneThread;return !!thread&&!this.cutscenePlays&&this.runtime.active.some(slot=>slot.thread===thread);}
+ private cutsceneThread?:ScmThread;
+ private get cutsceneOpen(){const thread=this.cutsceneThread;return !!thread&&!this.cutscenePlays&&this.runtime.hasThread(thread);}
  /** The loaded cutscene is the host's to play (loadCutscene answered true), and the thread that loaded it. */
- private cutscenePlays=false;private cutsceneOwner?:unknown;
+ private cutscenePlays=false;private cutsceneOwner?:ScmThread;
  private abandonCutscene(){
   const game=this.runtime.game,hosted=this.cutscenePlays;
   game.clearCutsceneData();game.widescreenOn=false;
@@ -1218,7 +1218,7 @@ export class ScmMission {
   if(!this.cutsceneOwner)return;
   // A cutscene whose mission has gone without clearing it (ended from outside: a save loaded over the opening, free
   // roam) is cleared as CLEAR_CUTSCENE would, so the player is not left hidden and held.
-  if(!this.runtime.active.some(slot=>slot.thread===this.cutsceneOwner)){this.abandonCutscene();return;}
+  if(!this.runtime.hasThread(this.cutsceneOwner)){this.abandonCutscene();return;}
   if(!this.cutscenePlays)return;
   const cutscene=this.runtime.game.cutscene,host=this.world.cutsceneState?.();
   if(!host||host.state==='failed'||host.state==='none'){

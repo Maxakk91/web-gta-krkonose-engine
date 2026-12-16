@@ -64,6 +64,19 @@ export class ScmRuntime {
  /** A failure in one thread's commands or cleanup. A listener lets the other scripts continue. */
  onThreadError?:(error:unknown,thread:ScmThread)=>void;
  get active(){const list:{id:number;thread:ScmThread}[]=[];for(let s=this.head;s;s=s.next)list.push({id:s.id,thread:s.thread});return list;}
+ /** Scene ownership is tied to one running instance. A retry can reuse
+  * both its name and its slot without inheriting the old scene. */
+ hasThread(thread:ScmThread){
+  for(let slot=this.head;slot;slot=slot.next)if(slot.thread===thread)return true;
+  return false;
+ }
+ hasNamedThread(name:string,missionOnly=false){
+  for(let slot=this.head;slot;slot=slot.next){
+   const t=slot.thread;
+   if(t.name===name&&(!missionOnly||t.base>0))return true;
+  }
+  return false;
+ }
  /** The first local of an external ped script holds its owner. Check the
   * live threads directly so an arrival need not copy the entire list. */
  hasPedBrain(handle:number){
