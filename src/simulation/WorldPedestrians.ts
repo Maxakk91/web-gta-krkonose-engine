@@ -218,8 +218,8 @@ export interface Pedestrian {
   * the model's peds.ide type, and the host's actor-role flags are kept separately. */
  scriptPedType?:number;
  /** CEntity::m_nAreaCode, which SET_CHAR_AREA_VISIBLE sets: the ped is drawn only in the area it belongs to.
-  * A ped with no area of its own belongs wherever it stands, as a street ped does. */
- areaCode?:number;
+  * CEntity starts in the normal world (0). Only area 13 belongs to every scene. */
+ areaCode:number;
  /** The area transition disabled the body. The collider keeps SET_CHAR_COLLISION's own setting. */
  outsideArea?:boolean;
  interiorWander?:{goal?:{x:number;y:number;z:number};retryAt:number};
@@ -2233,7 +2233,7 @@ export class WorldPedestrians {
   visibleArea?:()=>number;
   /** CEntity::IsInCurrentArea includes area 13 in every scene. */
   private inVisibleArea(p:Pedestrian,area:number|undefined){
-   return area===undefined||p.areaCode===undefined||inArea(p.areaCode,area);
+   return area===undefined||inArea(p.areaCode,area);
   }
   /** STAT_CITY_UNLOCKED (181): MakeThisPedJoinOurGroup refuses every recruit while it is 1 or 2. */
   cityUnlocked?:()=>number;
@@ -3159,7 +3159,7 @@ export class WorldPedestrians {
   // CPopCycle::FindNewPedType & CPopulation::AddPed override peds.ide pedType for dealers (PED_TYPE_DEALER, even for
   // BIKDRUG whose peds.ide row says CIVMALE), gang members (PED_TYPE_GANG1..10) and cops (PED_TYPE_COP).
   const resolvedPedType=o.officer?'COP':o.dealer?'DEALER':o.gang!==undefined?NATIVE_PED_TYPES[gangPedType(o.gang)]??o.stats?.pedType:o.stats?.pedType;
-  const p:Pedestrian={pedType:resolvedPedType,hasNightstick,attractScan:Math.random()*ATTRACTOR_SCAN_SECONDS,copScan:0,criminalsAt:0,wanderDir:Math.floor(Math.random()*8),seed:Math.floor(Math.random()*32768),scratch:0,money:pedMoneyCount(Math.random,!!o.stats?.rich),copWeapon:initialCopWeapon,stick,id:this.nextId++,weapon:o.weapon,gunState:o.weapon?{time:0,rounds:o.weapon.info.clip,reload:0,active:false}:undefined,flash:0,deadTime:0,officer:o.officer,arrest:0,gun,health:100,armour:o.officer?copArmour(String(o.modelRef)):0,actor:{player:{...this.sim.player,tilt:undefined,position:{...o.position},previous:{...o.position},heading:o.heading,health:100,stamina:100,crouched:false,grounded:true,speed:o.speed??0}},body,collider,controller,view,target:o.node,down:0,flee:o.flee??0,impulse:{x:0,z:0},blocked:0,retaliate:0,retaliateCooldown:0,meleeCooldown:0,walkSpeed:o.speeds?.walk??NATIVE_PED_WALK_SPEED,runSpeed:o.speeds?.run??NATIVE_PED_RUN_SPEED,sprintSpeed:o.speeds?.sprint??NATIVE_PED_SPRINT_SPEED,onFire:0,onFireSpeech:0,attackMult:o.stats?.attack??1,decisionMaker:o.stats?.decisionMaker??(o.officer?1:2),statFlags:o.stats?.flags??40,headingChange:o.stats?.headingChange??7.5,defendMult:o.stats?.defend??1,temper:o.stats?.temper??50,gunAccuracy:o.gunAccuracy??60,stagger:0,bumpCooldown:0,dropped:false,gait:o.speed??0,gang:o.gang,modelRef:o.modelRef,loiter:!!o.loiter,dealer:!!o.dealer,
+  const p:Pedestrian={areaCode:0,pedType:resolvedPedType,hasNightstick,attractScan:Math.random()*ATTRACTOR_SCAN_SECONDS,copScan:0,criminalsAt:0,wanderDir:Math.floor(Math.random()*8),seed:Math.floor(Math.random()*32768),scratch:0,money:pedMoneyCount(Math.random,!!o.stats?.rich),copWeapon:initialCopWeapon,stick,id:this.nextId++,weapon:o.weapon,gunState:o.weapon?{time:0,rounds:o.weapon.info.clip,reload:0,active:false}:undefined,flash:0,deadTime:0,officer:o.officer,arrest:0,gun,health:100,armour:o.officer?copArmour(String(o.modelRef)):0,actor:{player:{...this.sim.player,tilt:undefined,position:{...o.position},previous:{...o.position},heading:o.heading,health:100,stamina:100,crouched:false,grounded:true,speed:o.speed??0}},body,collider,controller,view,target:o.node,down:0,flee:o.flee??0,impulse:{x:0,z:0},blocked:0,retaliate:0,retaliateCooldown:0,meleeCooldown:0,walkSpeed:o.speeds?.walk??NATIVE_PED_WALK_SPEED,runSpeed:o.speeds?.run??NATIVE_PED_RUN_SPEED,sprintSpeed:o.speeds?.sprint??NATIVE_PED_SPRINT_SPEED,onFire:0,onFireSpeech:0,attackMult:o.stats?.attack??1,decisionMaker:o.stats?.decisionMaker??(o.officer?1:2),statFlags:o.stats?.flags??40,headingChange:o.stats?.headingChange??7.5,defendMult:o.stats?.defend??1,temper:o.stats?.temper??50,gunAccuracy:o.gunAccuracy??60,stagger:0,bumpCooldown:0,dropped:false,gait:o.speed??0,gang:o.gang,modelRef:o.modelRef,loiter:!!o.loiter,dealer:!!o.dealer,
    // CPed starts with no retention deadline; ManagePed grants one after a near or visible frame.
    neededUntil:0,alpha:0,fadeOut:false,follow:false,foe:undefined,fightStage:0};
   this.people.push(p);
@@ -4332,13 +4332,13 @@ export class WorldPedestrians {
   ped.pendingPedPlacement=recoverFromOverlap?'origin':'feet';
   if(groundPending)ped.collisionWait={seconds:0,reground:true,groundPending};
   else if(recoverFromOverlap||ped.collisionWait?.reground||ped.collisionWait?.outsideScene)ped.collisionWait=undefined;
-  const exactPlacement=recoverFromOverlap===true||groundPending!==undefined;
   const center={x,y:y+(ped.down>0?.3:.9),z};
   ped.body.setTranslation(center,true);
   ped.body.setNextKinematicTranslation(center);ped.collider.setTranslation(center);
-  if(exactPlacement){
-   ped.air=undefined;ped.impulse={x:0,z:0};ped.gait=0;state.speed=0;
-  }
+  // CPed::Teleport resets motion even when placing the feet directly on
+  // loaded ground. The old fall must not deal landing damage at the new pose.
+  ped.scriptVelocity=undefined;ped.air=undefined;ped.impulse={x:0,z:0};
+  ped.gait=0;state.speed=0;
  }
  /** The teleport behind WARP_CHAR_FROM_CAR_TO_COORD: the ped's tasks are flushed, the point is dropped to the
   * ground and the ped set down on it. A browser ped a script made is never in a car, so there is nothing to
@@ -6515,13 +6515,13 @@ export class WorldPedestrians {
    if(dt>0)this.stepDt=dt;
    const area=this.visibleArea?.();
    for(const p of this.people){
-    if(p.areaCode===undefined&&!p.outsideArea)continue;
     const outside=!this.inVisibleArea(p,area);
     // A waiting or frozen ped can skip the rest of its update. Keep the
     // physics body in the active scene only, without changing task ownership.
     if(outside!==!!p.outsideArea){
      p.body.setEnabled(!outside);
      p.outsideArea=outside;
+     p.actor.player.previous={...p.actor.player.position};
     }
    }
    this.frameClock+=dt;this.frameDue=this.frameClock>=1/30;if(this.frameDue){this.frameClock-=1/30;this.deliverSeenPanickedPeds();this.stepPedScanners(cars);}
@@ -6535,7 +6535,9 @@ export class WorldPedestrians {
    this.clock+=dt;
    this.stepPlayerLook(dt,this.clock);
    {const pl=this.sim.player.position,clock=this.clock;
-    for(const p of this.people){const q=p.actor.player.position,d=Math.hypot(q.x-pl.x,q.z-pl.z);
+    for(const p of this.people){
+     if(p.outsideArea)continue;
+     const q=p.actor.player.position,d=Math.hypot(q.x-pl.x,q.z-pl.z);
      // CPed::ProcessBuoyancy: with the water 0.6 above the ped's centre (0.9 above the feet) the ped is submerged;
      // CTaskComplexInWater then drowns a street ped (bDrownsInWater): the DROWN clip, and death when it ends.
      // bDrownsInWater, which a script can clear: a ped that does not drown stays in the water.
@@ -6598,11 +6600,14 @@ export class WorldPedestrians {
     ...bikes.map(({body,nativeBody,occupied,boundRadius})=>({body,nativeBody,occupied,boundRadius})),...(this.trains?.()??[])];
    for(let i=this.pendingStrikes.length-1;i>=0;i--){const s=this.pendingStrikes[i];s.delay-=dt;if(s.delay<=0){this.pendingStrikes.splice(i,1);this.resolveStrike(s);}}
    this.installPlayerReactions();
-   const bodies=this.people.filter(p=>p.health>0&&p.down===0).map(p=>p.actor.player.position);
+   const bodies=this.people.filter(p=>!p.outsideArea&&p.health>0&&p.down===0).map(p=>p.actor.player.position);
    this.stepSwatRopes(dt);
    const attractorClockMs=Math.round(this.clock*1000);
    for(let index=0;index<this.people.length;index++){
     const p=this.people[index];
+    // The controller integrates gravity and landing damage itself, even on a disabled
+    // Rapier body. Preserve its pose and tasks while the supporting area is unloaded.
+    if(p.outsideArea)continue;
     if(p.escapeBoarding&&(!(p.fleePlayer?.shooting?.entry===p.escapeBoarding.entry&&p.flee>0||
      p.stealBack?.entry===p.escapeBoarding.entry&&p.flee<=0)||p.retaliate>0||
      p.health<=0||p.collisionWait||!this.canApproachFleeVehicle(p)))this.cancelEscapeBoarding(p);
@@ -7942,6 +7947,7 @@ export class WorldPedestrians {
   // Sample once per native frame, at the position committed by the movement controller.
   const sample=this.frameDue?this.sampleGroundBrightness:undefined;
   for(const p of this.people){
+   if(p.outsideArea)continue;
    const center=p.body.translation(),foot={x:center.x,y:center.y-(p.down>0?.3:.9),z:center.z};
    p.actor.player.position=foot;
    if(sample&&p.groundContactDue&&p.view.root.visible&&p.collider.isEnabled()){
@@ -8131,8 +8137,8 @@ export class WorldPedestrians {
    const state=p.actor.player;state.position={...point};state.previous={...point};state.speed=0;state.heading=Math.atan2(at.x-point.x,at.z-point.z);
    p.pendingPedPlacement=undefined;if(p.collisionWait?.groundPending)p.collisionWait=undefined;
    p.body.setTranslation({x:point.x,y:point.y+.9,z:point.z},true);p.body.setNextKinematicTranslation({x:point.x,y:point.y+.9,z:point.z});p.collider.setTranslation({x:point.x,y:point.y+.9,z:point.z});
-   p.impulse={x:0,z:0};p.retaliate=0;p.foe=undefined;p.fight=undefined;p.flee=0;p.fleePlayer=undefined;p.gunReact=undefined;p.evade=undefined;p.carReact=undefined;p.event=undefined;p.air=undefined;p.holdPosition=undefined;
-   p.areaCode=area;onWarp?.(p);warped++;
+   p.impulse={x:0,z:0};p.scriptVelocity=undefined;p.retaliate=0;p.foe=undefined;p.fight=undefined;p.flee=0;p.fleePlayer=undefined;p.gunReact=undefined;p.evade=undefined;p.carReact=undefined;p.event=undefined;p.air=undefined;p.holdPosition=undefined;
+   p.areaCode=area??0;onWarp?.(p);warped++;
   }
   return warped;
  }

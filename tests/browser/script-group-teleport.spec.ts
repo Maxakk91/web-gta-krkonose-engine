@@ -14,7 +14,17 @@ test('the player\'s gang is warped with him, except by the no-gang form',async({
  const group=await w('getPlayerGroup');await w('setGroupMember',group,ped);
  // Along Grove Street, inside the streamed window.
  const to={x:start.x-40,y:start.y+2,z:-100};
- await w('setPedCoordinates',1,to.x,to.y,to.z);
+ // A follower can still be falling when the leader moves the group, as in SWEET1B.
+ const motion=await page.evaluate(({ped,to})=>{
+  const m=(window as any).__game.missionForProfiling(),w=m.runtime.world,p=m.peds.entity(ped);
+  w.setPedVelocity(ped,{x:.1,y:0,z:-1});
+  const falling=w.pedVelocity(ped).z;
+  w.setPedCoordinates(1,to.x,to.y,to.z);
+  return {falling,velocity:w.pedVelocity(ped),inAir:!!p.air};
+ },{ped,to});
+ expect(motion.falling).toBeCloseTo(-1);
+ expect(motion.inAir).toBe(false);
+ expect(Math.hypot(motion.velocity.x,motion.velocity.y,motion.velocity.z)).toBe(0);
  const near=async()=>{const a=await w('pedPosition',1),b=await w('pedPosition',ped);return Math.hypot(a.x-b.x,a.y-b.y);};
  expect(await near()).toBeLessThan(4);
  await w('setPedCoordinatesDontWarpGang',1,start.x,start.y,-100);

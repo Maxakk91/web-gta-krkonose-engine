@@ -15,6 +15,7 @@ export interface ScriptPedPlacement extends ScriptGroundPosition{
  recoverFromOverlap?:true;
 }
 export interface ScmPedPoolHost<Ped>{
+ currentArea?():number;
  areaOf?(ped:Ped):number|undefined;
  setArea?(ped:Ped,area:number):void;
  /** Build the ped the script asked for, or nothing when it cannot be made. */
@@ -98,8 +99,12 @@ export class ScmPedPool<Ped>{
  /** CREATE_CHAR and its random forms: the handle comes back at once and the ped follows. */
  create(pedType:number,model:number|string,position:{x:number;y:number;z:number}){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid script ped placement.');
+  // CREATE_CHAR in a shop (e.g. JFUD) relies on the current interior. Snapshot
+  // it now, before model streaming or a later SET_AREA_VISIBLE changes it.
+  const area=this.host.currentArea?.()??0;
   const handle=this.pool.create(()=>this.host.spawn(pedType,model,{...position}));
   this.said.set(handle,{pedType,model,position:{...position},heading:0,health:DEFAULT_PED_HEALTH,maxHealth:DEFAULT_PED_HEALTH,dead:false});
+  if(area!==0)this.setArea(handle,area);
   return handle;
  }
  /** A street ped a script took for its own (GET_RANDOM_CHAR_IN_ZONE: the pool hands out a reference to a ped that

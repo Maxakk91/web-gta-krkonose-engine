@@ -66,6 +66,20 @@ for(const skipDealer of [true,false])test(`SWEET1B puts Ryder on foot after ${sk
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.setPedCoordinates(1,2301.07,-1754.4,12.54));
  await waitForScene(page,'SWEET1C');
  if(skipDealer)await page.keyboard.press('Space',{delay:150});
+ else await test.step('Ryder stays on the street while the interior has no road collision',async()=>{
+  const sample=()=>page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
+   const p=m.peds.entity(r.globals.getInt32(132*4,true));
+   return {time:g.gameTimeMs(),area:r.game.currentArea,street:p.areaCode,enabled:p.body.isEnabled(),
+    feet:p.actor.player.position,health:p.health,falling:!!p.air};
+  });
+  const start=await sample();
+  expect(start).toMatchObject({area:3,street:0,enabled:false,health:500,falling:false});
+  expect(start.feet.y).toBeGreaterThan(10);
+  await page.waitForFunction(time=>(window as any).__game.gameTimeMs()>=time+5000,start.time);
+  const {time,...later}=await sample();
+  expect(start).toMatchObject(later);
+ });
  await page.waitForFunction(()=>{
   const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
   const thread=r.active.find(({thread}:any)=>thread.name==='SWEET1B')?.thread;

@@ -5,12 +5,12 @@ import {ScmPedPool,type ScmPedPoolHost} from '../src/simulation/ScmPedPool';
 interface FakePed {area?:number;id:number;position:{x:number;y:number;z:number};heading:number;health:number;armour?:number;accuracy:number;shootingRate?:number;
  invulnerable:boolean;proofs:string[];alive:boolean;scripted:boolean;animGroup?:string;weapon?:{type:number;ammo:number};kept?:unknown}
 /** A host whose spawning finishes only when the test says so, which is what the browser's really does. */
-function pool(options:{fails?:boolean;scriptDriverChanged?:ScmPedPoolHost<FakePed>['scriptDriverChanged']}={}){
+function pool(options:{currentArea?:()=>number;fails?:boolean;scriptDriverChanged?:ScmPedPoolHost<FakePed>['scriptDriverChanged']}={}){
  let nextId=1;
  const spawned:FakePed[]=[];
  const pending:(()=>void)[]=[];
  const host:ScmPedPoolHost<FakePed>={
-  areaOf:ped=>ped.area,setArea:(ped,area)=>{ped.area=area;},
+  currentArea:options.currentArea,areaOf:ped=>ped.area,setArea:(ped,area)=>{ped.area=area;},
   scriptDriverChanged:options.scriptDriverChanged,
   spawn:(_type,_model,position)=>new Promise(resolve=>{
    pending.push(()=>{
@@ -112,6 +112,20 @@ describe('the peds a script creates before the browser can load them',()=>{
   expect(peds.entity(handle)?.kept).toBe(carried);
   expect(spawned.filter(ped=>ped.alive)).toEqual(arrivals);
   expect(peds.damageSourceHandle(original)).toBe(handle);
+ });
+ test('the creation area survives slow model loads, explicit moves and vehicle rebuilds',async()=>{
+  let area=9;
+  const {pool:peds,settle}=pool({currentArea:()=>area});
+  const clerk=peds.create(4,'MALE01',{x:1,y:2,z:3}),visitor=peds.create(4,'MALE01',{x:4,y:5,z:6});
+  area=0;
+  expect(peds.areaOf(clerk)).toBe(9);
+  peds.setArea(visitor,13);
+  await settle(true);
+  expect(peds.entity(clerk)?.area).toBe(9);
+  expect(peds.entity(visitor)?.area).toBe(13);
+  peds.warpIntoCar(clerk,9,'driver');await settle();
+  peds.detachFromCar(clerk,{x:3,y:2,z:1});await settle();
+  expect(peds.entity(clerk)?.area).toBe(9);
  });
  test('vehicle changes preserve implicit visibility and explicit area assignments separately',async()=>{
   const {pool:peds,settle}=pool(),h=peds.create(4,'MALE01',{x:1,y:2,z:3});

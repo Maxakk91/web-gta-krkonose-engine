@@ -3363,6 +3363,7 @@ export class ScmMission {
    headingOf:ped=>this.world.scriptPedHeading(ped),
    healthOf:ped=>this.world.scriptPedHealth(ped),
    setHealth:(ped,health)=>{this.world.setScriptPedHealth(ped,health);},
+   currentArea:()=>this.runtime.game.currentArea,
    areaOf:ped=>this.world.scriptPedArea(ped),
    setArea:(ped,area)=>this.world.setScriptPedArea(ped,area),
    armourOf:ped=>this.world.scriptPedArmour?.(ped),
