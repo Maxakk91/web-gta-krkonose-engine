@@ -86,3 +86,30 @@ test('mission rewards keep their own lines on phones and desktop',async({page})=
   }
  }
 });
+
+test('a mission title leaves space for dialogue on foot on a narrow phone',async({page})=>{
+ await resultHud(page);
+ await page.evaluate(()=>{
+  document.documentElement.classList.add('touch');
+  const h=(window as any).__resultHUD;
+  const controls=document.createElement('div');
+  controls.className='touch-controls';controls.dataset.mode='foot';h.element.appendChild(controls);
+  h.element.style.setProperty('--touch-pad-right','140px');
+ });
+ for(const [width,height] of [[568,320],[667,375],[844,390],[390,844]]){
+  await page.setViewportSize({width,height});
+  for(const line of ['Hey, show me how they drive on the East Coast, homie!','Go and see Ryder, he lives down the street.']){
+   const layout=await page.evaluate(line=>{
+    const h=(window as any).__resultHUD;
+    h.bigMessages({missionTitle:{text:'Ryder',alpha:255}});h.message(line);
+    const title=h.element.querySelector('.mission-title').getBoundingClientRect();
+    const prompt=h.element.querySelector('.prompt').getBoundingClientRect();
+    return {gap:prompt.top-title.bottom,bottom:innerHeight-prompt.bottom,width:prompt.width,titleWidth:title.width};
+   },line);
+   expect(layout.titleWidth).toBeGreaterThan(0);
+   expect(layout.width).toBeGreaterThan(0);
+   expect(layout.gap,String(width)).toBeGreaterThan(4);
+   expect(layout.bottom).toBeGreaterThanOrEqual(4);
+  }
+ }
+});
