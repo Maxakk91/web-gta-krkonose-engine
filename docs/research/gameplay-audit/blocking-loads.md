@@ -20,6 +20,8 @@ The [touch driver](../../../scripts/research/keyboard-ride.mjs) ran with `--touc
 
 The ride still had two falls, at a newsstand and a traffic light. The driver remounted both times. The friendly marker got up to 124.4 m away on the return leg. This driver knows the route. A first-time player could lose the group.
 
+[Replaying those two approaches](bike-object-contacts.md) reproduced the fall at the traffic light and exposed a camera problem. The newsstand replay left the rider mounted.
+
 A separate [assisted replay](../../../tests/browser/mission-sweep.spec.ts) with `SWEEP_VERIFY_EARLY_SWEET_CHAIN=1 SWEEP_SAVE_SWEET1=1` passed in 9.6 minutes. It completed INTRO2 and SWEET1, checked the saves and reloads, and launched SWEET1B from the original contact. Story progress, tags, respect, cash and the bedroom pickup survived the second reload. The mission driver can reposition the player. This run verifies progression independently of steering difficulty.
 
 ## Effects and startup
