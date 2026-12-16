@@ -46,7 +46,8 @@ try{
  if(process.argv.includes('--count'))await page.evaluate(handle=>{
   let proto=window.__game.missionForProfiling().vehicles.entity(handle).root;
   while(!Object.hasOwn(proto,'getObjectByName'))proto=Object.getPrototypeOf(proto);
-  const counts=window.rideCounts={searches:0,nodes:0,matrices:0,engine:0,exhaust:0};
+  const counts=window.rideCounts={searches:0,nodes:0,matrices:0,engine:0,exhaust:0,
+   sceneFlushes:0,sceneMatrices:0,lookCalls:0,lookMatrices:0};
   const find=proto.getObjectByName,visit=proto.getObjectByProperty,update=proto.updateMatrixWorld;
   proto.getObjectByName=function(name){
    counts.searches++;
@@ -60,6 +61,26 @@ try{
   proto.updateMatrixWorld=function(force){
    counts.matrices++;
    return update.call(this,force);
+  };
+  // Count nested visits, not just top-level requests. A forced scene
+  // refresh once traversed the entire city for each car entering traffic.
+  const {scene,nativeCharacter}=window.__game.render();
+  const refresh=scene.updateMatrixWorld;
+  scene.updateMatrixWorld=function(force){
+   const start=counts.matrices;
+   const result=refresh.call(this,force);
+   if(force){counts.sceneFlushes++;counts.sceneMatrices+=counts.matrices-start;}
+   return result;
+  };
+  // The neck lookup precedes the final animation pass. Count only the
+  // work inside that lookup for the player and all other characters.
+  const character=Object.getPrototypeOf(nativeCharacter),look=character.applyHeadLook;
+  character.applyHeadLook=function(){
+   const start=counts.matrices;
+   const result=look.call(this);
+   counts.lookCalls++;
+   counts.lookMatrices+=counts.matrices-start;
+   return result;
   };
  },bike);
  // Count only work inside the driver lookups. Other consumers still
