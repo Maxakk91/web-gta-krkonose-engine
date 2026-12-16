@@ -1,6 +1,6 @@
 # Ryder and shop navigation
 
-This report describes the baseline build. See [opening rechecks](opening-rechecks.md) for subsequent changes and unresolved cases.
+This report describes the baseline build. See [opening rechecks](opening-rechecks.md) and [the phone map replays](chase-map.md) for subsequent changes and unresolved cases.
 
 [Audit overview](README.md) · [Opening missions](opening.md) · [Map captures and isolated cases](interior-radar.json)
 
