@@ -12,6 +12,14 @@ A separate Chrome replay rode the alley BMX to the house with keyboard input. Th
 * The [reference slot code](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Audio/Entities/AEScriptAudioEntity.cpp#L58-L104) checks sound or bank activity and treats a slot without a bank as ready. [Preload](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Audio/Entities/AEScriptAudioEntity.cpp#L239-L256) refuses a playing slot. The watchdog and giving a story cutscene priority over unfinished background dialogue in slots 1 and 2 are browser choices. The interruption leaves mission lines, custom events, whole banks and effect slots alone.
 * At `3a24853a` the [shared lookup](../../../src/audio/scriptAudioEvents.ts) handles 65535 using [the reference slot number](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Audio/AEAudioUtility.cpp#L139-L156). Previously the native path looked for bank 464, sound 135. The four links now select 0, 2, 0 and 2 from bank 291 at −100 dB. The direct listener fallback excludes these. INTRO2 requests slot 2 at byte 483332 and clears it without playing it on the observed branch. It is not a missing spoken line. Chrome and WebKit both passed the three phone checks including a single bank request across all four links.
 
+## Repeated sound requests at a vending machine
+
+The VENDING script requests sound 42600 or 42601 in slot 4 at offsets 343 or 316. While waiting for the button it repeats that request at 512 or 496. It requests the sound once more at 1076 or 1060 before placing it at the machine.
+
+In the [command test](../../../tests/scm-mission-audio.test.ts), 60 requests during loading and 60 after loading made 120 calls to the host before `0c0a59f7` and one afterward. Both versions made just one read. The change avoids repeated bank lookups and callback setup. A repeat preserves the loading deadline and clears a previous speaker or position, following the reference preload above. A playing voice keeps its speaker.
+
+Chrome passed the [drink purchase](../../../tests/browser/interior-shops.spec.ts) from 50 health for one dollar, reaching at least 80 health. The three opening speech tests passed in the same run. This checks recovery at a staged shop. The [low health at the end of the chase](bank-drive.md) still needs investigation.
+
 ## Checking the pack
 
 After the [offline census](README.md), run the following from the project root with Chrome installed. Supply the census directory as the first argument.

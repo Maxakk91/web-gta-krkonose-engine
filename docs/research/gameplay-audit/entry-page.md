@@ -17,6 +17,12 @@ The development server and the production build now open the same campaign menu.
 | Holding Enter repeatedly opened and dismissed the confirmation as focus moved. | Each press activates one menu button. Keyboard tests reach Start Game with Tab and return through both levels with Escape. |
 | The last row or Back could be out of view in landscape. | The slot list overflowed by 91 px at 568 × 320, 43 px at 667 × 375 and 28 px at 844 × 390. Two rows now fit all three, while 390 × 844 keeps four rows. All nine buttons fit and measure at least 44 × 44 px in those cases. |
 
+## Idle menu and opening movies
+
+In Chrome at 667 × 375 with touch emulation, a MutationObserver on the campaign page counted 80 changes in two seconds after 3.5 seconds of settling. All 80 rewrote the same visibility states on four HUD elements. Repeating the measurement at `8317485e` counted zero. The game still polls menu input while waiting for the next title redraw. The [idle test](../../../tests/browser/touch-paused-redraw.spec.ts) at 844 × 390 in both Chrome and WebKit counted two redraws, two HUD updates and zero visibility changes in four seconds. These are counts of browser operations. Battery use was not measured.
+
+The initial movie timeout used to stop on the first playback event. A later network stall could leave the movie covering the menu until the player chose Skip. At `f4ed03ad` the [movie player](../../../src/ui/titleIntro.ts) checks playback time every ten seconds. One interval without progress advances to the next movie or the campaign menu. Chrome and WebKit passed the [simulated stall](../../../tests/browser/title-start.spec.ts) and the skip and error paths. See the [asset notes](../../ASSETS.md#startup-movies-and-music) for the available music and missing original videos.
+
 ## How this was measured
 
 Chrome ran on a desktop with touch emulation. At 667 × 375 the eight visible buttons on the expanded fresh campaign menu matched in text, bounds and enabled state between development and production. The same comparison passed for all eight slots and Back with only slot 4 occupied. Both builds loaded that slot, consumed the request and left the record unchanged. Development also exposed the restored balance of 5,678 dollars. A separate touch test staged a trip to the Johnson house, used the in-game disc and saved to slot 8. After reload, Load Game restored the interior and 523 dollars with slot 1 still empty. That fixture ends INTRO to isolate saving. The [opening ride](bicycle-slip.md) exercises normal triggers.
