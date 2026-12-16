@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[The first tap](vehicle-choice.md) covers the wrong Enter icon, competing vehicle entry tasks, dialogue left on screen after Skip and the menu comparison through the first steering choice.
+
 [Opening terrain](terrain-draws.md) follows the first street from a missing grass diagnosis to paired camera sweeps. The alley took 429 map draws instead of 517. The same views matched pixel for pixel, with a small CPU cost for visibility checks.
 
 [The phone map](chase-map.md) covers a black screen after Load Game, rotation while paused, locating a companion during the first chase and the wrong street distances shown from inside the house, barber and pizza shop. The latest run passed 28 browser checks for menus, navigation and touch controls, plus three for indoor navigation.
@@ -22,11 +24,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,049 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,054 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `780e44dd` parsed 845 TypeScript files and inventoried two stylesheets, a total of 117,175 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 18 new files and 95 earlier files with changed measurements. A dash means no value. The scan counts 17,165 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `2cff7eae` parsed 845 TypeScript files and inventoried two stylesheets, a total of 117,229 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 18 new files and 96 earlier files with changed measurements. A dash means no value. The scan counts 17,162 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 

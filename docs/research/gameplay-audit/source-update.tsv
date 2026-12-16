@@ -18,8 +18,8 @@ src/core/FixedClock.ts	39	AST	3	0	-
 src/core/serviceWorker.ts	37	AST	6	0	-
 src/engine/ScmCamera.ts	266	AST	31	0	-
 src/engine/ScmClothes.ts	80	AST	12	0	-
-src/engine/ScmGameCommands.ts	3366	AST	1428	8	114-115,2564,2689,2835,2845,3236,3321,3325
-src/engine/ScmGameState.ts	622	AST	66	0	-
+src/engine/ScmGameCommands.ts	3364	AST	1428	8	113-114,2562,2687,2833,2843,3234,3319,3323
+src/engine/ScmGameState.ts	634	AST	67	0	-
 src/engine/ScmGarages.ts	750	AST	68	0	-
 src/engine/ScmMenus.ts	176	AST	33	0	-
 src/engine/ScmMessages.ts	307	AST	52	1	227
@@ -38,7 +38,7 @@ src/input/TouchControls.ts	897	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11342	AST	2399	11	976-987,1218,2891,4670-4672,5250,5931,6575,7749,9212,9242,10888
+src/main.ts	11335	AST	2392	11	976-987,1218,2892,4671-4673,5251,5924,6568,7742,9205,9235,10881
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
@@ -55,12 +55,12 @@ src/render/terrainGroups.ts	81	AST	4	0	-
 src/simulation/BicycleEscort.ts	197	AST	9	0	-
 src/simulation/BikeApproach.ts	63	AST	4	0	-
 src/simulation/BikeMount.ts	256	AST	45	0	-
-src/simulation/CarEntry.ts	1001	AST	157	5	32,79-84,289,470,908
+src/simulation/CarEntry.ts	1004	AST	158	5	32,79-84,289,473,911
 src/simulation/GangWars.ts	363	AST	37	2	4-10,51-52
 src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
 src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
-src/simulation/ScmMission.ts	6015	AST	1181	34	109-111,1076-1080,1241,1401,1410,1700,1836,1837,1838,1904,1909,1998,2000,2002,2033,2228,2261,2386,2430,2516,2519,2521,2525,2577,2735,2745,2790,2957,3438,3629-3634,5037-5043,5070-5081,5294-5303,5432-5435
+src/simulation/ScmMission.ts	6014	AST	1181	34	109-111,1076-1080,1240,1400,1409,1699,1835,1836,1837,1903,1908,1997,1999,2001,2032,2227,2260,2385,2429,2515,2518,2520,2524,2576,2734,2744,2789,2956,3437,3628-3633,5036-5042,5069-5080,5293-5302,5431-5434
 src/simulation/ScmPedPool.ts	397	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1198	AST	97	1	833-838
 src/simulation/ScriptObjectViews.ts	731	AST	84	1	122-123
@@ -68,7 +68,7 @@ src/simulation/Simulation.ts	1228	AST	82	2	786,788
 src/simulation/WorldBike.ts	1636	AST	149	6	79,202,292-294,341-343,345-347,465-469
 src/simulation/WorldBoat.ts	548	AST	67	0	-
 src/simulation/WorldCar.ts	2075	AST	216	5	84,200-202,338-339,763-767,1025
-src/simulation/WorldFleet.ts	1574	AST	276	1	1002
+src/simulation/WorldFleet.ts	1575	AST	277	1	1002
 src/simulation/WorldPedestrians.ts	8148	AST	835	25	457-458,570-572,590,595-596,611,642,662,887-888,895-896,1005-1006,1029,1541,1553,1782-1784,1805-1810,1838,3210-3213,3299-3304,4098-4104,5272,5422-5429,5749-5750,6557,7353,7958-7961
 src/simulation/WorldPickups.ts	568	AST	63	3	59,208-210,559-560
 src/simulation/WorldPlane.ts	904	AST	137	2	603-605,700-703
@@ -81,6 +81,7 @@ src/simulation/installNativeCar.ts	339	AST	57	0	-
 src/simulation/introCheckpoint.ts	386	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	54	AST	7	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
+src/simulation/nativeCarChoice.ts	55	AST	2	0	-
 src/simulation/nativeMotorcycleTires.ts	134	AST	11	0	-
 src/simulation/nativeObjectSearch.ts	133	AST	18	0	-
 src/simulation/nativeScene.ts	923	AST	153	0	-
