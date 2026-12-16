@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {beforeAll,expect,test} from 'vitest';
-import {resolveVehicleProps} from '../src/simulation/vehiclePropContacts';
+import {readVehiclePairs,resolveVehicleProps} from '../src/simulation/vehiclePropContacts';
 import {newObjectState} from '../src/simulation/nativeObjectDamage';
 beforeAll(async()=>{await RAPIER.init();});
 
@@ -100,5 +100,29 @@ test('uprooting a light prop replaces the static hit with its two-body intensity
   expect(impact?.intensity).toBeGreaterThan(0);
   expect(impact?.intensity).toBeLessThan(25);
   expect(car.linvel().x).toBeGreaterThan(29);
+ }finally{world.free();}
+});
+
+test('one vehicle scan keeps each contact on its own collider and clears disabled bodies',()=>{
+ const world=new RAPIER.World({x:0,y:0,z:0});
+ try{
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic());
+  const pairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];
+  const expected=[-1,1].map(x=>{
+   const wheel=world.createCollider(RAPIER.ColliderDesc.ball(.5).setTranslation(x,0,0),body);
+   const ground=world.createCollider(RAPIER.ColliderDesc.cuboid(.5,.5,.5).setTranslation(x,-.95,0));
+   return [wheel.handle,ground.handle];
+  });
+  world.step();
+  let reads=0;
+  const count=body.numColliders.bind(body);
+  body.numColliders=()=>{reads++;return count();};
+  readVehiclePairs(world,body,pairs);
+  expect(reads).toBe(1);
+  expect(pairs.map(([wheel,ground])=>[wheel.handle,ground.handle])).toEqual(expected);
+  body.setEnabled(false);
+  readVehiclePairs(world,body,pairs);
+  expect(pairs).toEqual([]);
+  expect(reads).toBe(1);
  }finally{world.free();}
 });

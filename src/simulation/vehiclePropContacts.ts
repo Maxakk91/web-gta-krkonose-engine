@@ -1,5 +1,28 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {OBJECT_DAMAGE_GATE,VEHICLE_ELASTICITY,impulseVelocityChange,objectDamage,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
+type ContactPair=readonly [RAPIER.Collider,RAPIER.Collider];
+
+/** Rapier invokes each visitor synchronously. Read the collider count
+ * once per body and reuse the callback for the whole scan. */
+function visitVehiclePairs(world:RAPIER.World,body:RAPIER.RigidBody,visit:(collider:RAPIER.Collider,other:RAPIER.Collider)=>void){
+ let collider:RAPIER.Collider;
+ const collect=(other:RAPIER.Collider)=>{
+  // A prop removed earlier in this step can still have a pair with a null peer.
+  if(other)visit(collider,other);
+ };
+ const count=body.numColliders();
+ for(let i=0;i<count;i++){
+  collider=body.collider(i);
+  world.contactPairsWith(collider,collect);
+ }
+}
+
+/** Share a single snapshot between prop handling, damage and script queries. */
+export function readVehiclePairs(world:RAPIER.World,body:RAPIER.RigidBody,pairs:ContactPair[]){
+ pairs.length=0;
+ if(body.isEnabled())visitVehiclePairs(world,body,(collider,other)=>pairs.push([collider,other]));
+}
+
 export interface VehicleContactImpact {collider:RAPIER.Collider;other:RAPIER.Collider;point:V3;normal:V3;intensity:number}
 /** An OBJECT.DAT prop a vehicle can damage: the prop's data and live state, and the owner's callbacks. */
 export type VehicleProp={effect:number;colDamageMultiplier:number;uprootLimit:number;mass:number;state:NativeObjectState;
@@ -20,7 +43,7 @@ export type VehicleProp={effect:number;colDamageMultiplier:number;uprootLimit:nu
 export interface VehiclePropContacts {world:RAPIER.World;body:RAPIER.RigidBody;playerColliderHandle:number;pre?:{x:number;y:number;z:number};preTurn?:{x:number;y:number;z:number};
  mass:number;turnMass:number;occupied:boolean;wrecked:boolean;bike?:boolean;propFor?:(other:RAPIER.Collider)=>VehicleProp|undefined;
  /** The vehicle's collider pairs in contact this step (World.contactPairsWith), when it has read them already. */
- pairs?:readonly (readonly [RAPIER.Collider,RAPIER.Collider])[]}
+ pairs?:readonly ContactPair[]}
 type V3={x:number;y:number;z:number};
 const rotateV=(q:{x:number;y:number;z:number;w:number},v:V3):V3=>{const {x,y,z,w}=q;const ix=w*v.x+y*v.z-z*v.y,iy=w*v.y+z*v.x-x*v.z,iz=w*v.z+x*v.y-y*v.x,iw=-x*v.x-y*v.y-z*v.z;
  return {x:ix*w+iw*-x+iy*-z-iz*-y,y:iy*w+iw*-y+iz*-x-ix*-z,z:iz*w+iw*-z+ix*-y-iy*-x};};
@@ -154,7 +177,7 @@ export function resolveVehicleProps(o:VehiclePropContacts){
   };
   // The step's pairs when the vehicle has read them already (a car reads them once for this and its collisions).
   if(o.pairs){for(const [collider,other] of o.pairs)if(!(other as {removed?:boolean}).removed)visit(collider,other);}
-  else for(let i=0;i<body.numColliders();i++){const collider=body.collider(i);o.world.contactPairsWith(collider,other=>{if(other)visit(collider,other);});}
+  else visitVehiclePairs(o.world,body,visit);
   if(changed&&!otherImpact&&others)for(const [collider,other] of others){
    o.world.contactPair(collider,other,(manifold,flipped)=>{
     if(otherImpact||!manifold.numSolverContacts())return;

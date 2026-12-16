@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {beforeAll,describe,expect,test} from 'vitest';
 import {Quaternion,Vector3} from 'three';
 import {WorldCar} from '../src/simulation/WorldCar';
+import {readVehiclePairs} from '../src/simulation/vehiclePropContacts';
 import {carDamageHost} from '../src/simulation/carDamageHost';
 import {ScmThread,type ScmThreadHost,type ScmWorldCommands} from '../src/engine/ScmThread';
 import {ScmGameState} from '../src/engine/ScmGameState';
@@ -26,7 +27,7 @@ describe('automobile collision damage record',()=>{
    car['stepVelocity']={...body.linvel()};
    car['stepTurn']={...body.angvel()};
    world.step();
-   car['readStepPairs']();
+   readVehiclePairs(world,body,car['stepPairs']);
    car['collisionDamage'](car['collisions'](car['resolveProps']()));
   };
   const impulses=(other:RAPIER.Collider)=>{

@@ -7,7 +7,7 @@ import {CHEATS} from './nativeCheats';
 import {collisionHealthLoss} from './nativeCarDamage';
 import {bindNativeCarDirt} from '../render/nativeCarDirt';
 import {NativeCarReflection} from '../assets/nativeCarEnvMap';
-import {resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
+import {readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {randomSeed} from './nativeVehicleLights';
 import {vehicleDestroyed} from './vehicleDestroyed';
 import {bikeSupportBottom,bikeWheelSupports,bikeWheelSuspensionRays,frameModelPosition} from '../vehicle/nativeBikeWheels';
@@ -185,11 +185,13 @@ export class WorldBike {
  }
  /** The bike's collider pairs in contact, read once a step for prop impacts, knock-offs and contact queries. */
  private stepPairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];private stepPairsRead=false;
- private readStepPairs(){
-  const pairs=this.stepPairs,body=this.body;pairs.length=0;this.stepPairsRead=true;if(!body.isEnabled())return;
-  for(let i=0;i<body.numColliders();i++){const collider=body.collider(i);this.sim.world.contactPairsWith(collider,other=>{if(other)pairs.push([collider,other]);});}
+ private contactPairs(){
+  if(!this.stepPairsRead){
+   readVehiclePairs(this.sim.world,this.body,this.stepPairs);
+   this.stepPairsRead=true;
+  }
+  return this.stepPairs;
  }
- private contactPairs(){if(!this.stepPairsRead)this.readStepPairs();return this.stepPairs;}
  readonly body:RAPIER.RigidBody;readonly root=new Group();
  /** Process_1stPerson adds body position separately from the lean matrix's wheel-placement translation. */
  readonly renderBodyPosition=new Vector3();

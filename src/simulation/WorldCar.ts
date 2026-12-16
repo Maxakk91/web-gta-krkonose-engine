@@ -63,7 +63,7 @@ const BURST_TYRE_MOD=.13;
  * dummy, in 3D, hits the tank, which then takes PETROL_TANK_DAMAGE (0x44898000) or what health is left. */
 const PETROL_TANK_REACH=.25,PETROL_TANK_DAMAGE=1100;
 import {VEHICLE_ELASTICITY,impulseVelocityChange,newObjectState,twoBodyCollision,vehicleHitsObject,vehicleUprootsObject,type NativeObjectState,type ObjectDamageResult} from './nativeObjectDamage';
-import {resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
+import {readVehiclePairs,resolveVehicleProps,type VehicleContactImpact,type VehicleProp} from './vehiclePropContacts';
 import {installNativeCar,type NativeCarAssets} from './installNativeCar';
 import type {TakeVehicleExtraSlots} from '../vehicle/nativeVehicleExtras';
 import type {NativeRaycastPlayerInput} from './NativeRaycastVehicle';
@@ -1942,11 +1942,6 @@ export class WorldCar {
  /** The car's collider pairs in contact this step, read once (World.contactPairsWith) for the props and the collisions:
   * the two passes were a car's largest calls into Rapier after the step itself. */
  private stepPairs:(readonly [RAPIER.Collider,RAPIER.Collider])[]=[];
- private readStepPairs(){
-  const pairs=this.stepPairs,body=this.car.body;pairs.length=0;if(!body.isEnabled())return;
-  // A collider removed since the step (a prop the last car's pass knocked over) still has its pair, and comes back null.
-  for(let i=0;i<body.numColliders();i++){const collider=body.collider(i);this.sim.world.contactPairsWith(collider,other=>{if(other)pairs.push([collider,other]);});}
- }
  /** Rapier changes the tine mesh in place, so the solver does not see its velocity. Use the
   * surface-65 contact to wake a settled script object before it can be supported by the moving mesh. */
  private activateForkLoads(seconds:number){
@@ -2043,7 +2038,8 @@ export class WorldCar {
  afterStep(seconds=1/60){
   // CVehicle::UpdateClumpAlpha from CAutomobile::ProcessControl: 16 a frame, at the frame limiter's 30 fps.
   if(!this.disposed)this.clumpAlpha.step(seconds);
-  this.readStepPairs();this.activateForkLoads(seconds);this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
+  readVehiclePairs(this.sim.world,this.car.body,this.stepPairs);
+  this.activateForkLoads(seconds);this.collisionDamage(this.collisions(this.resolveProps()));this.upsideDownDamage(seconds);this.processComponents(seconds);this.stepSwingingChassis(seconds);this.stepCementDrumVisual(seconds);this.debris.step(seconds);this.debris.sync();
   // The player rides with the car, driving it or as a passenger.
   if(this.playersVehicle)this.syncSeatedPlayer(false);
  }
