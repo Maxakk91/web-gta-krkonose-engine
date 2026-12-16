@@ -221,6 +221,47 @@ test.describe('first touch ride',()=>{
       expect(sample.overlaps).toBe(0);
     }
   });
+  test('a bike that rolls away during loading gets a second approach before mounting',async({page})=>{
+    await start(page);
+    await page.getByRole('button',{name:'Skip',exact:true}).tap({timeout:60000});
+    await tutorial(page);
+    await page.evaluate(()=>{
+      const g=(window as any).__game,m=g.missionForProfiling(),mount=g.bikeMount();
+      const bike=m.vehicles.entity(m.runtime.globals.getInt32(60*4,true));
+      const ready=mount.ready.bind(mount),enter=mount.mount.bind(mount);
+      const trial={moved:false,start:0,atMount:Infinity};
+      (window as any).rollingBike=trial;
+      mount.ready=(target:unknown,request=true)=>{
+        if(target!==bike)return ready(target,request);
+        if(!trial.moved){
+          ready(target,true);
+          if(!request){
+            const p=bike.body.translation(),player=g.sim.player.position;
+            // The animation still hasn't loaded. Simulate the bike
+            // rolling along the alley before the next approach tick.
+            const x=player.x+(p.x>=player.x?3.45:-3.45);
+            bike.place({x,y:g.groundAt(x,p.z,25.75)+.52,z:p.z},bike.body.rotation());
+            trial.moved=true;
+            trial.start=bike.distance();
+          }
+          return false;
+        }
+        return ready(target,request);
+      };
+      mount.mount=(target:unknown)=>{
+        if(target===bike)trial.atMount=bike.distance();
+        return enter(target);
+      };
+    });
+    await page.getByRole('button',{name:'Enter',exact:true}).tap();
+    await page.waitForFunction(()=>!!(window as any).__game.fleet().occupiedBike,undefined,{timeout:15000});
+    const row=await page.evaluate(()=>(window as any).rollingBike);
+    console.log('Rolling bicycle',JSON.stringify(row));
+    expect(row.start).toBeGreaterThan(3);
+    expect(row.start).toBeLessThan(4);
+    expect(row.atMount).toBeLessThan(2.1);
+  });
+
   test('a slow clip load still plays the mount before seating the rider',async({page})=>{
     await start(page);
     await page.getByRole('button',{name:'Skip',exact:true}).tap({timeout:60000});

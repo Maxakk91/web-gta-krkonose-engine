@@ -45,6 +45,13 @@ export class BikeApproach {
   const c=Math.cos(input.cameraYaw),s=Math.sin(input.cameraYaw);
   const inX=input.x*c-input.y*s,inZ=-input.x*s-input.y*c;
   if(d>12||Math.hypot(inX,inZ)>.1&&inX*dx+inZ*dz<0)return;
+  // A rolling bicycle can leave reach while its animation loads.
+  // Resume walking and start a fresh wait at the new position, so
+  // neither a ready clip nor the fallback can pull the rider to it.
+  if(this.waiting!==undefined&&d>BLOCKED_BOARD_DISTANCE){
+   this.waiting=undefined;
+   this.best=Infinity;
+  }
   if(d<this.best-.05){this.best=d;this.stall=0;}else this.stall+=dt;
   if(this.waiting!==undefined||d<=BOARD_DISTANCE||this.stall>.8&&d<=BLOCKED_BOARD_DISTANCE){
    if(this.board(dt))return;

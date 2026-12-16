@@ -50,3 +50,24 @@ test('a failed stream has a bounded wait and still permits boarding a clear bike
  expect(task.step(.11,player,idle)).toBeUndefined();
  expect(bike.interact).toHaveBeenCalledOnce();
 });
+
+test.each([true,false])('a rolling BMX must be approached again while clips stream (ready %s)',ready=>{
+ const {at,bike,mount,start}=setup();
+ const task=start()!;
+ task.step(1.95,player,idle);
+ // Still inside the four-metre Enter radius, now out of saddle reach.
+ at.x=3.5;
+ mount.ready.mockReturnValue(ready);
+ expect(task.step(.1,player,idle)).toEqual({x:1,y:-0,walk:false});
+ expect(mount.mount).not.toHaveBeenCalled();
+ expect(bike.interact).not.toHaveBeenCalled();
+ at.x=1.3;
+ if(!ready){
+  expect(task.step(.1,player,idle)).toEqual({x:0,y:0,walk:true});
+  expect(bike.interact).not.toHaveBeenCalled();
+  mount.ready.mockReturnValue(true);
+ }
+ expect(task.step(.1,player,idle)).toBeUndefined();
+ expect(mount.mount).toHaveBeenCalledOnce();
+ expect(bike.interact).not.toHaveBeenCalled();
+});
