@@ -2,7 +2,8 @@ import {expect,test} from '@playwright/test';
 import {launchIntro1AtJohnsonHouse,skipPrologueScene} from './introTutorial';
 
 test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
-test('INTRO1 waits for the BMX model once before it creates all four bicycles',async({page})=>{
+for(const retry of [false,true])test(retry?'Resume retries the interrupted BMX request without duplicating the convoy':
+ 'INTRO1 waits for the BMX model once before it creates all four bicycles',async({page})=>{
  test.setTimeout(120000);
  await page.goto('/?campaign');
  for(const name of ['Start Game','New Game','Start new game'])
@@ -12,7 +13,7 @@ test('INTRO1 waits for the BMX model once before it creates all four bicycles',a
   const g=(window as any).__game,m=g.missionForProfiling();
   return m.playerControl&&g.sim.money===350&&g.sim.player.grounded;
  });
- const {bike,at}=await page.evaluate(()=>{
+ const {bike,at}=await page.evaluate(retry=>{
   const g=(window as any).__game,r=g.missionForProfiling().runtime;
   const bike=r.globals.getInt32(60*4,true);
   const catalog=g.fleet().catalog;
@@ -25,7 +26,10 @@ test('INTRO1 waits for the BMX model once before it creates all four bicycles',a
   catalog.retainModel=async function(id:number,...args:unknown[]){
    if(id===481){
     capture.reads++;
-    await new Promise<void>(resolve=>{g.finishBmx=resolve;});
+    if(capture.reads===1){
+     await new Promise<void>(resolve=>{g.finishBmx=resolve;});
+     if(retry)throw new TypeError('BMX download interrupted');
+    }
    }
    return retain.call(this,id,...args);
   };
@@ -48,7 +52,7 @@ test('INTRO1 waits for the BMX model once before it creates all four bicycles',a
    return spawn(model,...args);
   };
   return {bike,at:r.world.vehiclePosition(bike)};
- });
+ },retry);
  await launchIntro1AtJohnsonHouse(page,bike,at);
  for(const name of ['INTRO1A','INTRO1B']){
   await page.waitForFunction(name=>{
@@ -69,8 +73,13 @@ test('INTRO1 waits for the BMX model once before it creates all four bicycles',a
  await expect(page.getByText('Loading mission data…',{exact:true})).toBeVisible({timeout:5000});
  expect(await sample()).toEqual(before);
  await page.evaluate(()=>(window as any).__game.finishBmx());
+ if(retry){
+  await expect(page.getByText('Mission data could not be loaded. Resume to retry.')).toBeVisible();
+  expect(await sample()).toEqual(before);
+  await page.getByRole('button',{name:'Resume game',exact:true}).tap();
+ }
  await page.waitForFunction(()=>((window as any).__game.vehicleProbe.creates===4),undefined,{timeout:30000});
- await expect.poll(sample,{timeout:5000}).toMatchObject({reads:1,creates:4,loads:4,releases:1,extraDownloads:0});
+ await expect.poll(sample,{timeout:5000}).toMatchObject({reads:retry?2:1,creates:4,loads:4,releases:1,extraDownloads:0});
 });
 
 test('a mission and the traffic system can independently retain the same model',async({page})=>{
