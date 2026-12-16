@@ -468,10 +468,13 @@ export class TouchControls {
    tripSkip.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();capture(tripSkip,e.pointerId);this.holdButton(e.pointerId,tripSkip,'KeyY');this.buzz();},options);
    for(const type of POINTER_END)tripSkip.addEventListener(type,e=>this.releaseButton(e.pointerId,type==='pointerup'),options);
    tripSkip.addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{...options,passive:false});}
-  // The stick floats: it is centred where the thumb lands in the left zone and follows it out to its radius.
+  // Keep input relative to the actual touch. CSS moves only the drawn ring
+  // inward near a screen edge, so touching the corner is still neutral.
   stickZone.addEventListener('pointerdown',e=>{if(this.stickPointer!==undefined)return;e.preventDefault();capture(stickZone,e.pointerId);
    this.stickPointer=e.pointerId;this.stickOrigin={x:e.clientX,y:e.clientY};const r=stickZone.getBoundingClientRect();
-   this.stickBase.style.left=`${e.clientX-r.left}px`;this.stickBase.style.top=`${e.clientY-r.top}px`;this.stickBase.hidden=false;this.moveStick(e.clientX,e.clientY);},options);
+   this.stickBase.style.setProperty('--stick-x',`${e.clientX-r.left}px`);
+   this.stickBase.style.setProperty('--stick-y',`${e.clientY-r.top}px`);
+   this.stickBase.hidden=false;this.moveStick(e.clientX,e.clientY);},options);
   stickZone.addEventListener('pointermove',e=>{if(e.pointerId===this.stickPointer)this.moveStick(e.clientX,e.clientY);},options);
   const stickUp=(e:PointerEvent)=>{if(e.pointerId===this.stickPointer)this.releaseStick();};
   for(const type of POINTER_END)stickZone.addEventListener(type,stickUp,options);
@@ -508,8 +511,11 @@ export class TouchControls {
   });
   area.observe(pad);
   this.abort.signal.addEventListener('abort',()=>area.disconnect(),{once:true});
-  window.addEventListener('resize',()=>this.place(),options);
   const interrupt=()=>{this.releaseButtonsAndStick();this.releaseLook();};
+  // A turn changes the coordinate system of every held gesture. Browser
+  // toolbar resizes in the same orientation should leave them alone.
+  window.matchMedia('(orientation: portrait)').addEventListener('change',interrupt,options);
+  window.addEventListener('resize',()=>this.place(),options);
   window.addEventListener('blur',interrupt,options);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt();},options);
   // Tilt steering reads the device's orientation (the port's accelerometer option).
