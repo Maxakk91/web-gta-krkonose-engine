@@ -103,8 +103,25 @@ test('CASINO6 escorts Rosenberg through the abattoir and registers the mission p
   return stage.lead===5&&p&&Math.hypot(p.x-965.223,p.y-2156.294)<.65&&!stage.gaveUp.length?'at the stockroom':JSON.stringify(stage);
  },{timeout:55000,intervals:[200,300,450]}).toBe('at the stockroom');
  await page.screenshot({path:testInfo.outputPath('casino6-stockroom-escort.png')});
- // Use the stockroom portal, then stage the return drive at the script's drop-off marker.
- await standAt(965.377,2159.33);
+ // The script opens the exit and sets local 309 to 3 once both characters
+ // are clear. Placing the player at the door center overlaps the wall and
+ // collision resolution can push him outside the half-metre trigger.
+ await page.waitForFunction(()=>(window as any).__casinoEscort().local(309)===3,undefined,{timeout:10000});
+ await page.evaluate(()=>{
+  const {world}=(window as any).__casinoEscort().runtime;
+  world.setPedCoordinates(1,964.15,2159.02,1010.031);
+  world.setCharHeading(1,270);
+  world.setCameraBehindPlayer();
+ });
+ await page.waitForFunction(()=>(window as any).__game.sim.player.grounded,undefined,{timeout:5000});
+ await page.keyboard.down('KeyW');
+ try{
+  await page.waitForFunction(()=>{
+   const {game,runtime}=(window as any).__casinoEscort();
+   return game.entryExits().active?.enex.name==='ABATOIR'||runtime.game.currentArea===0;
+  },undefined,{timeout:8000});
+ }finally{await page.keyboard.up('KeyW');}
+ // Stage the return drive at the script's drop-off marker.
  await expect.poll(()=>page.evaluate(()=>{
   const {game,mission,runtime,local}=(window as any).__casinoEscort();
   if(runtime.game.currentArea!==0||!mission.playerControl||runtime.game.messages.briefs?.[0]?.key!=='CAS6_G5'){
