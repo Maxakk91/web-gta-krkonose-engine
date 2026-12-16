@@ -305,6 +305,43 @@ test.describe('touch checkpoint',()=>{
   expect(restored).toEqual({failed:1,stage:1,contacts:1,onMission:false});
  });
 
+ test('a legacy save points to Ryder and a call skip beside a car stays on foot',async({page})=>{
+  test.setTimeout(150000);
+  await page.addInitScript(()=>{
+   localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,savedLocation:{
+    x:2495,y:-1675,z:13.3,heading:0,timeMinutes:600,intro:{tutorial:2,passes:1,progress:1,respect:3},
+   }}));
+  });
+  await page.goto('/?touch=1');
+  const tap=(name:string)=>page.getByRole('button',{name,exact:true}).tap({timeout:60000});
+  await tap('Explore San Andreas');
+  const help=(key:string)=>page.waitForFunction(key=>(window as any).__game?.missionForProfiling()?.runtime.game.help.message===key,key,{timeout:60000});
+  await help('RYBLIP');
+  // HELP used to overwrite INTROST's directions on the very next update.
+  const start=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(start=>(window as any).__game.gameTimeMs()>start+1000,start);
+  const handle=await page.evaluate(()=>{
+   const g=(window as any).__game,m=g.missionForProfiling(),p=g.sim.player.position;
+   if(m.runtime.game.help.message!=='RYBLIP')throw new Error('Incorrect directions: '+m.runtime.game.help.message);
+   return m.vehicles.create(400,{x:p.x+1.7,y:-p.z,z:p.y+.6},0);
+  });
+  await page.waitForFunction(h=>!!(window as any).__game.missionForProfiling().vehicles.entity(h),handle);
+  await help('ANSWER');await tap('Action');await help('CELSKIP');
+  const at=await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.pedPosition(1));
+  await tap('Enter');
+  await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.globals.getInt32(1417*4,true)===2);
+  const now=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+  await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>t+600,now);
+  const after=await page.evaluate(()=>{
+   const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+   return {p:w.pedPosition(1),boarding:!!g.carEntry().phase||!!w.pedVehicle(1)};
+  });
+  expect(after.boarding).toBe(false);
+  expect(Math.hypot(at.x-after.p.x,at.y-after.p.y)).toBeLessThan(.2);
+  await tap('Enter');
+  await page.waitForFunction(h=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===h,handle,{timeout:12000});
+ });
+
  test('loading after the save tutorial restores the Ryder contact on touch',async({page})=>{
   test.setTimeout(150000);
   await page.addInitScript(()=>{

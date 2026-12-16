@@ -34,6 +34,8 @@ export class PlayerPhone{
  constructor(private base:string,private animation:(file:string,name:string)=>Promise<NativeAnimation|undefined>){}
  /** Whether the phone is out: the held weapon is hidden meanwhile. */
  get active(){return this.state!=='none';}
+ /** A fresh press is available as soon as the script hangs up, even during PHONE_OUT. */
+ get onCall(){return this.wanted;}
  /** TASK_USE_MOBILE_PHONE ped TRUE and FALSE. */
  use(start:boolean){this.wanted=start;if(start&&this.state==='none'){this.state='in';this.inStarted=false;}}
  private loadModel(){

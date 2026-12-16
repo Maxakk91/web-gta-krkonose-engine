@@ -148,3 +148,18 @@ test('auto-repeat after resume restores held controls without replaying actions 
   key('KeyF');expect(input.consume('KeyF')).toBe(true);
  }finally{input.dispose();}
 });
+
+test('the phone gets triangle through release and a fresh press can enter a car',()=>{
+ const {input}=setup(false);
+ try{
+  input.hold('KeyF');
+  expect(input.consumeVehicleButton(true)).toBe(false);
+  expect(input.scriptDown('KeyF')).toBe(true);
+  input.finishScriptFrame();
+  expect(input.consumeVehicleButton(false)).toBe(false);
+  expect(input.vehicleButtonHeld).toBe(false);
+  input.release('KeyF');input.hold('KeyF');
+  expect(input.consumeVehicleButton(false)).toBe(true);
+  expect(input.vehicleButtonHeld).toBe(true);
+ }finally{input.dispose();}
+});

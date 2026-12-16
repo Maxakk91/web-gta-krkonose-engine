@@ -5743,7 +5743,7 @@ async function boot() {
       // CPad::DisablePlayerControls (SET_PLAYER_CONTROL off): every pad query answers 0, the exit button included.
       // A ledge drop uses the held level below. Retire the press here so it cannot board a vehicle on landing.
       const clickBeforeEntry=input.pressedBefore('MouseClick','KeyF');
-      exitJustDown=input.consume('KeyF')&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
+      exitJustDown=input.consumeVehicleButton(!!phones.get('player')?.onCall)&&!sim.climbing&&!remoteMode()&&!playerControlsDisabled()&&!padSwitchedOff('enterCar');
       if(!sim.climbing&&(exitJustDown||planeExitReady)&&!fleet?.entryPlane){
         // CTaskSimpleJetPack reads the exit-vehicle button itself, to drop the pack.
         if(sim.jetPack){/* the jetpack task owns the button */}
@@ -6198,7 +6198,7 @@ async function boot() {
         let controls:import('./simulation/Simulation').Controls = { ...axes, jetPack:!!sim.jetPack, jetPackInput:sim.jetPack?{accelerate:input.down('Space')&&!controlsOff&&!law.arrested,brake:(input.down('ShiftLeft')||input.down('ShiftRight'))&&!controlsOff&&!law.arrested}:undefined, cameraYaw: render.yaw, cameraPitch: Math.asin(Math.max(-1,Math.min(1,render.camera.getWorldDirection(fogReductionForward).y))), walk:walkHeld(), sprint: !controlsOff&&(input.down('ShiftLeft') || input.down('ShiftRight')),sprintJustPressed:!controlsOff&&(sprintPressedLeft||sprintPressedRight),playerSprintDisabled:playerSprintDisabled(),sprintDisabled:playerSprintDisabled()||!!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy)||aimOverridesSprint&&weapons.aiming, jump: jumpPressed&&!input.down('MouseAim')&&hipGun===undefined&&!((weapons.inventory.info()?.flags??0)&WEAPON_FLAG.heavy),jumpHeld:input.down('Space')&&!controlsOff&&!law.arrested&&!padSwitchedOff('jump'),
           // The touch settings' Auto climb (the port's MOB_ATC, on by default): its check is the pad's left stick pushed
           // forward past half (LeftStickY under -64), the touch stick or a played pad's.
-          autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.down('KeyF')&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
+          autoClimb:touchScreen&&touchSettings.autoClimb&&!controlsOff&&!law.arrested&&(input.stick?.y??0)>64/128,exitVehicle:input.vehicleButtonHeld&&!controlsOff&&!law.arrested&&!padSwitchedOff('enterCar'),parachute:weapons.parachute,facing:weapons.stealth?sim.player.heading:targetFacing??(hipGun!==undefined?turnToward(sim.player.heading,render.yaw+Math.PI,step):undefined),
           interactionPedBodies:controlsOff&&mission?.runtime.game.miniGameInProgress?pedestrians?.bodyHandles:undefined,
           meleeFacing:canFireOnFoot&&!controlsOff&&!gettingHit?weapons.meleeFacing(aimAssistHandle):undefined };
         // The renderer also uses fixed transforms for attached and fly-by cameras. SetRealMoveAnim's
@@ -6327,7 +6327,7 @@ async function boot() {
           car.arrestedDriver=car.occupied&&law.arrested||!!car.scriptArrestedDriver;
           car.controlsDisabled=car.arrestedDriver||vehicleControlsOff||!!fleet?.remoteVehicle&&fleet.remoteVehicle!==car;car.pad=car.controlled&&!car.controlsDisabled?carPad:NO_CAR_PAD;
           // ProcessControlInputs' automaticallyHandBrake: the exit button held, except during a jump-out.
-          car.exitHeld=car.occupied&&carEntry.phase!=='jumpOut'&&input.down('KeyF')&&!padSwitchedOff('enterCar')&&!car.controlsDisabled;
+          car.exitHeld=car.occupied&&carEntry.phase!=='jumpOut'&&input.vehicleButtonHeld&&!padSwitchedOff('enterCar')&&!car.controlsDisabled;
           car.beforeStep(step,steerAxes,brakeHeld&&!car.controlsDisabled,importedScene?.sources);}
         // CTrailer, once every car has its controls: a towed trailer's link (CAutomobile::ProcessControl, the tractor
         // having gone first) and a free one's look for a tow bar at its hitch (ProcessAI's ScanForTowLink).

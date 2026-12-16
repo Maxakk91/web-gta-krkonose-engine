@@ -210,6 +210,15 @@ export class Input {
   /** A held press already used to fire, even if aim is released before the button is. */
   get mouseFireClaimed() { return this.press?.fired === true; }
   consume(code: string) { const value = this.pressed.has(code); this.pressed.delete(code); return value; }
+  // CELLFON reads triangle through the script pad. Claim both the gameplay
+  // press and its hold until release, even when the call ends during this tick.
+  private callOwnsEnter = false;
+  consumeVehicleButton(onCall: boolean) {
+    const pressed = this.consume('KeyF');
+    if (pressed || !this.down('KeyF')) this.callOwnsEnter = pressed && onCall;
+    return pressed && !this.callOwnsEnter;
+  }
+  get vehicleButtonHeld() { return !this.callOwnsEnter && this.down('KeyF'); }
   get activeStick() {
     const stick = this.stick;
     return stick && Math.hypot(stick.x, stick.y) > .12 ? stick : undefined;
