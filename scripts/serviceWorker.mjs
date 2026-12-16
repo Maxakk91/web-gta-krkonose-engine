@@ -4,8 +4,16 @@
  * game's data under play/ as it is fetched (network-first too, a kept copy revalidated by its ETag), and leaves the
  * world's own chunks to their Cache Storage (staticWorldArchive). */
 import {createHash} from 'node:crypto';
-/** The version a list of shell files makes: a new build's files, a new cache. */
-export function shellVersion(urls){return createHash('sha256').update([...urls].sort().join('\n')).digest('hex').slice(0,16);}
+/** Vite hashes chunks in their names. The page and public files keep their names across builds. */
+export function shellVersion(urls,stableFiles=new Map()){
+ const hash=createHash('sha256');
+ for(const url of [...urls].sort()){
+  hash.update(url).update('\0');
+  if(stableFiles.has(url))hash.update(createHash('sha256').update(stableFiles.get(url)).digest('hex'));
+  hash.update('\n');
+ }
+ return hash.digest('hex').slice(0,16);
+}
 /** sw.js for `urls` (relative to the service worker's scope), the first of them the page a navigation falls back to.
  * `assets`: the folder of hashed files, whose earlier builds' copies stay served to a page still running them. */
 export function serviceWorkerSource(urls,version=shellVersion(urls),assets='assets/'){
@@ -17,24 +25,41 @@ const PAGES=new Set([new URL(PAGE).pathname,new URL(self.registration.scope).pat
 // ever and kept, so an installed game started without a connection plays on what it fetched before. The world's
 // chunks, packed resources and directories are kept already, by their checksum (staticWorldArchive): not twice.
 const PLAY=new URL(scoped('play/')).pathname,PLAY_CACHE='web-gta-play-v1',PLAY_KEPT_ELSEWHERE=new RegExp('^world/(?:(?:int|cut)/)?(?:chunks/|directory[.]bin$)|^world/packed/');
-self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll([...PRECACHED])).then(()=>self.skipWaiting()));});
-// The previous build's shell stays (caches.keys() lists in creation order): a page loaded before this deploy still
-// imports its own chunks later (a car, a mission), and the server has replaced them. Older ones go.
+// Stable URLs may still be fresh in the HTTP cache from the previous build.
+const current=key=>caches.match(key,{cacheName:CACHE});
+self.addEventListener('install',event=>{
+ const files=[...PRECACHED].map(key=>new URL(key).pathname.startsWith(ASSETS)?key:new Request(key,{cache:'reload'}));
+ event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(files)).then(()=>self.skipWaiting()));
+});
+// Keep the previous install's lazy imports for open pages. A failed
+// addAll can leave a newer, empty cache behind.
+async function pruneShells(){
+ const older=(await caches.keys()).filter(key=>key.startsWith('web-gta-shell-')&&key!==CACHE);
+ let kept=false;
+ for(const name of older.reverse()){
+  if(!kept&&await caches.match(PAGE,{cacheName:name}))kept=true;
+  else await caches.delete(name);
+ }
+}
 self.addEventListener('activate',event=>{event.waitUntil(Promise.all([
- caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('web-gta-shell-')&&key!==CACHE).slice(0,-1).map(key=>caches.delete(key)))),
+ pruneShells(),
  self.registration.navigationPreload?.enable(),
 ]).then(()=>self.clients.claim()));});
 self.addEventListener('fetch',event=>{
  const request=event.request;if(request.method!=='GET')return;
  const url=new URL(request.url);if(url.origin!==self.location.origin)return;
- // The page: the network's when it answers (a new build), else the cached one. Navigation preload starts the request
- // while this worker boots.
+ // Show the latest page online. Keep the installed copy paired with its chunks until a new install succeeds.
  if(request.mode==='navigate'){
   if(!PAGES.has(url.pathname))return;
-  event.respondWith(Promise.resolve(event.preloadResponse).then(preloaded=>preloaded??fetch(request)).then(response=>{if(response.ok){const copy=response.clone();event.waitUntil(caches.open(CACHE).then(cache=>cache.put(PAGE,copy)));}return response;}).catch(()=>caches.match(PAGE).then(hit=>hit??Response.error())));
+  event.respondWith(Promise.resolve(event.preloadResponse).then(preloaded=>preloaded??fetch(request))
+   .catch(()=>current(PAGE).then(hit=>hit??Response.error())));
   return;
  }
  const key=url.origin+url.pathname;
+ if(PRECACHED.has(key)){
+  event.respondWith(current(key).then(hit=>hit??fetch(request)));
+  return;
+ }
  // The game's data: the network's, kept whole (no range, no partial answer); without a network, the copy kept. A kept
  // copy is asked after by its validators: unchanged (304), it answers without its bytes coming again, however long ago
  // the game last ran and whatever the browser's own cache has let go since (a phone's lets a 9 MB file go in days).
@@ -51,8 +76,8 @@ self.addEventListener('fetch',event=>{
   }));
   return;
  }
- // The hashed shell: the cached copy (this build's or the last one's), else the network's.
- if(PRECACHED.has(key)||url.pathname.startsWith(ASSETS))event.respondWith(caches.match(key).then(hit=>hit??fetch(request)));
+ // Only deferred imports by earlier pages need to search older builds.
+ if(url.pathname.startsWith(ASSETS))event.respondWith(caches.match(key).then(hit=>hit??fetch(request)));
 });
 `;
 }

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { useRapierWasmFile } from './scripts/rapierWasm.mjs';
-import { serviceWorkerSource } from './scripts/serviceWorker.mjs';
+import { serviceWorkerSource, shellVersion } from './scripts/serviceWorker.mjs';
 
 /** The public files the game page loads itself: its manifest, icons, the menu's font and the touch buttons' widget art. */
 const SHELL_PUBLIC = ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'fonts/UnifrakturCook-Bold.ttf', 'play/touch/widgets.png'];
@@ -29,6 +29,7 @@ const serviceWorker = (): Plugin => {
   return {
   name: 'game-service-worker',
   apply: 'build',
+  enforce: 'post',
   configResolved(config) { publicDir = config.publicDir; assetsDir = config.build.assetsDir; },
   generateBundle(_options, bundle) {
     // One missing file fails the worker's whole install, so a renamed one fails the build instead.
@@ -52,7 +53,11 @@ const serviceWorker = (): Plugin => {
     };
     for (const item of Object.values(bundle)) if (item.type === 'chunk' && item.isEntry && item.name === 'game') visit(item.fileName);
     const urls = ['index.html', ...[...shell].filter(file => /\.(js|css|wasm)$/.test(file)).sort(), ...SHELL_PUBLIC];
-    this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(urls, undefined, `${assetsDir}/`) });
+    const page = bundle['index.html'];
+    if (page?.type !== 'asset') this.error('Missing generated index.html for the offline game menu.');
+    const stableFiles = new Map<string, string | Uint8Array>([['index.html', page.source]]);
+    for (const file of SHELL_PUBLIC) stableFiles.set(file, readFileSync(join(publicDir, file)));
+    this.emitFile({ type: 'asset', fileName: 'sw.js', source: serviceWorkerSource(urls, shellVersion(urls, stableFiles), `${assetsDir}/`) });
   },
   };
 };

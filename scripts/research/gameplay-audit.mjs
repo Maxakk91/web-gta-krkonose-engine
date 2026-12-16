@@ -1,5 +1,5 @@
 // Run from the repository root with a local Vite server, e.g. npm run dev -- --port 5298.
-// node scripts/research/gameplay-audit.mjs [port]  (or --logic for the non-browser checks)
+// node scripts/research/gameplay-audit.mjs [port]  (or --logic for non-browser checks, --update for offline upgrades)
 // Diagnostic probes print both good and bad results. They do not assert that known bugs should persist.
 // Browser state lives in a new temporary context, never in an existing Chrome profile.
 import { createServer } from 'node:http';
@@ -10,6 +10,7 @@ import { serviceWorkerSource } from '../serviceWorker.mjs';
 import { strict as assert } from 'node:assert';
 
 const checkpointsOnly = process.argv.includes('--checkpoints');
+const updateOnly = process.argv.includes('--update');
 const output = checkpointsOnly ? 'artifacts/gameplay-audit/rechecks' : 'artifacts/gameplay-audit';
 mkdirSync(output, { recursive: true });
 
@@ -76,13 +77,15 @@ async function checkLogic() {
     cache = new Map([[old, new Map([[scope + 'index.html', 'old']])]]);
   const storage = {
     keys: async () => [...cache.keys()],
-    match: async (key) => {
-      for (const row of cache.values()) if (row.has(key)) return new Response(row.get(key));
+    match: async (key, { cacheName } = {}) => {
+      for (const [name, row] of cache) {
+        if ((!cacheName || name === cacheName) && row.has(key)) return new Response(row.get(key));
+      }
     },
     open: async (name) => {
       if (!cache.has(name)) cache.set(name, new Map());
       return {
-        addAll: async (keys) => keys.forEach((k) => cache.get(name).set(k, 'new')),
+        addAll: async (keys) => keys.forEach((k) => cache.get(name).set(k.url ?? k, 'new')),
         match: async (key) => new Response(cache.get(name).get(key)),
         put: async () => {},
       };
@@ -432,7 +435,7 @@ async function checkUpdate(browser) {
     res.setHeader('Cache-Control', 'no-store');
     if (req.url === '/sw.js') {
       res.setHeader('Content-Type', 'application/javascript');
-      res.end(serviceWorkerSource(['index.html', 'assets/' + version + '.js'], version));
+      res.end(serviceWorkerSource(['index.html', 'assets/' + version + '.js', 'manifest.webmanifest'], version));
       return;
     }
     if (outage) {
@@ -445,7 +448,8 @@ async function checkUpdate(browser) {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port + '/';
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   try {
     await page.goto(base);
     await page.evaluate(async () => {
@@ -474,15 +478,27 @@ async function checkUpdate(browser) {
         ),
       ),
     );
+    // Keep the old page open so its deferred imports cross the upgrade.
+    const next = await page.context().newPage();
     outage = true;
-    const res = await page.goto(base);
+    const res = await next.goto(base);
     console.log('outage', res.status(), await res.text());
     outage = false;
     await page.context().setOffline(true);
-    const offline = await page.goto(base);
-    console.log('offline', offline.status(), await offline.text(), offline.fromServiceWorker());
+    const offline = await next.goto(base + '?touch=1');
+    const result = {
+      offline: await offline.text(),
+      worker: offline.fromServiceWorker(),
+      manifest: await next.evaluate(async () => (await fetch('manifest.webmanifest')).text()),
+      previous: await page.evaluate(async () => (await fetch('assets/A.js')).text()),
+      current: await next.evaluate(async () => (await fetch('assets/B.js')).text()),
+    };
+    console.log('offline', offline.status(), result);
+    assert.deepEqual(result, {
+      offline: 'build B', worker: true, manifest: 'build B', previous: '// asset A', current: '// asset B',
+    });
   } finally {
-    await page.close();
+    await context.close();
     server.close();
   }
 }
@@ -548,7 +564,7 @@ const missionChecks = [
   { mission: 'CAT4', offset: 1310329, next: 1310337, command: 'TASK_DUCK' },
 ].map((site) => (page) => missionInstruction(page, site));
 
-if (!checkpointsOnly) await checkLogic();
+if (!checkpointsOnly && !updateOnly) await checkLogic();
 if (process.argv[2] !== '--logic') {
   const browser = await chromium.launch(
     process.env.PW_CHROMIUM_EXECUTABLE
@@ -557,7 +573,7 @@ if (process.argv[2] !== '--logic') {
   );
   try {
     if (!checkpointsOnly) await checkUpdate(browser);
-    for (const probe of checkpointsOnly ? [checkpoint, pendingContact, raceCheckpoint] : [...missionChecks, checkpoint, raceCheckpoint, vehicles]) {
+    for (const probe of updateOnly ? [] : checkpointsOnly ? [checkpoint, pendingContact, raceCheckpoint] : [...missionChecks, checkpoint, raceCheckpoint, vehicles]) {
       const page = await browser.newPage({ viewport: { width: 1100, height: 680 } });
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));

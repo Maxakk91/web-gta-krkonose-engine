@@ -9,12 +9,14 @@ function worker(urls:string[],network:(url:string,request?:{headers?:Headers;cac
  const fetched:string[]=[];
  const fetch=async(input:string|{url:string;headers?:Headers;cache?:string})=>{const url=typeof input==='string'?input:input.url;fetched.push(url);const response=network(url,typeof input==='string'?undefined:input);if(!response)throw new TypeError('Failed to fetch');return response.clone();};
  const open=async(name:string)=>{if(!stores.has(name))stores.set(name,new Map());const store=stores.get(name)!;return{
-  addAll:async(keys:string[])=>{for(const key of keys){const response=await fetch(key);if(!response.ok)throw new TypeError(`${key} ${response.status}`);store.set(key,response);}},
+  addAll:async(keys:(Request|string)[])=>{for(const key of keys){const response=await fetch(key);if(!response.ok)throw new TypeError(`${key} ${response.status}`);store.set(typeof key==='string'?key:key.url,response);}},
   put:async(key:string,response:Response)=>{store.set(key,response);},
   match:async(key:string)=>store.get(key)?.clone(),
  };};
  const caches={open,keys:async()=>[...stores.keys()],delete:async(name:string)=>stores.delete(name),
-  match:async(key:string)=>{for(const store of stores.values())if(store.has(key))return store.get(key)!.clone();return undefined;}};
+  match:async(key:string,{cacheName}:{cacheName?:string}={})=>{
+   for(const [name,store] of stores)if((!cacheName||name===cacheName)&&store.has(key))return store.get(key)!.clone();
+  }};
  const listeners:Record<string,(event:any)=>void>={};let preload=false;
  const self={location:new URL(SCOPE),registration:{scope:SCOPE,navigationPreload:{enable:async()=>{preload=true;}}},clients:{claim:async()=>{}},skipWaiting:async()=>{},
   addEventListener:(type:string,listener:(event:any)=>void)=>{listeners[type]=listener;}};
@@ -37,6 +39,40 @@ test('a build\'s shell files make its version, whatever their order',()=>{
  expect(shellVersion(['index.html'])).toMatch(/^[0-9a-f]{16}$/);
 });
 
+test('changing only the page or a stable public file changes the shell version',()=>{
+ const files=['index.html','icon.png','assets/game-1.js'];
+ const version=(html:string,icon:number)=>shellVersion(files,new Map<string,string|Uint8Array>([
+  ['index.html',html],['icon.png',new Uint8Array([icon])],
+ ]));
+ expect(version('New Game',1)).not.toBe(version('Load Game',1));
+ expect(version('New Game',1)).not.toBe(version('New Game',2));
+});
+
+test('offline startup serves the active menu, manifest and touch art while an earlier tab can still fetch a chunk',async()=>{
+ const urls=['index.html','manifest.webmanifest','play/touch/widgets.png','assets/new.js'];
+ const previous=Object.fromEntries([...urls.slice(0,3),'assets/old.js'].map(path=>[SCOPE+path,new Response('old')]));
+ let online=true;
+ const sw=worker(urls,(url,request)=>online?new Response(url.endsWith('.js')||request?.cache==='reload'?'new':'stale HTTP cache'):undefined,
+  {'web-gta-shell-old':previous,'web-gta-play-v1':{[SCOPE+urls[2]]:new Response('old touch')}});
+ await sw.lifecycle('install');await sw.lifecycle('activate');
+ online=false;
+ const text=async(path:string,mode?:string)=>((await sw.request(SCOPE+path,mode)) as Response).text();
+ expect(await text('?touch=1','navigate')).toBe('new');
+ for(const path of urls)expect(await text(path)).toBe('new');
+ expect(await text('assets/old.js')).toBe('old');
+});
+
+test('an online visit to a newer page cannot replace the last fully installed offline menu',async()=>{
+ let live:string|undefined='installed';
+ const sw=worker(['index.html'],()=>live?page(live):undefined);
+ await sw.lifecycle('install');await sw.lifecycle('activate');
+ const navigate=async()=>((await sw.request(SCOPE,'navigate')) as Response).text();
+ live='next build';
+ expect(await navigate()).toBe(live);
+ live=undefined;
+ expect(await navigate()).toBe('installed');
+});
+
 test('the shell installs from the network and then answers without it, the page falling back to its copy',async()=>{
  let online=true;const sw=worker(['index.html','assets/game-a.js'],url=>online?url.endsWith('.js')?new Response('game a'):page('page 1'):undefined);
  await sw.lifecycle('install');await sw.lifecycle('activate');expect(sw.preload()).toBe(true);
@@ -57,9 +93,9 @@ test('the shell installs from the network and then answers without it, the page 
 });
 
 test('a new build keeps the last one\'s shell for a page still running it, and drops older ones',async()=>{
- const old={[SCOPE+'assets/game-old.js']:new Response('game old')};
+ const old={[SCOPE+'index.html']:page('page 1'),[SCOPE+'assets/game-old.js']:new Response('game old')};
  const sw=worker(['index.html','assets/game-new.js'],url=>url.endsWith('.js')?url.endsWith('game-new.js')?new Response('game new'):new Response('gone',{status:404}):page('page 2'),
-  {'web-gta-shell-oldest':{},'web-gta-world-v1':{},'web-gta-shell-previous':old});
+  {'web-gta-shell-oldest':{[SCOPE+'index.html']:page('page 0')},'web-gta-world-v1':{},'web-gta-shell-previous':old,'web-gta-shell-failed':{}});
  await sw.lifecycle('install');await sw.lifecycle('activate');
  expect([...sw.stores.keys()]).toEqual(['web-gta-world-v1','web-gta-shell-previous',`web-gta-shell-${shellVersion(['index.html','assets/game-new.js'])}`]);
  // The server has replaced the old chunk; the running page still gets it.
