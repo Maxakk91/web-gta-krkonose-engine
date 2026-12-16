@@ -38,11 +38,12 @@ src/input/TouchControls.ts	897	AST	155	1	174
 src/input/nativePadState.ts	142	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11341	AST	2399	11	976-987,1218,2891,4669-4671,5249,5930,6574,7748,9211,9241,10887
+src/main.ts	11342	AST	2399	11	976-987,1218,2891,4670-4672,5250,5931,6575,7749,9212,9242,10888
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1184	AST	190	0	-
-src/render/Renderer.ts	477	AST	33	3	313,392,404
+src/render/NativeGrassPass.ts	117	AST	7	0	-
+src/render/Renderer.ts	481	AST	34	3	316,395,407
 src/render/VehicleOccupants.ts	165	AST	39	0	-
 src/render/cameraLook.ts	46	AST	5	0	-
 src/render/cameraProjection.ts	29	AST	3	0	-
@@ -50,6 +51,7 @@ src/render/characterBounds.ts	65	AST	5	0	-
 src/render/nativeCarFrames.ts	26	AST	3	0	-
 src/render/nativeWheelAnimation.ts	36	AST	5	0	-
 src/render/nativeWheelRestPose.ts	15	AST	1	1	4-5
+src/render/terrainGroups.ts	81	AST	4	0	-
 src/simulation/BicycleEscort.ts	197	AST	9	0	-
 src/simulation/BikeApproach.ts	63	AST	4	0	-
 src/simulation/BikeMount.ts	256	AST	45	0	-
@@ -107,5 +109,6 @@ src/vehicle/nativeBikeWheels.ts	37	AST	8	0	-
 src/vehicle/nativeCarCtrl.ts	673	AST	61	1	300-307
 src/vehicle/nativeRandomCarSpawn.ts	83	AST	11	0	-
 src/vehicle/nativeVehicleAppearance.ts	14	AST	1	0	-
+src/world/WalkingVegetation.ts	74	AST	18	0	-
 src/world/nativeEntryExits.ts	343	AST	45	0	-
 src/world/nativeTagManager.ts	85	AST	23	0	-

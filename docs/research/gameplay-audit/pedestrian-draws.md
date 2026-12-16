@@ -17,7 +17,7 @@ The [measurements](pedestrian-draws.json) include one frame per location per ver
 | Alley | 13 / 13 | 11 / 13 | 2 / 0 |
 | Street | 15 / 15 | 6 / 12 | 8 / 0 |
 
-No sampled mesh with a vertex inside the camera view was lost. The map still took 517 submissions in the alley. Of those, 56 repeated an opaque geometry group and material. This check establishes a reduction in unnecessary character draws. It cannot establish an FPS gain.
+No sampled mesh with a vertex inside the camera view was lost. The map still took 517 submissions in the alley. Of those, 56 repeated an opaque geometry group and material. The [subsequent camera sweep](terrain-draws.md) measured which map groups were off screen. This check establishes a reduction in unnecessary character draws. It cannot establish an FPS gain.
 
 A separate touch replay started at New Game and deliberately skipped cinematics. Chrome emulated a 667 × 375 phone with controls at 130%. The input driver rode the original BMX to the house, followed the chase and walked to the next contact. It registered one pass at 367.216 seconds of game time with 93.4 health. After entering and exiting the house it reached INTRO2 at 413.433 seconds. The chase and house samples recorded no abandoned threads, skipped commands or script faults. This run used 46f90f1e, before the subsequent speech changes. The 32 focused browser checks included passenger cameras, escort contact, recruitment and seated drivers.
 
