@@ -1,3 +1,4 @@
+import {captureGymCheckpoint,readGymCheckpoint,restoreGymCheckpoint,type GymCheckpoint} from './gymCheckpoint';
 import {readSavedCalendar,type SavedCalendar} from '../engine/ScmClock';
 import {STAT_DAYS_PASSED_IN_GAME,STAT_NUMBER_OF_HOSPITAL_VISITS,STAT_TIMES_BUSTED} from './nativeGameLogic';
 import {readShoppingCheckpoint,type ShoppingCheckpoint} from './shoppingCheckpoint';
@@ -120,7 +121,8 @@ export class Progression {
  private vigilanteKills=0;
  private highestVigilanteLevel=0;
  private rewards?:MissionRewards;
- private rewardBinding?:{game:ScmRuntime['game'];globals:DataView};
+ private gym?:GymCheckpoint;
+ private scriptBinding?:{game:ScmRuntime['game'];globals:DataView};
  private readonly vehicleStats:Record<number,number>={};
  private visits={arrests:0,days:0,hospital:0,safehouse:0};
  private killStats={people:0,pending:0,career:0};
@@ -194,6 +196,7 @@ export class Progression {
    if(Number.isInteger(data.cityUnlocked)&&data.cityUnlocked>=-2147483648&&data.cityUnlocked<=2147483647)this.cityUnlocked=data.cityUnlocked;
    if(Number.isInteger(data.maxArmour)&&finite(data.maxArmour,255))this.maxArmour=data.maxArmour;
    this.rewards=readMissionRewards(data.rewards);
+   this.gym=readGymCheckpoint(data.gym);
    this.vigilanteCompleted=data.vigilanteCompleted===true;
    if(Number.isInteger(data.vigilanteKills)&&finite(data.vigilanteKills,0x7fffffff))this.vigilanteKills=data.vigilanteKills;
    if(Number.isInteger(data.highestVigilanteLevel)&&finite(data.highestVigilanteLevel,0x7fffffff))this.highestVigilanteLevel=data.highestVigilanteLevel;
@@ -271,10 +274,11 @@ export class Progression {
  bindBikeStats(stats:ScmStats){
   stats.bind(229,{get:()=>this.bikeSkill,set:value=>{this.bikeSkill=value;}});
  }
- /** Restore permanent rewards and COPCAR records after MAIN initializes. */
- bindMissionRewards({game,scriptSpace:space}:ScmRuntime){
+ /** Restore permanent rewards, workout history and COPCAR records after MAIN initializes. */
+ bindScriptProgress({game,scriptSpace:space}:ScmRuntime){
   const globals=new DataView(space.buffer,space.byteOffset,space.byteLength);
-  this.rewardBinding={game,globals};
+  this.scriptBinding={game,globals};
+  if(this.gym)restoreGymCheckpoint(globals,this.gym);
   if(this.rewards){
    const {doesNotGetTired,fireProof,fastReload,taxiBoost,pimp}=this.rewards;
    Object.assign(game.playerInfo,{doesNotGetTired,fireProof,fastReload});
@@ -432,7 +436,7 @@ export class Progression {
   try{
    const mapVisibility=checkpoint?.mapVisibility??this.savedMapVisibility;
    const buildingSwaps=checkpoint?checkpoint.buildingSwaps:this.savedBuildingSwaps;
-   const rewards=this.rewardBinding;
+   const script=this.scriptBinding;
    // Only a confirmed checkpoint commits pending kills. Save the projected totals before changing them in play.
    // Prepare the post-save counters without recording a visit on a refused or failed write.
    const visits=checkpoint?{...this.visits,safehouse:this.visits.safehouse+1,days:this.visits.days+(checkpoint.daysPassed??0)}:this.visits;
@@ -447,9 +451,10 @@ export class Progression {
     scriptAssetRevenue:this.savedScriptAssetRevenue(),
     stuntJumpsFound:[...this.stuntJumpsFound],stuntJumpsDone:[...this.stuntJumpsDone],savedLocation:checkpoint?.location??this.savedLocation,
     drivingSkill:this.drivingSkill,cyclingSkill:this.cyclingSkill,bikeSkill:this.bikeSkill,cityUnlocked:this.cityUnlocked,trainingStats:this.savedTrainingStats(),
-    rewards:rewards?missionRewards(rewards.game):this.rewards,
-    maxArmour:rewards?.game.playerInfo.maxArmour??this.maxArmour,
-    vigilanteCompleted:(rewards?rewards.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
+    rewards:script?missionRewards(script.game):this.rewards,
+    gym:script?captureGymCheckpoint(script.globals):this.gym,
+    maxArmour:script?.game.playerInfo.maxArmour??this.maxArmour,
+    vigilanteCompleted:(script?script.globals.getInt32(VIGILANTE_COMPLETED,true)===1:this.vigilanteCompleted)||undefined,
     vigilanteKills:this.vigilanteKills||undefined,highestVigilanteLevel:this.highestVigilanteLevel||undefined,
     vehicleStats:this.vehicleStats,visits,killStats:kills.people||kills.pending||kills.career||byType?{...kills,byType}:undefined,
     flyingSkill:this.flyingSkill,flightSchool:this.savedFlightSchool(),

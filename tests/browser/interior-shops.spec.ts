@@ -248,3 +248,37 @@ test('the Ganton gym bench takes CJ for a set',async({page})=>{
  expect((await shop(page)).gaveUp).toEqual([]);
  expect(errors).toEqual([]);
 });
+
+test('the gym bench enforces the restored training limit until the next game date',async({page})=>{
+ test.skip(!interiorsPublished,'Requires gta_int.img published with the world.');
+ test.setTimeout(90000);
+ // Supply the gym history independently of story progress. The full house
+ // checkpoint round trip is exercised by safehouse-save-flow.
+ await page.addInitScript(()=>{
+  const date={day:1,month:1};
+  localStorage.setItem('web-gta.progress.v1',JSON.stringify({version:1,gym:{checked:date,limited:date,training:204}}));
+ });
+ await inside(page,'GYM1');
+ await expect.poll(async()=>(await shop(page)).threads,{timeout:30000}).toContain('GYMBENC');
+ const at=await page.evaluate(()=>{
+  const r=(window as any).__game.missionForProfiling().runtime;
+  const t=r.active.find((a:any)=>a.thread.name==='GYMBENC').thread;
+  return {x:t.locals.getFloat32(20,true),y:t.locals.getFloat32(24,true),
+   day:r.game.clock.days,month:r.game.clock.month,limited:r.globals.getInt32(21388,true)};
+ });
+ expect(at).toMatchObject({day:1,month:1,limited:1});
+ await standAt(page,at.x,at.y);
+ const press=async()=>page.keyboard.press('KeyF',{delay:350});
+ const blocked=()=>page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.game.messages.briefs[0]?.key==='GYM1_1A');
+ await expect.poll(async()=>{await press();return blocked();},{timeout:12000}).toBe(true);
+ expect((await shop(page)).menu).toBe(false);
+ await page.evaluate(()=>{
+  const g=(window as any).__game;
+  g.sim.advanceClock(1440);
+ });
+ await page.waitForFunction(()=>(window as any).__game.missionForProfiling().runtime.game.clock.days===2);
+ await expect.poll(async()=>{
+  if(!(await shop(page)).menu)await press();
+  return (await shop(page)).menu;
+ },{timeout:12000}).toBe(true);
+});

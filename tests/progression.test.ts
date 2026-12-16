@@ -613,7 +613,7 @@ test('only permanent rewards survive save, early autosave and a new script runti
    const storage={getItem:()=>raw,setItem:(_:string,v:string)=>{raw=v;}};
    const fresh=()=>new Progression(new WeaponInventory(),sim,storage);
    const source=fresh(),a=new ScmRuntime(new Uint8Array(8192));
-   source.bindMissionRewards(a);
+   source.bindScriptProgress(a);
    const on=(name:string)=>earned==='all'||earned===name;
    Object.assign(a.game.playerInfo,{doesNotGetTired:on('stamina'),fireProof:on('fire'),fastReload:on('reload'),maxArmour:150});
    a.game.cheats.set(91,on('taxi'));a.game.cheats.set(90,on('pimp'));a.game.cheats.set(28,true);
@@ -621,13 +621,13 @@ test('only permanent rewards survive save, early autosave and a new script runti
    expect(source.save()).toBe(true);
    expect(fresh().save()).toBe(true);
    const b=new ScmRuntime(new Uint8Array(8192));
-   fresh().bindMissionRewards(b);
+   fresh().bindScriptProgress(b);
    expect(b.game.playerInfo).toMatchObject({doesNotGetTired:on('stamina'),fireProof:on('fire'),fastReload:on('reload'),maxArmour:150});
    expect([91,90,28].map(i=>b.game.cheats.isActive(i))).toEqual([on('taxi'),on('pimp'),false]);
    expect(new DataView(b.scriptSpace.buffer).getInt32(1488*4,true)).toBe(1);
    raw=JSON.stringify({...JSON.parse(raw!),rewards:{fireProof:1,taxiBoost:'true',pimp:{},doesNotGetTired:[],fastReload:-1}});
    const c=new ScmRuntime(new Uint8Array(8192));
-   fresh().bindMissionRewards(c);
+   fresh().bindScriptProgress(c);
    expect(c.game.cheats.count).toBe(0);
    expect(c.game.playerInfo).toMatchObject({doesNotGetTired:false,fireProof:false,fastReload:false,maxArmour:150});
   }
@@ -973,5 +973,26 @@ test('a legacy jump list restores its totals once and invalid vehicle records st
   progress.bindHistoryStats(game.stats);
   progress.bindHistoryStats(game.stats);
   expect([144,145,10,11,12,17,138,147].map(id=>game.stats.get(id))).toEqual([2,1,1.25,0,0,0,0,0]);
+ }finally{sim.dispose();}
+});
+
+test('workout history keeps the independent check and limit dates and rejects invalid script values',()=>{
+ const sim=new Simulation();
+ try{
+  const load=(gym:unknown)=>{
+   let raw=JSON.stringify({version:1,gym});
+   const p=new Progression(new WeaponInventory(),sim,{getItem:()=>raw,setItem:(_,s)=>{raw=s;}});
+   const runtime=new ScmRuntime(new Uint8Array(24000)),g=new DataView(runtime.scriptSpace.buffer);
+   for(const at of [21380,21384,21388,21392])g.setInt32(at,-1,true);
+   p.bindScriptProgress(runtime);
+   expect(p.save()).toBe(true);
+   return JSON.parse(raw).gym;
+  };
+  const initial={day:-1,month:-1};
+  const gym={checked:{day:30,month:2},limited:initial,training:19.25};
+  expect(load(gym)).toEqual(gym);
+  expect(load({checked:initial,limited:initial,training:0})).toBeUndefined();
+  for(const bad of [{checked:{day:-1,month:2}},{limited:{day:32,month:1}},{limited:null},{training:-.1},{training:1e70}])
+   expect(load({...gym,...bad})).toBeUndefined();
  }finally{sim.dispose();}
 });

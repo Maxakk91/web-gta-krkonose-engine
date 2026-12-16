@@ -5533,7 +5533,7 @@ async function boot() {
         restoreSavedMapVisibility();
         if(checkpoint?.location.shopping)restoreShoppingCheckpoint(mission.runtime.game,checkpoint.location.shopping);
         progression.bindBodyStats(mission.runtime.game.stats);progression.bindDrivingStats(mission.runtime.game.stats);progression.bindCyclingStats(mission.runtime.game.stats);progression.bindBikeStats(mission.runtime.game.stats);progression.bindCityUnlocked(mission.runtime.game.stats);startupStatsBound=true;rebuildPlayerIfNeeded();
-        progression.bindMissionRewards(mission.runtime);
+        progression.bindScriptProgress(mission.runtime);
         progression.bindHistoryStats(mission.runtime.game.stats);
         restorePropertyProgress(mission);
         if(progression.bindScriptAssetRevenue(mission.runtime)){

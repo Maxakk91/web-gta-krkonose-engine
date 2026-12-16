@@ -1074,11 +1074,18 @@ test('the house keeps the calendar and stored script clock when saving on Sunday
   clock.follow(g.sim.timeMinutes,g.sim.weekDay);
   clock.days=31;clock.month=5;
   stats.set(134,11);stats.set(136,2);
+  // Workout in progress this month. The machine compares these dates
+  // with GET_CURRENT_DATE when the player next tries to train.
+  const vars=g.missionForProfiling().runtime.globals;
+  [31,5,28,5].forEach((value,i)=>vars.setInt32(21380+i*4,value,true));
+  vars.setFloat32(21396,76.5,true);
  });
  const read=()=>page.evaluate(()=>{
   const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
   const checkpoint=JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation;
-  return {time:checkpoint.timeMinutes,weekDay:g.sim.weekDay,scriptWeekDay:clock.currentDay,
+  const vars=g.missionForProfiling().runtime.globals;
+  const training=[...[21380,21384,21388,21392].map(i=>vars.getInt32(i,true)),vars.getFloat32(21396,true)];
+  return {training,time:checkpoint.timeMinutes,weekDay:g.sim.weekDay,scriptWeekDay:clock.currentDay,
    month:clock.month,days:clock.days,stored:clock.stored,passed:stats.get(134),visits:stats.get(136)};
  });
  await confirmSave(page);
@@ -1090,7 +1097,7 @@ test('the house keeps the calendar and stored script clock when saving on Sunday
   const s=(window as any).__game.state();
   return s.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
  },undefined,{timeout:60000});
- const expected={time:277,weekDay:1,scriptWeekDay:1,month:6,days:1,
+ const expected={training:[31,5,28,5,76.5],time:277,weekDay:1,scriptWeekDay:1,month:6,days:1,
   stored:{days:16,month:5,hours:8,minutes:12,seconds:0},passed:12,visits:3};
  expect(saved).toEqual({...expected,stored:{...expected.stored,seconds:52}});
  expect(await read()).toEqual(expected);
