@@ -1,5 +1,7 @@
 # Bicycle weight transfer and recovery
 
+[Starting a game](entry-page.md) covers the campaign menu, loading a save and the first terrain download. [Bicycle grip and the opening chase](bicycle-slip.md) covers tyre slip, two street edges, the escort car and finding a companion on the phone radar.
+
 [Opening ride and bike physics](bike-cornering.md) covers the uninterrupted prologue, boarding, wheel contact, braking and the escort car.
 
 December 15, 2026 · [Gameplay audit](README.md) · [Measurements](bicycle-balance.json) · [Earlier phone runs](mobile-clock-rechecks.md)

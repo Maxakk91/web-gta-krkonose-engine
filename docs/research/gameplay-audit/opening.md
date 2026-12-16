@@ -1,5 +1,7 @@
 # Opening missions · What breaks and what the script expects
 
+[Starting a game](entry-page.md) covers the campaign menu, loading a save and the first terrain download. [Bicycle grip and the opening chase](bicycle-slip.md) covers tyre slip, two street edges, the escort car and finding a companion on the phone radar.
+
 [Story saves and retries](angel-pine.md) cover the five later discs, mission labels and reloading through the first Catalina contact.
 
 [Opening ride and bike physics](bike-cornering.md) covers the uninterrupted prologue, boarding, wheel contact, braking and the escort car.

@@ -1,5 +1,7 @@
 # Steering and traffic on the first two bike rides
 
+[Starting a game](entry-page.md) covers the campaign menu, loading a save and the first terrain download. [Bicycle grip and the opening chase](bicycle-slip.md) covers tyre slip, two street edges, the escort car and finding a companion on the phone radar.
+
 [Opening ride and bike physics](bike-cornering.md) covers the uninterrupted prologue, boarding, wheel contact, braking and the escort car.
 
 [Two touch replays](compact-controls.md) cover the ride to Ryder and the controls that overlapped on small screens.

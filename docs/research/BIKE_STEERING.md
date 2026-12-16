@@ -62,8 +62,10 @@ centre using the timestep-adjusted native decay.
 The steering calculation matched all 1,800 sampled outputs from the pinned
 iOS executable. The split-surface browser fixture varies each axle's surface
 independently and measures four suspension casts per step. The resolved
-angle feeds both the rendered fork and the browser's current chassis yaw
-model. The native tire-force pass is a separate part of the chassis response.
+angle feeds the rendered fork and the front wheel's contact basis. The
+[shared tyre solver](gameplay-audit/bicycle-slip.md) now applies the
+resulting forces to the chassis. Earlier yaw measurements used a separate
+bicycle controller.
 
 ## Tire state under slip and braking
 

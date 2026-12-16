@@ -1,5 +1,7 @@
 # Opening ride, cornering and braking
 
+[Starting a game](entry-page.md) covers the campaign menu, loading a save and the first terrain download. [Bicycle grip and the opening chase](bicycle-slip.md) covers tyre slip, two street edges, the escort car and finding a companion on the phone radar.
+
 December 15, 2026 · [Audit index](README.md) · [Measurements](bike-cornering.json) · [Earlier chase checks](bike-traffic.md)
 
 ## What happened to the opening missions

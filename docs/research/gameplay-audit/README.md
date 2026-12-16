@@ -1,5 +1,21 @@
 # Gameplay and checkpoint audit
 
+## First session checks · December 16
+
+A developer preview and a production build served from /web-gta/ now offer the same campaign actions. The [entry page report](entry-page.md) includes measurements on small screens, save selection, reloading and the first terrain download. [The chase report](bicycle-slip.md) follows the player and the companions through the opening. It includes unsuccessful rides and records which tests deliberately skipped scenes.
+
+Both final 667 × 375 touch runs earned one pass and reached Ryder. One watched every opening scene. There was still a 19.2 s wait for the group on that run. The [ride measurements](bicycle-slip.json) include the earlier timeout and death. The runs used desktop Chrome with touch emulation.
+
+The production build passed. Vitest reported 20,020 passes and 51 skips. With retries disabled, the 85 bicycle and escort checks passed. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+
+### Scope of the latest scan
+
+The scan at `f68df196` parsed 839 TypeScript files and inventoried two stylesheets, a total of 116,332 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 12 new files and 87 earlier files with changed measurements. A dash means no value. The scan counts 17,117 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+
+The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
+
+## Earlier reports
+
 [Story saves and retries](angel-pine.md) cover the five later discs, mission labels and reloading through the first Catalina contact.
 
 [Opening ride and bike physics](bike-cornering.md) covers the uninterrupted prologue, boarding, wheel contact, braking and the escort car.
@@ -59,6 +75,8 @@ The review combines a structural scan of every tracked TypeScript source file wi
 
 | Priority | Decision | What must stay true |
 |---|---|---|
+| Done for first-session flows | [Campaign menus and slots](entry-page.md) share one implementation. Explicit loads restore a slot. | Verify quota and private browsing behavior on physical phones. |
+| Done for tested cases | [Shared bike tyre solver](bicycle-slip.md) replaces separate steering force paths and isolates skid state by wheel. | Check mixed surfaces, multiple traffic patterns and simultaneous pedals. |
 | Done through Badlands | [Save locations and mission labels](angel-pine.md) use the installed disc tables and the last recorded pass. | Locked discs stay absent, and loading must never issue another pass. |
 | Done for tested bikes | [Cornering and braking](bike-cornering.md) replace the speed-based lean target and single contact brake. Bicycle and motorcycle wheels share coasting and grip limits. | Compare sustained opposing pedals and lateral slip with full native rides. |
 | Done for tested area changes | [Scripted transfers](food-menus.md) hold physics during the switch in both directions and refresh collision queries before resuming. | The first grounded frame must already clear the street. |
