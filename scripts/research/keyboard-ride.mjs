@@ -378,6 +378,7 @@ let route = outbound,
   leg = 0,
   stalledAt,
   reverseUntil = 0,
+  bowlLaunchUntil = 0,
   reverseTurn,
   pressed = -Infinity,
   tap = -Infinity,
@@ -675,7 +676,7 @@ try {
     const riding = s.control && !s.scene && s.ride && (s.ip === 7319 || s.ip === 11567);
     if (!riding) {
       stalledAt = undefined;
-      reverseUntil = 0;
+      reverseUntil = bowlLaunchUntil = 0;
     }
     if (s.scene || !s.control || s.ip < 7000 || (s.ip >= 13684 && s.ip !== 22211)) {
       await drive([]);
@@ -774,10 +775,10 @@ try {
       // Build up speed rolling back into the bowl, then pedal straight
       // up the opposite slope rather than braking on the approach.
       const inBowl = route === home && leg >= 10 && leg <= 15 && s.player.z < 12.7;
-      if (inBowl && s.ms < reverseUntil && s.player.z < 10.2) reverseUntil = s.ms;
+      const launching = inBowl && s.ms >= reverseUntil && s.ms < bowlLaunchUntil;
       if (next || distance > (route === home ? 2.7 : 5)) {
-        if (steer > 0.1) keys.push('ArrowLeft');
-        else if (steer < -0.1) keys.push('ArrowRight');
+        if (!launching && steer > 0.1) keys.push('ArrowLeft');
+        else if (!launching && steer < -0.1) keys.push('ArrowRight');
         if (inBowl || speed < pace) keys.push('KeyW');
         else if (speed > pace + 2) keys.push('Space');
       } else if (speed > 1) keys.push('Space');
@@ -791,12 +792,15 @@ try {
       if (riding && s.ms >= reverseUntil && keys.includes('KeyW') && speed < 0.8 && s.contacts.length) {
         stalledAt ??= s.ms;
         if (s.ms - stalledAt > (waitingForCar ? 1800 : 900)) {
-          reverseUntil = s.ms + (inBowl ? 2300 : Math.min(2100, 1000 + Math.abs(angle) * 680));
+          // The curved bank reaches floor height before the bike has
+          // room to accelerate. Back up fully and pedal straight at the lip.
+          reverseUntil = s.ms + (inBowl ? 3700 : Math.min(2100, 1000 + Math.abs(angle) * 680));
+          bowlLaunchUntil = inBowl ? reverseUntil + 3200 : 0;
           reverseTurn = angle < 0 ? 'ArrowLeft' : 'ArrowRight';
           stalledAt = undefined;
         }
       } else stalledAt = undefined;
-      if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(inBowl ? [] : [reverseTurn]));
+      if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(bowlLaunchUntil ? [] : [reverseTurn]));
     }
     if (passTraffic && riding && !returning) steerClear(s, keys);
     // React to the friendly marker, leaving room to slow down before
@@ -811,7 +815,7 @@ try {
         waitingAt ??= s.ms;
         keys.splice(0,keys.length,...(speed > 0.5 ? ['Space'] : []));
         stalledAt = undefined;
-        reverseUntil = 0;
+        reverseUntil = bowlLaunchUntil = 0;
       } else if (waitingAt !== undefined) {
         console.log('Resumed after',s.ms-waitingAt,leg,Math.round(gap));
         waitingAt = undefined;
