@@ -109,7 +109,7 @@ The [touch replay](../../../scripts/research/keyboard-ride.mjs) ran in desktop C
 
 The bend includes the target at Y = −1191.3 and the building at (1782, −1209). With the pad limit, Ryder stayed against the building until the [eight-second recovery](../../../src/simulation/ScriptCarMissions.ts) moved him along the road. In the last run he kept moving. His return route requested more than 35° in 39 of 818 observations. The peak separation on the way back was 93.7 m.
 
-**Still open.** Sweet got 81.9 m away on the outbound leg. The warning appeared for 15.43 s, up from zero in the previous run. Health fell to 39.02 on the way out and 32.42 on the way back. The steering fixes make the physical response match the command. Following the group and surviving the ride can still be difficult.
+**Still open.** The [direction check](chase-direction.md) shows the player 81.9 m from Sweet after overtaking him on the outbound leg. The warning appeared for 15.43 s, up from zero in the previous run. Health fell to 39.02 on the way out and 32.42 on the way back. The steering fixes make the physical response match the command. Following the group and surviving the ride can still be difficult.
 
 The [offline comparison](../../../scripts/research/ride-companions.mjs) reads the marked rider at offsets 7319 and 11567. It measures the interval between the first and last samples inside −1240 < Y < −1170. Warning and dismount totals exclude gaps of 500 ms or more and script transitions. Run the first command against a test server on port 5395. The second accepts multiple saved traces.
 

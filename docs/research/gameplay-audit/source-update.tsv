@@ -15,7 +15,9 @@ src/assets/worldPedestrians.ts	234	AST	61	2	47,72
 src/audio/AudioSystem.ts	482	AST	87	1	50
 src/audio/ScriptSpeech.ts	102	AST	21	0	-
 src/audio/native/NativeAudioEngine.ts	515	AST	90	1	217
+src/audio/native/NativeWeatherAudio.ts	147	AST	12	0	-
 src/audio/native/painSpeech.ts	42	AST	3	0	-
+src/audio/native/worldVehicleAudio.ts	102	AST	10	0	-
 src/audio/scriptAudioEvents.ts	26	AST	2	1	17
 src/combat/nativeCarPedHit.ts	171	AST	10	1	170
 src/core/FixedClock.ts	41	AST	3	0	-
@@ -30,7 +32,7 @@ src/engine/ScmGameCommands.ts	3366	AST	1429	8	113-114,2564,2689,2835,2845,3236,3
 src/engine/ScmGameState.ts	640	AST	68	0	-
 src/engine/ScmGarages.ts	750	AST	68	0	-
 src/engine/ScmMenus.ts	176	AST	33	0	-
-src/engine/ScmMessages.ts	307	AST	52	1	227
+src/engine/ScmMessages.ts	313	AST	53	1	233
 src/engine/ScmMissionAudio.ts	202	AST	27	0	-
 src/engine/ScmModelRequests.ts	83	AST	16	0	-
 src/engine/ScmObjects.ts	483	AST	65	2	322-328,401-404
@@ -49,7 +51,7 @@ src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11483	AST	2408	11	1000-1011,1242,2927,4737-4739,5317,6008,6665,7870,9336,9366,11015
+src/main.ts	11485	AST	2402	11	1001-1012,1243,2928,4738-4740,5318,6009,6671,7872,9338,9368,11017
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/NativeCharacter.ts	1189	AST	191	0	-
@@ -120,11 +122,11 @@ src/simulation/vehiclePropContacts.ts	240	AST	18	0	-
 src/simulation/vehicleVisibility.ts	24	AST	2	0	-
 src/style.css	639	inventory	-	-	-
 src/ui/Hud.ts	570	AST	90	2	290-291,314-316
-src/ui/NativeMap.ts	437	AST	75	1	150
+src/ui/NativeMap.ts	438	AST	75	1	150
 src/ui/VitalStats.ts	52	AST	3	0	-
 src/ui/frontendMapView.ts	50	AST	10	0	-
 src/ui/nativeHudBars.ts	17	AST	6	0	-
-src/ui/nativeRadar.ts	61	AST	6	0	-
+src/ui/nativeRadar.ts	70	AST	7	0	-
 src/ui/storagePanel.ts	42	AST	12	0	-
 src/ui/titleIntro.ts	49	AST	5	0	-
 src/vehicle/entry.ts	48	AST	2	0	-
