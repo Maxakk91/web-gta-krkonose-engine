@@ -53,8 +53,7 @@ test('a safehouse save waits for confirmation and cancellation releases the orig
 
 test.describe('campaign checkpoints',()=>{
  test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
- test('the eighth slot saves and resumes inside the house through the campaign menu',async({page})=>{
-  test.setTimeout(150000);
+ async function openHouseSlots(page:Page){
   const tap=(name:string)=>page.getByRole('button',{name,exact:true}).tap({timeout:30000});
   const point=await enterHouse(page,'/?campaign&touch=1',async()=>{
    await tap('Start Game');await tap('New Game');await tap('Start new game');
@@ -67,6 +66,34 @@ test.describe('campaign checkpoints',()=>{
   },point.pickup);
   const menu=saveMenu(page);
   await expect(menu).toBeVisible({timeout:15000});
+  return {menu,tap};
+ }
+ test('turning upright in the save slots holds the game on return to the house',async({page})=>{
+  test.setTimeout(90000);
+  const {menu,tap}=await openHouseSlots(page);
+  const rotate=page.locator('.touch-rotate');
+  await page.setViewportSize({width:375,height:667});
+  await expect(menu).toBeVisible();
+  await expect(rotate).toBeHidden();
+  await tap('Cancel');
+  await expect(menu).toBeHidden();
+  await expect(rotate).toBeVisible({timeout:3000});
+  const read=()=>page.evaluate(()=>{
+   const g=(window as any).__game;
+   return {paused:g.state().paused,time:g.gameTimeMs()};
+  });
+  const held=await read();
+  expect(held.paused).toBe(true);
+  await page.setViewportSize({width:667,height:375});
+  await expect(rotate).toBeHidden();
+  expect(await read()).toEqual(held);
+  await tap('Resume game');
+  await expect.poll(async()=>(await read()).time).toBeGreaterThan(held.time);
+  await expect(menu).toBeHidden();
+ });
+ test('the eighth slot saves and resumes inside the house through the campaign menu',async({page})=>{
+  test.setTimeout(150000);
+  const {menu,tap}=await openHouseSlots(page);
   await tap('Slot 8 Empty');
   await tap('Save checkpoint');
   await expect(menu).toBeHidden();

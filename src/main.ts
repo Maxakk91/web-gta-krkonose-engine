@@ -2277,9 +2277,8 @@ async function boot() {
   }
   function openSaveMenu(point:ScmSavePoint|undefined,scripted:boolean){
     if(!alive||paused||saveDialog.open||sim.player.health<=0)return false;
-    paused=true;sound.setPlaying(false);clock.reset();input.clear();
+    paused=true;onOverlayToggle(true);
     sim.player.speed=0;sim.player.verticalSpeed=0;sim.player.jumpMomentum={x:0,z:0};
-    releaseLockForOverlay();
     const chooseSlot=campaign;
     const runtime=mission?.runtime;
     saveStoryLimit.hidden=!(walkDemo&&storyCheckpointUnavailable(runtime)&&!(runtime&&captureIntroCheckpoint(runtime,scripted)));
@@ -2322,8 +2321,8 @@ async function boot() {
     saveButton.onclick=null;
     if(!alive)return;
     if(graphicsLost||document.hidden){pause();return;}
-    paused=false;last=performance.now();clock.reset();input.clear();
-    sound.setPlaying(!streamingPaused());canvas.focus();
+    paused=false;onOverlayToggle(false);
+    if(!paused)canvas.focus();
   };
    const PICKUP_TEXT:Record<string,string>={HO:'Horseshoes',OY:'Oysters',SN:'Snapshots'};
    // Dead armed peds drop their gun for its leftover rounds (one-shot pickups).
@@ -4643,6 +4642,9 @@ async function boot() {
     else if(touchShake&&touchSettings.vibration)touchShake(time/2);
   }
   const onOverlayToggle=(open:boolean)=>{
+    // A phone can turn upright while the map or save slots hold play.
+    // Check before resuming audio or giving focus back to the street.
+    if(!open&&!paused)onUpright();
     last=performance.now();clock.reset();input.clear();padsAfterPause=true;
     quality?.pause(last);
     sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
@@ -4650,8 +4652,6 @@ async function boot() {
   };
   arsenal.onToggle=onOverlayToggle;
   if(navigation)navigation.onToggle=open=>{
-    // The map already holds play and fits upright. Check orientation when returning to play.
-    if(!open&&!paused)onUpright();
     onOverlayToggle(open);
     if(!mapFromPause)return;
     if(!open)mapFromPause=false;
