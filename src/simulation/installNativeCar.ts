@@ -56,7 +56,10 @@ export interface NativeCarAssets {
 /** Owned ordinary-car assembly. Asset associations must already be resolved.
  * Visuals clone the native wheel atomic and hide damaged variants; full component preprocessing remains pending. */
 export function installNativeCar(world:RAPIER.World,scene:Scene,assets:NativeCarAssets,pose:Parameters<typeof installNativeVehicleBody>[3],contact:Parameters<typeof installNativeVehicleBody>[4],takeComponents?:TakeVehicleExtraSlots){
-  scene.updateMatrixWorld(true);requireAsset(scene.matrixWorld.equals(new Matrix4()),'Native car requires an untransformed scene root.');
+  // Traffic arrives during play. Validate the scene transform and its
+  // ancestors without recomputing every character and vehicle in it.
+  scene.updateWorldMatrix(true,false,true);
+  requireAsset(scene.matrixWorld.equals(new Matrix4()),'Native car requires an untransformed scene root.');
   const wheelFrames=assets.wheelFrames??resolveCarWheelFrames(assets.model);
   const lines=nativeVehicleSuspension(assets.vehicle,assets.handling,assets.model,wheelFrames);
   // Each wheel's rest height (CVehicleModelInfo::GetWheelPosn's z), before hydraulics move the lines.

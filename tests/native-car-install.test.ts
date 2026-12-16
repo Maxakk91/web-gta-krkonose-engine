@@ -109,3 +109,32 @@ test('detached wheels stay gone across render passes and repairs respect distanc
   expect(visible()).toBe(1);
   car.dispose();
 });
+
+test('checking the scene for arriving traffic leaves existing subtrees untouched',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const scene=new Scene(),other=new Mesh();
+ scene.matrixAutoUpdate=false;
+ scene.add(other);
+ let visits=0;
+ const update=other.updateMatrixWorld.bind(other);
+ other.updateMatrixWorld=force=>{visits++;update(force);};
+ const car=installNativeCar(world,scene,assets(),pose,response);
+ try{
+  expect(visits).toBe(0);
+  expect(car.root.matrixWorld.elements.slice(12,15)).toEqual([10,3,-20]);
+ }finally{car.dispose();}
+});
+
+test('a transformed parent or manually changed scene matrix still rejects physical traffic',()=>{
+ world=new RAPIER.World({x:0,y:0,z:0});
+ const parent=new Scene(),scene=new Scene();
+ scene.matrixAutoUpdate=false;
+ parent.add(scene);
+ parent.position.z=1;
+ expect(()=>installNativeCar(world,scene,assets(),pose,response)).toThrow(/untransformed/);
+ parent.remove(scene);
+ scene.matrixWorld.identity();
+ scene.matrix.makeTranslation(1,0,0);
+ expect(()=>installNativeCar(world,scene,assets(),pose,response)).toThrow(/untransformed/);
+ expect(world.bodies.len()).toBe(0);
+});
