@@ -7,6 +7,7 @@
  * measured apart from play on foot (a car's camera sees further and its steps cost more), and flying apart from both
  * (the furthest view and the world streaming in fastest beneath it): a phone that keeps up on foot and not in a car,
  * or at the wheel and not in the air, steps down too. Each is measured once; a player who sets any of them has chosen. */
+import {DynamicResolution} from './dynamicResolution';
 import type {TouchSettings} from '../input/touchSettings';
 /** The presets below the game's own: the port's middling Draw Distance and its weakest device's settings. */
 export const QUALITY_PRESETS:Readonly<Record<'medium'|'low',Partial<TouchSettings>>>={
@@ -60,5 +61,58 @@ export class AutoQuality {
   if(median>this.slowMs){this.fine.clear();return 'slow';}
   this.fine.add(context);this.settled=context;
   return this.contexts.every(c=>this.fine.has(c))?'fine':undefined;
+ }
+}
+
+const measuredFlag={foot:'qualityChosen',vehicle:'wheelMeasured',aircraft:'flightMeasured'} as const;
+function measureUnchosen(settings:TouchSettings){
+ const contexts=(Object.keys(measuredFlag) as QualityContext[]).filter(c=>!settings[measuredFlag[c]]);
+ return contexts.length?new AutoQuality(undefined,undefined,undefined,undefined,contexts):undefined;
+}
+
+/** The first play's preset measurement and adaptive resolution share the renderer.
+ * Only one of them samples a frame. A manual display choice settles all three contexts. */
+export class TouchQuality {
+ private presets?:AutoQuality;
+ private dynamic?:DynamicResolution;
+ constructor(settings:TouchSettings){
+  this.presets=measureUnchosen(settings);
+  if(settings.dynamicResolution)this.dynamic=new DynamicResolution();
+ }
+ get scale(){return this.dynamic?.scale??1;}
+ get active(){return !!(this.presets||this.dynamic);}
+ change(settings:TouchSettings){
+  if(settings.qualityChosen&&settings.wheelMeasured&&settings.flightMeasured)this.presets=undefined;
+  if(settings.dynamicResolution!==!!this.dynamic)this.dynamic=settings.dynamicResolution?new DynamicResolution():undefined;
+ }
+ pause(now:number){
+  this.presets?.frame(now,false);
+  this.dynamic?.frame(now,false);
+ }
+ // Merge into the live controls. Steering and layout can change outside the display menu.
+ frame(now:number,playing:boolean,context:QualityContext,settings:TouchSettings):TouchSettings|'resolution'|undefined{
+  if(!playing){this.pause(now);return;}
+  const q=this.presets;
+  if(!q?.measuring(context)){
+   q?.frame(now,false);
+   if(this.dynamic?.frame(now,true)!==undefined)return 'resolution';
+   return;
+  }
+  this.dynamic?.frame(now,false);
+  const verdict=q.frame(now,true,context);
+  if(verdict==='slow'){
+   const preset=lowerPreset(settings),done=!preset||preset==='low';
+   const next={...settings,...(preset?QUALITY_PRESETS[preset]:{}),qualityChosen:done,wheelMeasured:done,flightMeasured:done};
+   // A new preset supersedes samples from the old one, including a previous session.
+   this.presets=measureUnchosen(next);
+   this.dynamic=next.dynamicResolution?new DynamicResolution():undefined;
+   return next;
+  }
+  if(q.settled){
+   const next={...settings,[measuredFlag[q.settled]]:true};
+   q.settled=undefined;
+   if(verdict==='fine')this.presets=undefined;
+   return next;
+  }
  }
 }

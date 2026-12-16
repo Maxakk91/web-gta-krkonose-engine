@@ -31,6 +31,8 @@ export class Hud {
   readonly names=new NativeHudNames();
   private messageUntil = 0;
   private messageText = '';
+  private graphicsNotice = '';
+  private graphicsUntil = 0;
   private terrainNotice = '';
   private loadingNotice = '';
   private prompt: HTMLElement;
@@ -247,8 +249,14 @@ export class Hud {
     this.prompt.classList.toggle('load-notice',!!text);
     this.drawPrompt();
   }
+  /** A device adjustment is advisory. It never replaces a mission brief or counts as a script message. */
+  setGraphicsNotice(text:string) {
+    this.graphicsNotice=text;
+    this.graphicsUntil=this.messageClock()+6000;
+    this.drawPrompt();
+  }
   private drawPrompt() {
-    const text = this.terrainNotice || this.loadingNotice || this.messageText;
+    const text = this.terrainNotice || this.loadingNotice || this.messageText || this.graphicsNotice;
     if (this.prompt.textContent !== text) this.prompt.textContent = text;
   }
   /** CHud::SetHelpMessage: the top-left help box. DrawHelpText is not reversed; the box shows for `milliseconds`. */
@@ -525,6 +533,7 @@ export class Hud {
     const e=this.els??=(()=>{const health=q('.health-bar'),armour=q('.armour-bar'),breath=q('.breath-bar');
       return {help:q('.help-box'),stat:q('.stat-update'),health,healthFill:health.querySelector<HTMLElement>('i')!,armour,armourFill:armour.querySelector<HTMLElement>('i')!,breath,breathFill:breath.querySelector<HTMLElement>('i')!};})();
     const now=this.messageClock();
+    if(this.graphicsNotice&&now>this.graphicsUntil){this.graphicsNotice='';this.drawPrompt();}
     if(this.messageText&&now>this.messageUntil){this.messageText='';this.drawPrompt();}
     if(this.helpUntil&&now>this.helpUntil){this.helpUntil=0;e.help.hidden=true;}
     if(this.statUpdateUntil&&now>this.statUpdateUntil){this.statUpdateUntil=0;e.stat.hidden=true;}

@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {AutoQuality,QUALITY_PRESETS,lowerPreset} from '../src/core/autoQuality';
+import {AutoQuality,TouchQuality,QUALITY_PRESETS,lowerPreset} from '../src/core/autoQuality';
 import {parseTouchSettings} from '../src/input/touchSettings';
 /** Frames every `interval` ms from `start` for `ms`, the verdicts given. */
 function run(q:AutoQuality,start:number,interval:number,ms:number,playing=true,context:'foot'|'vehicle'|'aircraft'='foot'){
@@ -48,4 +48,51 @@ test('a phone that says it is weak starts at the port\'s preset for one; one tha
  expect(devicePreset({deviceMemory:8,hardwareConcurrency:4})).toBeUndefined();
  // Safari names neither: measured from the game's own.
  expect(devicePreset({hardwareConcurrency:4})).toBeUndefined();expect(devicePreset({})).toBeUndefined();
+});
+
+test('a slower ride rechecks the new preset even when walking was measured on an earlier visit',()=>{
+ let settings=parseTouchSettings({qualityChosen:true,flightMeasured:true,dynamicResolution:false});
+ const q=new TouchQuality(settings);
+ let now=0;
+ const play=(context:'foot'|'vehicle'|'aircraft',interval:number)=>{
+  const end=now+13100;
+  while(now<end){
+   const next=q.frame(now,true,context,settings);
+   now+=interval;
+   if(next&&next!=='resolution')settings=next;
+  }
+ };
+ play('vehicle',50);
+ expect(settings).toMatchObject({effects:'medium',qualityChosen:false,wheelMeasured:false,flightMeasured:false});
+ play('foot',33);
+ expect(settings).toMatchObject({qualityChosen:true,wheelMeasured:false,flightMeasured:false});
+ play('vehicle',33);
+ play('aircraft',33);
+ expect(settings).toMatchObject({effects:'medium',qualityChosen:true,wheelMeasured:true,flightMeasured:true});
+ expect(q.active).toBe(false);
+});
+
+test('adaptive resolution discards slow samples when disabled, even with a vehicle measurement pending',()=>{
+ const settings=parseTouchSettings({qualityChosen:true});
+ const q=new TouchQuality(settings);
+ for(let t=0;t<=3000;t+=50)q.frame(t,true,'foot',settings);
+ expect(q.scale).toBe(.85);
+ const disabled={...settings,dynamicResolution:false};
+ q.change(disabled);
+ for(let t=3050;t<10000;t+=50)expect(q.frame(t,true,'foot',disabled)).toBeUndefined();
+ expect(q.scale).toBe(1);
+ q.change(settings);
+ for(let t=10000;t<=13000;t+=33)q.frame(t,true,'foot',settings);
+ expect(q.scale).toBe(1);
+});
+
+test('a manual selection discards a partial preset measurement and keeps adaptive resolution independent',()=>{
+ const start=parseTouchSettings({});
+ const q=new TouchQuality(start);
+ for(let t=0;t<13000;t+=50)q.frame(t,true,'foot',start);
+ const manual={...start,qualityChosen:true,wheelMeasured:true,flightMeasured:true};
+ q.change(manual);
+ for(let t=13000;t<16000;t+=50)expect(q.frame(t,true,'foot',manual)).toBeUndefined();
+ expect(q.frame(16000,true,'foot',manual)).toBe('resolution');
+ expect(q.scale).toBe(.85);
 });

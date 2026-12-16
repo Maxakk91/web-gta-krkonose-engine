@@ -496,8 +496,8 @@ import {CAR_REFLECTIONS} from './assets/nativeCarEnvMap';
 import {stickSteering} from './input/stickSteering';
 import {touchHaptic} from './input/haptics';
 import {roadShake,thunderShake} from './engine/nativePadShakes';
-import {AutoQuality,QUALITY_PRESETS,devicePreset,lowerPreset,type QualityContext} from './core/autoQuality';
-import {DynamicResolution,scaledRatio} from './core/dynamicResolution';
+import {TouchQuality,QUALITY_PRESETS,devicePreset,type QualityContext} from './core/autoQuality';
+import {scaledRatio} from './core/dynamicResolution';
 /** The player's blob among the peds' (their ids are their own, from 0). */
 const PLAYER_SHADOW_ID=-1;
 import {fireGlow,missileGlow} from './combat/nativeFireGlow';
@@ -4574,8 +4574,8 @@ async function boot() {
   let screenIdled=false,screenIdleMs=SCREEN_IDLE_MS;
   // The touch settings' Resolution: the screen's own density, up to twice the CSS pixel, when asked for; under it a
   // step of the adaptive resolution while the game falls behind (not under automation, whose pictures are compared).
-  const dynamicResolution=touch&&!navigator.webdriver?new DynamicResolution():undefined;
-  function applyResolution(){if(touch)render.setPixelRatio(scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),touchSettings.dynamicResolution&&dynamicResolution?dynamicResolution.scale:1));}
+  const quality=touch&&!navigator.webdriver?new TouchQuality(touchSettings):undefined;
+  function applyResolution(){if(touch)render.setPixelRatio(scaledRatio(resolutionRatio(touchSettings.resolution,devicePixelRatio),quality?.scale??1));}
   // A taken pad shake, felt: a played pad rumbles for its time at its strength; a touch screen vibrates for half of it,
   // as the iOS port halves StartShake's time for a phone (an iPhone ticks once).
   const touchShake=touch?touchHaptic():undefined;
@@ -4584,15 +4584,9 @@ async function boot() {
     if(gamepad.lastUsed>lastTouchAt)gamepad.rumble(time,Math.min(1,frequency/255));
     else if(touchShake&&touchSettings.vibration)touchShake(time/2);
   }
-  // The first play's measure, on a touch screen whose quality settings nobody has chosen (not under automation, whose
-  // software rendering would lower every run's). Settings an earlier measure settled on foot alone are measured again
-  // at the wheel, and settings settled on the ground are measured again in the air: a phone that kept up walking could
-  // crawl driving, and one that kept up driving crawl flying. Each context is kept as it is found fine.
-  const unmeasured=():QualityContext[]=>[...(touchSettings.qualityChosen?[]:['foot' as const]),...(touchSettings.wheelMeasured?[]:['vehicle' as const]),...(touchSettings.flightMeasured?[]:['aircraft' as const])];
-  let autoQuality=touch&&!navigator.webdriver&&unmeasured().length?new AutoQuality(undefined,undefined,undefined,undefined,unmeasured()):undefined;
   const onOverlayToggle=(open:boolean)=>{
     last=performance.now();clock.reset();input.clear();padsAfterPause=true;
-    autoQuality?.frame(last,false);dynamicResolution?.frame(last,false);
+    quality?.pause(last);
     sound.setPlaying(!paused&&!streamingPaused()&&!navigation?.open&&!arsenal.open);
     if(open)releaseLockForOverlay();
   };
@@ -4606,17 +4600,12 @@ async function boot() {
     hud.setMenu(!open);
     if(!open)hud.button('menu-map').focus({preventScroll:true});
   };
-  function keepMeasured(context:QualityContext){
-    touchSettings={...touchSettings,...(context==='foot'?{qualityChosen:true}:context==='vehicle'?{wheelMeasured:true}:{flightMeasured:true})};saveTouchSettings(touchSettings);
-  }
-  function settleQuality(verdict:'slow'|'fine'){
-    const preset=verdict==='slow'?lowerPreset(touchSettings):undefined;
-    const done=!preset||preset==='low';
-    touchSettings={...touchSettings,...(preset?QUALITY_PRESETS[preset]:{}),...(preset?{qualityChosen:done,wheelMeasured:done,flightMeasured:done}:{})};saveTouchSettings(touchSettings);
-    if(done)autoQuality=undefined;
-    if(!preset)return;
-    touch?.apply(touchSettings);applyVisualEffects();applyResolution();touchPanel?.refresh();
-    hud.message(`Graphics lowered to keep the game smooth (Visual effects ${touchSettings.effects==='low'?'Low':'Medium'}, Draw distance ${touchSettings.drawDistance}). Pause → Controls changes them.`,6000);
+  function applyMeasuredQuality(next:typeof touchSettings){
+    const lowered=touchSettings.effects!==next.effects;
+    touchSettings=next;saveTouchSettings(next);touch?.apply(next);
+    if(!lowered)return;
+    applyVisualEffects();applyResolution();touchPanel?.refresh();
+    hud.setGraphicsNotice('Graphics lowered. Adjust in Pause → Display.');
   }
   // The help box draws the buttons it names: a touch button's glyph beside its name, as the mobile ports' help shows the
   // widget itself, and a played pad's face buttons as their symbols, as the PS2 original's did.
@@ -4647,7 +4636,9 @@ async function boot() {
      if(row===menu.selectedRow){input.hold('MenuSelect','scriptMenu');input.releaseAfterFrame('MenuSelect','scriptMenu');}
      else{menu.selectedRow=row;menus!.onSound?.('highlight');}
     });}
-   touchPanel=touchSettingsPanel(()=>touchSettings,next=>{touchSettings=next;saveTouchSettings(next);touch.apply(next);useTouchControlNames(true,next.steering);hud.refreshHelp();applyMouseSettings();applyResolution();applyVisualEffects();},
+   touchPanel=touchSettingsPanel(()=>touchSettings,next=>{
+    if(next.qualityChosen&&next.wheelMeasured&&next.flightMeasured)hud.setGraphicsNotice('');
+    quality?.change(next);touchSettings=next;saveTouchSettings(next);touch.apply(next);useTouchControlNames(true,next.steering);hud.refreshHelp();applyMouseSettings();applyResolution();applyVisualEffects();},
     ()=>{hud.setMenu(false);armBackButton();touch.adjust(()=>{hud.setMenu(true);touchPanel?.refresh();});});hud.element.querySelector('.controls-panel')?.prepend(touchPanel.element);hud.element.querySelector('.display-panel')?.prepend(touchPanel.display);
    // A phone's short screen puts the touch buttons where the PC HUD's wanted stars sit (175 px down): they hang under
    // the clock, money and bars instead, wherever those end.
@@ -5634,13 +5625,12 @@ async function boot() {
     last=Math.max(now,last);
     const menuHeld=paused||!!navigation?.open||arsenal.open;
     // Measure play on foot, at the wheel and in the air separately. Held frames do not steer mobile quality.
-    if(autoQuality||dynamicResolution&&touchSettings.dynamicResolution){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
+    if(quality?.active){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
      const playing=started&&!menuHeld&&!streamingPaused()&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
      const context:QualityContext=fleet?.occupiedPlane?'aircraft':worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||playerPassenger?'vehicle':'foot';
-     if(autoQuality?.measuring(context)){const verdict=autoQuality.frame(now,playing,context);
-      if(autoQuality.settled){keepMeasured(autoQuality.settled);autoQuality.settled=undefined;}
-      if(verdict)settleQuality(verdict);}
-     else if(dynamicResolution?.frame(now,playing)!==undefined)applyResolution();}
+     const change=quality.frame(now,playing,context,touchSettings);
+     if(change==='resolution')applyResolution();
+     else if(change)applyMeasuredQuality(change);}
     // Pad shake requests expire during gameplay and follow the user's vibration setting.
     {const pads=mission?.runtime.game.pads;if(pads){pads.useVibration=touch?touchSettings.vibration:true;pads.cutsceneRunning=!!mission?.runtime.game.cutscene.running;
       pads.onShake??=padShake;if(!menuHeld)pads.stepShake(dt*1000);}}
