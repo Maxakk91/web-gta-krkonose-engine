@@ -20,6 +20,9 @@ export class Input {
     scriptMenu: new Map<string, { frame: number; pendingRelease: boolean }>(),
   };
   private pressed = new Set<string>();
+  // The camera and controls can sample several times between mission frames.
+  private scriptPresses = new Set<string>();
+  private missionMouse = {x:0,y:0};
   lookX = 0;
   /** The phone's turn to the left and up while gyro aiming (radians, gyroAim), for the camera to take whole. */
   gyroYaw = 0; gyroPitch = 0;
@@ -90,7 +93,7 @@ export class Input {
       this.drag = false;
       this.press = undefined;
       for (const code of MOUSE_BUTTONS) {
-        if (this.physical.delete(code) && !this.down(code)) this.pressed.delete(code);
+        if (this.physical.delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
       }
     }, options);
     canvas.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); }, options);
@@ -132,12 +135,12 @@ export class Input {
     return false;
   }
   private holdPhysical(code: string) {
-    if (!this.down(code)) this.queuePress(code);
+    if (!this.down(code)) { this.queuePress(code); this.scriptPresses.add(code); }
     this.physical.add(code);
   }
   /** Each device owns its holds. A press is recorded when the combined action first goes down. */
   hold(code: string, source: VirtualSource = 'touch', recordPress = true) {
-    if (recordPress && !this.down(code)) this.queuePress(code);
+    if (recordPress && !this.down(code)) { this.queuePress(code); this.scriptPresses.add(code); }
     const held = this.virtual[source];
     const state = held.get(code);
     if (state) {
@@ -152,7 +155,7 @@ export class Input {
   release(code: string, source: VirtualSource = 'touch') { this.virtual[source].delete(code); }
   /** A canceled gesture clears its unconsumed press unless another input still holds the action. */
   cancel(code: string, source: VirtualSource = 'touch') {
-    if (this.virtual[source].delete(code) && !this.down(code)) this.pressed.delete(code);
+    if (this.virtual[source].delete(code) && !this.down(code)) { this.pressed.delete(code); this.scriptPresses.delete(code); }
   }
   /** Lets go of a held code once a whole game frame has run with it held: a tap quicker than a frame (a slow device's
    * frames are long) would otherwise come and go between two of the game's reads of the pad and the keys. */
@@ -227,9 +230,29 @@ export class Input {
       forward, back,
     };
   }
+  /** Accumulate mouse deltas before the camera consumes each redraw. */
+  sampleMissionMouse() {
+    const movement=this.takeScriptMouseMovement();
+    this.missionMouse.x+=movement.x;
+    this.missionMouse.y+=movement.y;
+  }
+  get scriptMouseMovement():Readonly<{x:number;y:number}> { return this.missionMouse; }
+  scriptDown(code:string) {
+    // releaseAfterFrame extends a tap for the camera and gameplay controls.
+    // Only a real hold should repeat on the next mission tick in this redraw.
+    return this.scriptPresses.has(code) || this.physical.has(code)
+      || this.virtual.touch.get(code)?.pendingRelease === false
+      || this.virtual.gamepad.get(code)?.pendingRelease === false
+      || this.virtual.scriptMenu.get(code)?.pendingRelease === false;
+  }
+  finishScriptFrame() {
+    this.scriptPresses.clear();
+    this.pressed.delete('SceneSkip');
+    this.scriptMouseX=this.scriptMouseY=this.missionMouse.x=this.missionMouse.y=0;
+  }
   /** Forget presses nobody consumed (CPad's "just down" lasts one frame): a key pressed during a pause or menu does
    * not act when play resumes. Held keys stay held. */
-  dropPresses() { this.pressed.clear(); }
-  clear() { this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.pressed.clear(); this.lookX = this.lookY = 0; this.scriptMouseX=this.scriptMouseY=0;this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
+  dropPresses() { this.pressed.clear(); this.finishScriptFrame(); }
+  clear() { this.dropPresses(); this.physical.clear(); for (const held of Object.values(this.virtual)) held.clear(); this.lookX = this.lookY = 0; this.gyroYaw = this.gyroPitch = 0; this.pinch = 1; this.drag = false; this.press = undefined; this.bicycleLean = 0; this.stick = undefined; this.stickFromPad = false; this.carGunStick = undefined; }
   dispose() { this.abort.abort(); }
 }

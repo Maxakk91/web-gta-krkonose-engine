@@ -1,5 +1,6 @@
 const TICKS_PER_SECOND = 60;
 const TICKS_PER_GAME_FRAME = 2;
+export const GAME_FRAME_MS = TICKS_PER_GAME_FRAME * 1000 / TICKS_PER_SECOND;
 
 /** Render cadence never becomes simulation delta. Discard hidden-tab time. */
 export class FixedClock {

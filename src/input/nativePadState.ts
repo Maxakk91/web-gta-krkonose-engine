@@ -113,3 +113,30 @@ export function heldPadActions(down:(code:string)=>boolean,cycling=false):PadAct
  }
  return out;
 }
+
+/** Build the pad once per script pass. Quick input between ticks belongs
+ * to the next pass only, even when several passes share a redraw. */
+export function updateScriptPad(
+ pads:import('../engine/ScmPads').ScmPads,
+ input:Pick<import('./Input').Input,'scriptDown'|'scriptMouseMovement'|'stick'|'bicycleLean'>,
+ controls:PadControls,cycling:boolean,invertY:boolean,afterPause:boolean,
+){
+ const {x,y}=input.scriptMouseMovement;
+ pads.invertMouseY=invertY;
+ pads.mouseMoved={x:afterPause?0:Math.fround(x),y:afterPause?0:Math.fround(invertY?-y:y)};
+ pads.justOutOfFrontEnd=afterPause;
+ const pad=pads.pads[0],stick=input.stick;
+ padStateFromActions(heldPadActions(code=>input.scriptDown(code),cycling),controls,false,pad);
+ // A keyboard direction takes precedence on its own axis.
+ if(stick&&Math.hypot(stick.x,stick.y)>.12){
+  if(!pad.leftStickX)pad.leftStickX=Math.max(-128,Math.min(127,Math.round(stick.x*128)));
+  if(!pad.leftStickY)pad.leftStickY=Math.max(-128,Math.min(127,Math.round(-stick.y*128)));
+ }
+ if(cycling&&input.bicycleLean&&!pad.leftStickY)pad.leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));
+ if(input.scriptDown('MenuUp'))pad.dpadUp=255;
+ if(input.scriptDown('MenuDown'))pad.dpadDown=255;
+ if(input.scriptDown('MenuLeft'))pad.dpadLeft=255;
+ if(input.scriptDown('MenuRight'))pad.dpadRight=255;
+ if(input.scriptDown('MenuSelect'))pad.cross=255;
+ if(input.scriptDown('MenuBack'))pad.triangle=255;
+}

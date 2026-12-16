@@ -434,7 +434,7 @@ import {bindLocalWater} from './ui/localWater';
 import { NativeAmbienceTracks } from './audio/NativeAmbienceTracks';
 import { painVoice } from './audio/native/painSpeech';
 import { AudioSystem } from './audio/AudioSystem';
-import { FixedClock, NATIVE_MAX_FRAME_SECONDS } from './core/FixedClock';
+import { GAME_FRAME_MS, FixedClock, NATIVE_MAX_FRAME_SECONDS } from './core/FixedClock';
 import { Input } from './input/Input';
 import { GamepadInput } from './input/GamepadInput';
 import { initialSceneWriter, registerShell } from './core/serviceWorker';
@@ -504,7 +504,7 @@ import {fireGlow,missileGlow} from './combat/nativeFireGlow';
 import {NativePermanentShadows,explosionScorch} from './render/nativePermanentShadows';
 import {NativeScriptShadows} from './render/NativeScriptShadows';
 import {NativeCullZones,fewerPedsLimits} from './world/nativeCullZones';
-import {heldPadActions,padStateFromActions} from './input/nativePadState';
+import {updateScriptPad} from './input/nativePadState';
 import {ScriptButtonReads,touchActionsForReads,touchMenuActions} from './input/scriptButtons';
 import {NativeHudBigMessages} from './ui/nativeHudBigMessages';
 import {ScriptCarRecordingStore} from './simulation/scriptCarRecordings';
@@ -2102,8 +2102,6 @@ async function boot() {
   const nativeRestart=new NativeRestart(),gameLogic=new NativeGameLogic(nativeRestart),cameraFade=new ScmCameraFade();
   sim.externalDeathRecovery=true;
   let arrested=false,gameTimeMs=0,previousGameTimeMs=0,gameTimeExact=0,gameFrameCounter=0,bumperGameTime=0;
-  /** The game clock the script last ran at, and the mission it ran for (a new mission starts from the clock as it is). */
-  let scriptGameTimeExact=0,scriptClockMission:unknown;
   /** The script stop last reported to the player. */
   let scriptStopReported:unknown;
   /** Seconds of free play the key hints have been up. */
@@ -5349,6 +5347,196 @@ async function boot() {
     const loader=worldCar?.occupied?({530:'Lift',486:'Blade',443:'Ramp',406:'Tipper',524:'Drum',544:'Ladder'} as Record<number,string>)[worldCar.modelId]:undefined;touch.setCarGunLabel(loader??'Hydraulics');
     touch.setOffered([...touchEnterNear?['enter']:[],...worldCar?.occupied&&worldCar.car.nitro.installed?['nitro']:[],...worldCar?.occupied&&(worldCar.hydraulics||loader)?['hydraulics']:[],...offersBunnyHop()?['hop']:[],...radioModel!==undefined?['radio']:[],...skippable?['skip']:[]]);
   }
+  function missionCanStep(){
+    return !paused&&!terrainPause&&!interiorTransfer&&!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling&&!checkpointBuildings&&!navigation?.open&&!arsenal.open;
+  }
+  // Run after the physics tick that completes each 30 Hz gameplay frame.
+  // Catch-up frames see their own world state. A redraw alone cannot wake WAIT 0.
+  function stepMissionFrame(){
+    const frameSounds=quietSounds;quietSounds=[];
+    for(const event of frameSounds)pedestrians?.hearSoundQuiet(event);
+    const skipPressed=input.consume('SceneSkip');
+    cutsceneSkipNow=false;
+    if(mission&&missionCanStep()){
+      mission.runtime.game.showSubtitles=display.subtitles;
+      const driving=mission.playerControl!==false&&!!(worldCar?.occupied||fleet?.occupiedPlane||fleet?.occupiedBoat||fleet?.occupiedBike);
+      const cycling=driving&&!!fleet?.occupiedBike&&!fleet.occupiedBike.motorbike;
+      updateScriptPad(mission.runtime.game.pads,input,driving?'driving':render.firstPerson?'firstPerson':'thirdPerson',cycling,lookInverted(),padsAfterPause);
+      padsAfterPause=false;
+      // CPed's footsteps for the player: the CEventSoundQuiet his last frame's move made, which the script reads before
+      // CWorld::Process flushes the global group (GUNS1's noise bar). Walking and standing make none.
+      {const level=sim.player.grounded?playerFootstepSoundLevel(sim.footMove==='sprint'?'sprint':sim.footMove==='run'?'run':sim.player.moveBlend>0?'walk':'still',sim.player.moveBlend):0,p=sim.player.position;
+       if(level>0){
+        const event={source:'player',level,position:{x:p.x,y:-p.z,z:p.y+1}};
+        frameSounds.push(event);pedestrians?.hearSoundQuiet(event);
+       }
+       mission.soundEvents=frameSounds;}
+      // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.
+      mission.runtime.game.weatherHost??={forceWeather:w=>weather.forceWeather(w),forceWeatherNow:w=>weather.forceWeatherNow(w),releaseWeather:()=>weather.releaseWeather()};
+      const clock=mission.runtime.game.clock;if(clock.follow(sim.timeMinutes,sim.weekDay))mission.runtime.game.stats.increment(STAT_DAYS_PASSED_IN_GAME,1);
+      const set=[clock.hours,clock.minutes,clock.seconds,clock.currentDay];
+      cutsceneSkipNow=skipPressed&&!iosCutsceneSkipBlocked(mission.runtime.headName);
+      // iOS CGame::Process: cprace and heist4 force the car density while the player is on a mission.
+      {const forced=iosCarDensity.update(mission.runtime.playerOnAMission(),mission.runtime.headName);if(forced!==undefined)mission.runtime.game.carDensityMultiplier=forced;}
+      // iOS CPad::Update: barb pins the car camera zoom (GET_PLAYER_IN_CAR_CAMERA_MODE reads it back).
+      {const zoom=iosForcedCarZoom(mission.runtime.headName);if(zoom!==undefined)mission.runtime.game.camera.carZoom=zoom;}
+      // iOS CPad::Update: the Mountain Bike left near the Chiliad summit once mtbiker no longer heads the list.
+      if(iosMtbikerBike.update(mission.runtime.headName)&&fleet){const b=IOS_MTBIKER_BIKE;void fleet.spawnScriptVehicle(b.model,{x:b.position.x,y:b.position.z,z:-b.position.y},b.heading).catch(()=>undefined);}
+      // CTheScripts::Process reads CTimer's game clock: WAITs, TIMERA/B and the onscreen timers stop while the world is
+      // held (a streaming hold included) and run slower under the stunt jump's or a cheat's time scale.
+      const scriptStepMs=GAME_FRAME_MS;
+      // CCutsceneMgr::Update before CTheScripts::Process: the cast, the text and the camera move on (the camera's clock
+      // in 50ths of a second), the track the load preloaded starts with the cast, and the skip button ends a cutscene
+      // on its spline.
+      if(cutscenes&&cutscenes.state==='loaded'&&cutsceneSceneReady()){
+       const g=mission.runtime.game,wasRunning=cutscenes.running,m=mission;
+       cutscenes.update(scriptStepMs/1000,scriptStepMs/20,(key,ms)=>{if(g.showSubtitles)g.messages.addMessageJump(key,ms,1,true,gameTimeExact);},ms=>m.fadeCamera(ms,0,gameTimeExact));
+       if(!wasRunning&&cutscenes.running&&cutscenes.track>=0)g.cutsceneTrack.play();
+       // START_CUTSCENE already offers Skip before the first camera
+       // update. A press in that interval belongs to this scene.
+       if(cutscenes.running&&cutsceneSkipNow)cutscenes.skip();
+      }
+      // CEventVehicleDied affects living occupants before the scripts read their health.
+      for(const rider of scriptRiders){
+        if(respondToVehicleDeath(rider))rider.seatedDeathAt=gameTimeMs;
+        if(rider.deathExit)stepScriptRiderDeath(rider,rider.deathExit);
+      }
+      if(!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling){
+        importedScene?.updateInteriorGroups(mission.runtime.game.currentArea,render.camera.position,sim.player.position,!!(worldCar?.occupied||fleet?.occupied));
+        const door=entryExits?.enteredBy;
+        const burglaryHouse=!!(door&&door.flags&ENEX.BURGLARY_ACCESS&&(door.link??door).area===mission.runtime.game.currentArea);
+        mission.updateInteriorFurnishings(importedScene?.activeInteriorRooms(),burglaryHouse);
+      }
+      mission.step(gameTimeExact,scriptStepMs);
+      streamMissionCollision(mission);
+      playerTasks.releaseFinishedAnimation(render.nativeCharacter);
+      const watchOpening=!startupStatsBound||openingHoldAt!==undefined||checkpoint&&!introSkipped;
+      const openingActive=watchOpening&&mission.runtime.active.some(slot=>slot.thread.base>0&&slot.thread.name==='INTRO');
+      const startupScriptsEnded=!startupStatsBound&&!mission.stopped&&mission.runtime.headName===undefined;
+      if(!startupStatsBound&&(mission.stopped||openingActive||startupScriptsEnded)){
+        restoreSavedMapVisibility();
+        if(checkpoint?.location.shopping)restoreShoppingCheckpoint(mission.runtime.game,checkpoint.location.shopping);
+        progression.bindBodyStats(mission.runtime.game.stats);progression.bindDrivingStats(mission.runtime.game.stats);progression.bindCyclingStats(mission.runtime.game.stats);progression.bindBikeStats(mission.runtime.game.stats);progression.bindCityUnlocked(mission.runtime.game.stats);startupStatsBound=true;rebuildPlayerIfNeeded();
+        progression.bindMissionRewards(mission.runtime);
+        progression.bindHistoryStats(mission.runtime.game.stats);
+        restorePropertyProgress(mission);
+        if(progression.bindScriptAssetRevenue(mission.runtime)){
+          pickups.useScriptRevenueOnly();
+          for(const p of mission.runtime.game.pickups.protectionPickups()){
+            pickups.patchGenerated(`script:${p.handle}`,{revenueLimit:p.price,revenueRate:p.moneyPerDay});
+          }
+        }
+        progression.bindFlightSchool(mission.runtime,flightSchoolLayout);
+        if(openingActive&&!mission.stopped)navigation?.setScriptBlips([]);
+        if(startupScriptsEnded){
+          storyStartupMessage='The story stopped before the opening. Free roam is available.';
+          if(!loadingCheckpoint())hud.message(storyStartupMessage,10000);
+        }
+      }
+      // CPlayerInfo::Process reads the stat after scripts run and the saved training stats have been bound.
+      const game=mission.runtime.game;
+      game.playerInfo.updateMaxHealth(game.stats.get(STAT_MAX_HEALTH));
+      // Update menu edges and expire messages once, after the script has
+      // consumed the previous selection. The HUD only draws the result.
+      game.messages.process(gameTimeMs);
+      game.menus.onSound??=which=>{sound.frontend(which==='select'?1:which==='back'?2:3);};
+      game.menus.process(game.pads.pads[0],false,!!game.messages.big[0][0]);
+      // A failed mission can return control while MAIN and the rest of the world keep running.
+      if(!mission.stopped&&mission.interruptedMission&&scriptStopReported!==mission.interruptedMission){
+        scriptStopReported=mission.interruptedMission;
+        console.warn('Mission interrupted',mission.interruptedMission);
+        hud.message('Mission interrupted by a script error. You can keep exploring.',10000);
+      }
+      if(mission.stopped&&scriptStopReported!==mission.stopped){scriptStopReported=mission.stopped;console.error('The mission script stopped',mission.stopped);
+        hud.message(`The story script stopped (${mission.stopped.command}${mission.stopped.offset>=0?` at ${mission.stopped.offset}`:''}); free roam continues. Reloading the page starts it again.`,10000);}
+      // Loading a game the player saved does not play the new game's opening again: once INITIAL has set the world up
+      // and MAIN launches INTRO, the story mission is ended. The checkpoint owns placement and the fade.
+      // The opening black is INTRO's from its first frame; a script that stops first, or never gets to INTRO, fades in.
+      if(openingHoldAt!==undefined&&(openingActive||startupScriptsEnded||mission.stopped||performance.now()-openingHoldAt>45000)){
+        if(!openingActive)cameraFade.fade(1000,1,gameTimeMs);
+        openingHoldAt=undefined;
+      }
+      if(!introSkipped&&checkpoint&&openingActive){
+        introSkipped=true;const runtime=mission.runtime;
+        for(const slot of [...runtime.active])if(slot.thread.base>0)runtime.terminateAllWithName(slot.thread.name);
+        runtime.game.alreadyRunningAMissionScript=false;runtime.game.displayAreaName=true;
+        // The mission's own end clears the global DECLARE_MISSION_FLAG names; ended from here, it is cleared by hand, as
+        // a saved game holds it clear: left set, every trigger that asks whether CJ is on a mission (the story's
+        // markers, the gyms, the shops, the camera's group photo) heard yes for the rest of the session.
+        if(runtime.game.onAMissionFlag)new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,runtime.scriptSpace.byteLength).setUint32(runtime.game.onAMissionFlag,0,true);
+        if(checkpoint.location.intro){
+          try{
+            const saved=checkpoint.location.intro;
+            restoreIntroCheckpoint(runtime,saved,gameTimeMs);
+            if(gangWars&&saved.territory){
+              gangWars.updateTerritoryUnderControlPercentage();
+              if(saved.territory.nextAttackMs!==undefined)gangWars.timeTillNextAttack=saved.territory.nextAttackMs;
+            }
+          }
+          catch(error){
+            console.error('Could not restore the story checkpoint',error);
+            storyStartupMessage='Your save location loaded, but the story checkpoint could not be restored.';
+          }
+        }
+      }
+      if(clock.hours!==set[0]||clock.minutes!==set[1]||clock.seconds!==set[2]||clock.currentDay!==set[3]){sim.timeMinutes=clock.hours*60+clock.minutes+clock.seconds/60;sim.weekDay=clock.currentDay;}
+      // CCarCtrl::GenerateRandomCars reaches the train manager once per gameplay frame, after scripts and world processing.
+      if(fleet&&render.lighting.area===0&&!cutscenes?.running&&!mission.runtime.game.cutscene.running&&!gangWars?.dontCreateCivilians()){
+       const camera=render.camera.position;
+       fleet.stepAmbientTrains(Math.floor((gameFrameCounter-1)*GAME_FRAME_MS),gameTimeMs,nativePlayerOrRidePosition(),[camera.x,-camera.z,camera.y],weather.region,
+        mission.runtime.game.disableRandomTrains,cityUnlocked(),p=>cullZones.tunnelAttributesAt(p));
+      }
+    }
+    // Publish script pickup edits before the next world step can collect them. A script can replace a handle
+    // without changing the count. The IDE supplies the model and texture dictionary for each new handle.
+    if(mission&&scriptPickupModels){
+     if(!scriptSaveDiscs&&mission.runtime.active.some(({thread})=>thread.name==='PSAVE1')){
+      scriptSaveDiscs=true;pickups.useScriptSavesOnly();
+     }
+     const revision=mission.scriptPickupRevision();
+     if(revision!==scriptPickupRevision){
+      if(scriptPickupRevision===undefined){
+       // Saved location IDs are stable across script restarts. Rebuild the matching stat
+       // counters once, before the next collection or MAIN's completion check.
+       const {stats}=mission.runtime.game,counts=pickups.counts(),{totals}=pickups;
+       for(const [kind,collected,total] of [
+        ['snapshot',PICKUP_STAT.snapshotsTaken,PICKUP_STAT.totalSnapshots],
+        ['horseshoe',PICKUP_STAT.horseshoesCollected,PICKUP_STAT.totalHorseshoes],
+        ['oyster',PICKUP_STAT.oystersCollected,PICKUP_STAT.totalOysters],
+       ] as const){
+        if(!totals[kind])continue;
+        stats.set(collected,counts[kind]);stats.set(total,totals[kind]);
+       }
+       if(totals.horseshoe)stats.set(PICKUP_STAT.luck,1000*counts.horseshoe/totals.horseshoe);
+      }
+      const wanted=mission.scriptPickups(),live=new Set(wanted.map(p=>p.handle));
+      for(const [handle,id] of scriptPickupIds)if(!live.has(handle)){pickups.removeGenerated(id);scriptPickupIds.delete(handle);}
+      for(const pickup of wanted){
+       if(scriptPickupIds.has(pickup.handle))continue;
+       if(pickup.type===PICKUP_TYPE.propertyForSale){
+        const key=propertyKey(pickup.position[0],pickup.position[1]);
+        const offer=propertyAccess.find(property=>property.key===key)?.offer;
+        if(offer&&!progression.propertyOffers.has(key)&&!progression.ownedProperties.has(key)){
+         const space=mission.runtime.scriptSpace;
+         const stage=offer.progressGlobal===undefined?0:new DataView(space.buffer,space.byteOffset,space.byteLength).getInt32(offer.progressGlobal,true);
+         progression.propertyOffers.set(key,stage);
+        }
+       }
+       const association=typeof pickup.model==='number'?scriptPickupModels.byId.get(pickup.model):scriptPickupModels.byName.get(pickup.model.toLowerCase());
+       if(!association)continue;
+       const id=`script:${pickup.handle}`;
+       const generated=pickups.generate({id,command:'CREATE_PICKUP',section:'script',offset:0,modelId:association.id,
+        model:association.model,dictionary:association.dictionary,type:pickup.type,category:pickupCategory(association),
+        ammo:pickup.ammo,position:pickup.position,
+        ...(pickup.type===PICKUP_TYPE.assetRevenue?{revenueLimit:pickup.price,revenueRate:pickup.moneyPerDay}:{price:pickup.price}),text:pickup.text},Number.POSITIVE_INFINITY);
+       if(generated===false)mission.runtime.game.pickups.restoreCollected(pickup.handle);
+       else scriptPickupIds.set(pickup.handle,id);
+      }
+      scriptPickupRevision=revision;
+     }
+    }
+    input.finishScriptFrame();
+  }
   function animate(now: number) {
     if (!alive) return;
     frame = requestAnimationFrame(animate);
@@ -5467,7 +5655,9 @@ async function boot() {
     // PED_SNIPER_ZOOM_IN and ZOOM_OUT held: PgUp and PgDn, with the optional X and Z.
     render.zoomInput.held=input.down('PageUp')||input.down('KeyX')?1:input.down('PageDown')||input.down('KeyZ')?-1:0;
     // Scripts read the raw mouse delta even when the camera and weapon tasks use it first.
-    const scriptMouseMovement=input.takeScriptMouseMovement();
+    if(paused||navigation?.open||arsenal.open)padsAfterPause=true;
+    if(missionCanStep())input.sampleMissionMouse();
+    else input.finishScriptFrame();
     let aimCameraPrepared=false;
     exitJustDown=false;
     if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
@@ -6356,6 +6546,11 @@ async function boot() {
         }
         const action=render.nativeCharacter?.currentAction;
         if(!worldCar?.occupied&&!fleet?.occupiedPlane&&!fleet?.occupiedBoat&&!fleet?.occupiedBike)sound.tick(sim, render.nativeCharacter?.landingFootContacts, playerSurface,{surface:playerSurfaceFlags,move:action==='sprint'?'sprint':action==='run'?'run':'walk'});
+        if(gameFrameDue){
+          stepMissionFrame();
+          // A script can request a transfer partway through a catch-up frame.
+          if(savedTransfer||scriptAreaHold||terrainPause||interiorTransfer)clock.reset();
+        }
       });
       frameProfile.steps+=performance.now()-tSteps;
     }
@@ -6650,205 +6845,6 @@ async function boot() {
       });
      }
     }
-    const frameSounds=quietSounds;quietSounds=[];
-    for(const event of frameSounds)pedestrians?.hearSoundQuiet(event);
-    // CTheScripts::Process: the original script runs a frame at a time once the world has handed it over.
-    // CClock is one clock: the script reads the world's time of day and weekday, and what the script sets
-    // (SET_TIME_OF_DAY, RESTORE_CLOCK) is the world's.
-    if(paused||navigation?.open||arsenal.open)padsAfterPause=true;
-    // The script stops with the game: the pause menu, and the full map and the arsenal, which hold the simulation too.
-    // A script or restart already put the player at this destination. Hold SCM with physics until its terrain arrives.
-    // Drain each edge even while the script is suspended. Brake, jump and
-    // a held accelerator changing contexts must never become scene skips.
-    const skipPressed=input.consume('SceneSkip');
-    cutsceneSkipNow=false;
-    if(mission&&!paused&&!terrainPause&&!interiorTransfer&&!scriptAreaHold&&savedTransfer?.kind!=='script'&&savedTransfer?.kind!=='restart'&&!checkpointBuildings&&!navigation?.open&&!arsenal.open){
-      // CPad::Update: the script reads the pad the held keys make, through the driving mapping while the player drives
-      // with the controls on. JustOutOfFrontEnd holds for the first frame after the menu.
-      // FrontEndMenuManager.m_bShowSubtitles, the Display settings' Subtitles.
-      mission.runtime.game.showSubtitles=display.subtitles;
-      {const pads=mission.runtime.game.pads;pads.invertMouseY=lookInverted();pads.mouseMoved={x:padsAfterPause?0:Math.fround(scriptMouseMovement.x),y:padsAfterPause?0:Math.fround(scriptMouseMovement.y*(pads.invertMouseY?-1:1))};const driving=mission.playerControl!==false&&!!(worldCar?.occupied||fleet?.occupiedPlane||fleet?.occupiedBoat||fleet?.occupiedBike);
-       const cycling=driving&&fleet?.occupiedBike&&!fleet.occupiedBike.motorbike;
-       padStateFromActions(heldPadActions(code=>input.down(code),!!cycling),driving?'driving':render.firstPerson?'firstPerson':'thirdPerson',false,pads.pads[0]);
-       // The touch stick is the pad's analog left stick (the script's menus and its stick checks read it), where no key
-       // already pushes it: up is −128, as CPad's is.
-       {const stick=input.stick,pad=pads.pads[0];if(stick&&Math.hypot(stick.x,stick.y)>.12){
-        if(!pad.leftStickX)pad.leftStickX=Math.max(-128,Math.min(127,Math.round(stick.x*128)));
-        if(!pad.leftStickY)pad.leftStickY=Math.max(-128,Math.min(127,Math.round(-stick.y*128)));}}
-       if(cycling&&input.bicycleLean&&!pads.pads[0].leftStickY)pads.pads[0].leftStickY=Math.min(127,Math.round(-input.bicycleLean*128));
-       // The touch controls' script-menu buttons press the pad's d-pad, cross (accept) and triangle (back).
-       if(input.down('MenuUp'))pads.pads[0].dpadUp=255;if(input.down('MenuDown'))pads.pads[0].dpadDown=255;
-       if(input.down('MenuLeft'))pads.pads[0].dpadLeft=255;if(input.down('MenuRight'))pads.pads[0].dpadRight=255;
-       if(input.down('MenuSelect'))pads.pads[0].cross=255;if(input.down('MenuBack'))pads.pads[0].triangle=255;
-       pads.justOutOfFrontEnd=padsAfterPause;padsAfterPause=false;}
-      // CPed's footsteps for the player: the CEventSoundQuiet his last frame's move made, which the script reads before
-      // CWorld::Process flushes the global group (GUNS1's noise bar). Walking and standing make none.
-      {const level=sim.player.grounded?playerFootstepSoundLevel(sim.footMove==='sprint'?'sprint':sim.footMove==='run'?'run':sim.player.moveBlend>0?'walk':'still',sim.player.moveBlend):0,p=sim.player.position;
-       if(level>0){
-        const event={source:'player',level,position:{x:p.x,y:-p.z,z:p.y+1}};
-        frameSounds.push(event);pedestrians?.hearSoundQuiet(event);
-       }
-       mission.soundEvents=frameSounds;}
-      // The script's FORCE_WEATHER, FORCE_WEATHER_NOW and RELEASE_WEATHER reach the one CWeather, as the cheats' do.
-      mission.runtime.game.weatherHost??={forceWeather:w=>weather.forceWeather(w),forceWeatherNow:w=>weather.forceWeatherNow(w),releaseWeather:()=>weather.releaseWeather()};
-      const clock=mission.runtime.game.clock;if(clock.follow(sim.timeMinutes,sim.weekDay))mission.runtime.game.stats.increment(STAT_DAYS_PASSED_IN_GAME,1);
-      const set=[clock.hours,clock.minutes,clock.seconds,clock.currentDay];
-      cutsceneSkipNow=skipPressed&&!iosCutsceneSkipBlocked(mission.runtime.headName);
-      // iOS CGame::Process: cprace and heist4 force the car density while the player is on a mission.
-      {const forced=iosCarDensity.update(mission.runtime.playerOnAMission(),mission.runtime.headName);if(forced!==undefined)mission.runtime.game.carDensityMultiplier=forced;}
-      // iOS CPad::Update: barb pins the car camera zoom (GET_PLAYER_IN_CAR_CAMERA_MODE reads it back).
-      {const zoom=iosForcedCarZoom(mission.runtime.headName);if(zoom!==undefined)mission.runtime.game.camera.carZoom=zoom;}
-      // iOS CPad::Update: the Mountain Bike left near the Chiliad summit once mtbiker no longer heads the list.
-      if(iosMtbikerBike.update(mission.runtime.headName)&&fleet){const b=IOS_MTBIKER_BIKE;void fleet.spawnScriptVehicle(b.model,{x:b.position.x,y:b.position.z,z:-b.position.y},b.heading).catch(()=>undefined);}
-      // CTheScripts::Process reads CTimer's game clock: WAITs, TIMERA/B and the onscreen timers stop while the world is
-      // held (a streaming hold included) and run slower under the stunt jump's or a cheat's time scale.
-      if(scriptClockMission!==mission){scriptClockMission=mission;scriptGameTimeExact=gameTimeExact;}
-      const scriptStepMs=gameTimeExact-scriptGameTimeExact;scriptGameTimeExact=gameTimeExact;
-      // CCutsceneMgr::Update before CTheScripts::Process: the cast, the text and the camera move on (the camera's clock
-      // in 50ths of a second), the track the load preloaded starts with the cast, and the skip button ends a cutscene
-      // on its spline.
-      if(cutscenes&&cutscenes.state==='loaded'&&cutsceneSceneReady()){
-       const g=mission.runtime.game,wasRunning=cutscenes.running,m=mission;
-       cutscenes.update(scriptStepMs/1000,scriptStepMs/20,(key,ms)=>{if(g.showSubtitles)g.messages.addMessageJump(key,ms,1,true,gameTimeExact);},ms=>m.fadeCamera(ms,0,gameTimeExact));
-       if(!wasRunning&&cutscenes.running&&cutscenes.track>=0)g.cutsceneTrack.play();
-       // START_CUTSCENE already offers Skip before the first camera
-       // update. A press in that interval belongs to this scene.
-       if(cutscenes.running&&cutsceneSkipNow)cutscenes.skip();
-      }
-      // CEventVehicleDied affects living occupants before the scripts read their health.
-      for(const rider of scriptRiders){
-        if(respondToVehicleDeath(rider))rider.seatedDeathAt=gameTimeMs;
-        if(rider.deathExit)stepScriptRiderDeath(rider,rider.deathExit);
-      }
-      if(!scriptAreaHold&&!savedTransfer&&!savedTransferInstalling){
-        importedScene?.updateInteriorGroups(mission.runtime.game.currentArea,render.camera.position,sim.player.position,!!(worldCar?.occupied||fleet?.occupied));
-        const door=entryExits?.enteredBy;
-        const burglaryHouse=!!(door&&door.flags&ENEX.BURGLARY_ACCESS&&(door.link??door).area===mission.runtime.game.currentArea);
-        mission.updateInteriorFurnishings(importedScene?.activeInteriorRooms(),burglaryHouse);
-      }
-      mission.step(gameTimeExact,scriptStepMs);
-      streamMissionCollision(mission);
-      playerTasks.releaseFinishedAnimation(render.nativeCharacter);
-      const watchOpening=!startupStatsBound||openingHoldAt!==undefined||checkpoint&&!introSkipped;
-      const openingActive=watchOpening&&mission.runtime.active.some(slot=>slot.thread.base>0&&slot.thread.name==='INTRO');
-      const startupScriptsEnded=!startupStatsBound&&!mission.stopped&&mission.runtime.headName===undefined;
-      if(!startupStatsBound&&(mission.stopped||openingActive||startupScriptsEnded)){
-        restoreSavedMapVisibility();
-        if(checkpoint?.location.shopping)restoreShoppingCheckpoint(mission.runtime.game,checkpoint.location.shopping);
-        progression.bindBodyStats(mission.runtime.game.stats);progression.bindDrivingStats(mission.runtime.game.stats);progression.bindCyclingStats(mission.runtime.game.stats);progression.bindBikeStats(mission.runtime.game.stats);progression.bindCityUnlocked(mission.runtime.game.stats);startupStatsBound=true;rebuildPlayerIfNeeded();
-        progression.bindMissionRewards(mission.runtime);
-        progression.bindHistoryStats(mission.runtime.game.stats);
-        restorePropertyProgress(mission);
-        if(progression.bindScriptAssetRevenue(mission.runtime)){
-          pickups.useScriptRevenueOnly();
-          for(const p of mission.runtime.game.pickups.protectionPickups()){
-            pickups.patchGenerated(`script:${p.handle}`,{revenueLimit:p.price,revenueRate:p.moneyPerDay});
-          }
-        }
-        progression.bindFlightSchool(mission.runtime,flightSchoolLayout);
-        if(openingActive&&!mission.stopped)navigation?.setScriptBlips([]);
-        if(startupScriptsEnded){
-          storyStartupMessage='The story stopped before the opening. Free roam is available.';
-          if(!loadingCheckpoint())hud.message(storyStartupMessage,10000);
-        }
-      }
-      // CPlayerInfo::Process reads the stat after scripts run and the saved training stats have been bound.
-      const game=mission.runtime.game;
-      game.playerInfo.updateMaxHealth(game.stats.get(STAT_MAX_HEALTH));
-      // A failed mission can return control while MAIN and the rest of the world keep running.
-      if(!mission.stopped&&mission.interruptedMission&&scriptStopReported!==mission.interruptedMission){
-        scriptStopReported=mission.interruptedMission;
-        console.warn('Mission interrupted',mission.interruptedMission);
-        hud.message('Mission interrupted by a script error. You can keep exploring.',10000);
-      }
-      if(mission.stopped&&scriptStopReported!==mission.stopped){scriptStopReported=mission.stopped;console.error('The mission script stopped',mission.stopped);
-        hud.message(`The story script stopped (${mission.stopped.command}${mission.stopped.offset>=0?` at ${mission.stopped.offset}`:''}); free roam continues. Reloading the page starts it again.`,10000);}
-      // Loading a game the player saved does not play the new game's opening again: once INITIAL has set the world up
-      // and MAIN launches INTRO, the story mission is ended. The checkpoint owns placement and the fade.
-      // The opening black is INTRO's from its first frame; a script that stops first, or never gets to INTRO, fades in.
-      if(openingHoldAt!==undefined&&(openingActive||startupScriptsEnded||mission.stopped||performance.now()-openingHoldAt>45000)){
-        if(!openingActive)cameraFade.fade(1000,1,gameTimeMs);
-        openingHoldAt=undefined;
-      }
-      if(!introSkipped&&checkpoint&&openingActive){
-        introSkipped=true;const runtime=mission.runtime;
-        for(const slot of [...runtime.active])if(slot.thread.base>0)runtime.terminateAllWithName(slot.thread.name);
-        runtime.game.alreadyRunningAMissionScript=false;runtime.game.displayAreaName=true;
-        // The mission's own end clears the global DECLARE_MISSION_FLAG names; ended from here, it is cleared by hand, as
-        // a saved game holds it clear: left set, every trigger that asks whether CJ is on a mission (the story's
-        // markers, the gyms, the shops, the camera's group photo) heard yes for the rest of the session.
-        if(runtime.game.onAMissionFlag)new DataView(runtime.scriptSpace.buffer,runtime.scriptSpace.byteOffset,runtime.scriptSpace.byteLength).setUint32(runtime.game.onAMissionFlag,0,true);
-        if(checkpoint.location.intro){
-          try{
-            const saved=checkpoint.location.intro;
-            restoreIntroCheckpoint(runtime,saved,gameTimeMs);
-            if(gangWars&&saved.territory){
-              gangWars.updateTerritoryUnderControlPercentage();
-              if(saved.territory.nextAttackMs!==undefined)gangWars.timeTillNextAttack=saved.territory.nextAttackMs;
-            }
-          }
-          catch(error){
-            console.error('Could not restore the story checkpoint',error);
-            storyStartupMessage='Your save location loaded, but the story checkpoint could not be restored.';
-          }
-        }
-      }
-      if(clock.hours!==set[0]||clock.minutes!==set[1]||clock.seconds!==set[2]||clock.currentDay!==set[3]){sim.timeMinutes=clock.hours*60+clock.minutes+clock.seconds/60;sim.weekDay=clock.currentDay;}
-      // CCarCtrl::GenerateRandomCars reaches the train manager once per gameplay frame, after scripts and world processing.
-      if(fleet&&render.lighting.area===0&&!cutscenes?.running&&!mission.runtime.game.cutscene.running&&!gangWars?.dontCreateCivilians()){
-       const camera=render.camera.position;
-       fleet.stepAmbientTrains(frameStartGameTimeMs,gameTimeMs,nativePlayerOrRidePosition(),[camera.x,-camera.z,camera.y],weather.region,
-        mission.runtime.game.disableRandomTrains,cityUnlocked(),p=>cullZones.tunnelAttributesAt(p));
-      }
-    }
-    // Publish script pickup edits before the next world step can collect them. A script can replace a handle
-    // without changing the count. The IDE supplies the model and texture dictionary for each new handle.
-    if(mission&&scriptPickupModels){
-     if(!scriptSaveDiscs&&mission.runtime.active.some(({thread})=>thread.name==='PSAVE1')){
-      scriptSaveDiscs=true;pickups.useScriptSavesOnly();
-     }
-     const revision=mission.scriptPickupRevision();
-     if(revision!==scriptPickupRevision){
-      if(scriptPickupRevision===undefined){
-       // Saved location IDs are stable across script restarts. Rebuild the matching stat
-       // counters once, before the next collection or MAIN's completion check.
-       const {stats}=mission.runtime.game,counts=pickups.counts(),{totals}=pickups;
-       for(const [kind,collected,total] of [
-        ['snapshot',PICKUP_STAT.snapshotsTaken,PICKUP_STAT.totalSnapshots],
-        ['horseshoe',PICKUP_STAT.horseshoesCollected,PICKUP_STAT.totalHorseshoes],
-        ['oyster',PICKUP_STAT.oystersCollected,PICKUP_STAT.totalOysters],
-       ] as const){
-        if(!totals[kind])continue;
-        stats.set(collected,counts[kind]);stats.set(total,totals[kind]);
-       }
-       if(totals.horseshoe)stats.set(PICKUP_STAT.luck,1000*counts.horseshoe/totals.horseshoe);
-      }
-      const wanted=mission.scriptPickups(),live=new Set(wanted.map(p=>p.handle));
-      for(const [handle,id] of scriptPickupIds)if(!live.has(handle)){pickups.removeGenerated(id);scriptPickupIds.delete(handle);}
-      for(const pickup of wanted){
-       if(scriptPickupIds.has(pickup.handle))continue;
-       if(pickup.type===PICKUP_TYPE.propertyForSale){
-        const key=propertyKey(pickup.position[0],pickup.position[1]);
-        const offer=propertyAccess.find(property=>property.key===key)?.offer;
-        if(offer&&!progression.propertyOffers.has(key)&&!progression.ownedProperties.has(key)){
-         const space=mission.runtime.scriptSpace;
-         const stage=offer.progressGlobal===undefined?0:new DataView(space.buffer,space.byteOffset,space.byteLength).getInt32(offer.progressGlobal,true);
-         progression.propertyOffers.set(key,stage);
-        }
-       }
-       const association=typeof pickup.model==='number'?scriptPickupModels.byId.get(pickup.model):scriptPickupModels.byName.get(pickup.model.toLowerCase());
-       if(!association)continue;
-       const id=`script:${pickup.handle}`;
-       const generated=pickups.generate({id,command:'CREATE_PICKUP',section:'script',offset:0,modelId:association.id,
-        model:association.model,dictionary:association.dictionary,type:pickup.type,category:pickupCategory(association),
-        ammo:pickup.ammo,position:pickup.position,
-        ...(pickup.type===PICKUP_TYPE.assetRevenue?{revenueLimit:pickup.price,revenueRate:pickup.moneyPerDay}:{price:pickup.price}),text:pickup.text},Number.POSITIVE_INFINITY);
-       if(generated===false)mission.runtime.game.pickups.restoreCollected(pickup.handle);
-       else scriptPickupIds.set(pickup.handle,id);
-      }
-      scriptPickupRevision=revision;
-     }
-    }
     if(checkpoint?.startedAt!==undefined&&!paused&&checkpoint.terrain!==undefined&&(startupStatsBound||checkpoint.scriptsUnavailable)){
       checkpoint.startedAt=undefined;
       if(checkpoint.terrain&&mission)mission.runtime.game.currentArea=checkpoint.location.area??0;
@@ -6985,12 +6981,11 @@ async function boot() {
     if(navigation?.open&&!mapAllowed())navigation.toggle(false);
     hud.displayHud(hudGame?.displayHud??true);
     {const camera=mission?.runtime.game.camera;render.scriptNearClip=camera?.useNearClipScript?camera.nearClipScript:undefined;}
-    // CMessages::Process once a game frame, and CMessages::Display handing the front of each queue to the HUD: the
+    // CMessages::Display hands the front of each queue to the HUD: the
     // brief to the subtitle line, STYLE_MIDDLE and STYLE_WHITE_MIDDLE to their big messages, and CHud's help message.
     // The other styles go through CHud's own clocks (nativeHudBigMessages).
     {const game=mission?.runtime.game;
      if(game&&!paused){
-      game.messages.process(gameTimeMs);
       const text=scriptMessageText;
       const brief=game.messages.briefs[0],briefKey=brief?`${brief.key}|${brief.createdAt}`:'';
       if(briefKey!==shownScript.brief){if(brief)hud.message(text(brief),brief.visibleTime);else if(shownScript.brief)hud.message('',0);shownScript.brief=briefKey;}
@@ -7026,10 +7021,7 @@ async function boot() {
         const owner=mission;if(owner)sound.missionAudioAt(slot,{physical:missionPhysical(owner,at.kind,at.handle)});
       };
       {const menus=game.menus,draws:import('./ui/nativeHudMenus').MenuDraw[]=[];
-       // AE_FRONTEND_SELECT, _BACK and _HIGHLIGHT.
-       menus.onSound??=which=>{sound.frontend(which==='select'?1:which==='back'?2:3);};
        const covered=!!game.messages.big[0][0];
-       menus.process(game.pads.pads[0],false,covered);
        if(menus.numInUse&&!covered){
         const paintColour=(index:number)=>fleet?.paintColour(index)??[0,0,0] as const;
         const menuText=(key:string,first:number,second:number)=>gxtHudText(insertNumbers(gxtText(key,key),first,second));

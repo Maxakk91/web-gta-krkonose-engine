@@ -58,6 +58,7 @@ test('a canceled touch does not release a separate aim or keyboard input',()=>{
   expect(input.down('ShiftLeft')).toBe(true);
   target.dispatchEvent(Object.assign(new Event('pointercancel'),{pointerType:'mouse'}));
   expect(input.down('MouseAim')).toBe(false);
+  expect(input.scriptDown('MouseAim')).toBe(false);
   expect(input.down('KeyW')).toBe(true);
   target.dispatchEvent(new Event('blur'));
   expect(input.down('KeyW')).toBe(false);
@@ -82,5 +83,46 @@ test('a queued canvas click and vehicle entry retain the order of the latest tap
   expect(input.consume('KeyF')).toBe(true);
   expect(input.consume('MouseClick')).toBe(true);
   expect(input.consume('MouseClick')).toBe(false);
+ }finally{input.dispose();}
+});
+
+test('a quick tap is read once whether the redraw runs zero or two mission frames',()=>{
+ const {input}=setup(false);
+ try{
+  input.hold('MenuSelect','scriptMenu');
+  input.releaseAfterFrame('MenuSelect','scriptMenu');
+  input.frameStart();
+  expect(input.scriptDown('MenuSelect')).toBe(true);
+  input.finishScriptFrame();
+  expect(input.down('MenuSelect')).toBe(true);
+  expect(input.scriptDown('MenuSelect')).toBe(false);
+
+  input.hold('KeyW');
+  input.releaseAfterFrame('KeyW');
+  input.frameStart();input.frameStart();
+  expect(input.down('KeyW')).toBe(false);
+  expect(input.scriptDown('KeyW')).toBe(true);
+  input.finishScriptFrame();
+  expect(input.scriptDown('KeyW')).toBe(false);
+  input.hold('KeyW');
+  input.finishScriptFrame();
+  expect(input.scriptDown('KeyW')).toBe(true);
+  input.cancel('KeyW');
+  expect(input.scriptDown('KeyW')).toBe(false);
+ }finally{input.dispose();}
+});
+
+test('multiple redraws contribute motion to one mission frame and pausing discards it',()=>{
+ const {input,move}=setup();
+ try{
+  move(4,-3);input.sampleMissionMouse();
+  input.lookX=input.lookY=0;
+  move(2,5);input.sampleMissionMouse();
+  expect(input.scriptMouseMovement).toEqual({x:6,y:2});
+  input.finishScriptFrame();
+  expect(input.scriptMouseMovement).toEqual({x:0,y:0});
+  move(3,4);input.sampleMissionMouse();
+  input.dropPresses();
+  expect(input.scriptMouseMovement).toEqual({x:0,y:0});
  }finally{input.dispose();}
 });
