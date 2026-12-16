@@ -53,9 +53,15 @@ This establishes a setup problem before either test reaches its subject. Providi
 | B07 | [Impound](../../../tests/browser/impound.spec.ts#L15) | Entry state remained null instead of seated for 60 seconds. Retry passed. Inspect the approach and cancellation reason. |
 | B08 | [Gym](../../../tests/browser/interior-shops.spec.ts#L130) | No ambient interior walker was observed in 30 seconds. Retry passed. Log interior population readiness separately from the bench interaction. |
 
-### B09 · Two dealer fixtures call an obsolete signature
+### B09 · Street character lifetime
 
-[The two tests](../../../tests/browser/ped-brains.spec.ts#L20) at lines 20 and 50 pass a path node and center. [The current helper](../../../src/simulation/WorldPedestrians.ts#L3034) destructures a third argument with the chosen model and its built assets. All four attempts threw while destructuring. [The normal host](../../../src/simulation/WorldPedestrians.ts#L2101) supplies that argument. Fix fixture setup and use an eligible population band before judging either the idle or conversation behavior.
+The original [two tests](../../../tests/browser/ped-brains.spec.ts) failed before the script started. Both omitted the loaded model expected by [spawnDealer](../../../src/simulation/WorldPedestrians.ts#L3054). At `92f94a17` the [shared setup](../../../tests/browser/streetDealer.ts) uses a resident model and an eligible pedestrian path node. It also replaces an artificial circle of points in the [regional model test](../../../tests/browser/dealer-population.spec.ts). That test once found no actor on the circle. The output does not establish which placement check rejected the points.
+
+A new test starts the real DEALER thread, then removes its character through the population manager. In the first run the script ended and the existence query returned false, but after six seconds the script pool still retained the character object. The script's own cleanup at 3913 clears its conversation and releases its buyer. It does not release the character in local 0.
+
+The [mission adapter](../../../src/simulation/ScmMission.ts) now registers the reference for the same 1.5 second cleanup sweep as other street characters. The area query GET_RANDOM_CHAR_IN_AREA_OFFSET_NO_SAVE follows the same path. Neither query transfers ownership to the mission. At mission end [the pool](../../../src/simulation/ScmPedPool.ts) also drops failed spawns and missing actors without handing their bodies back to the world a second time. The [pool tests](../../../tests/scm-ped-pool.test.ts) cover a missing driver and a still-loading character.
+
+Chrome passed all four checks together, including both releases, idle behavior, the reply prompt and the regional model selection. The test follows the created character's handle through the conversation. An earlier attempt with the first conversation in the table stayed inactive. The two [script attractor tests](../../../tests/browser/script-attractor-query.spec.ts) passed separately. These checks account for script references, not total browser heap size. They do not establish that a street character stayed active too long on the [opening ride](bank-drive.md#health-on-the-final-approach).
 
 ### B10 · Other retry-only failures
 

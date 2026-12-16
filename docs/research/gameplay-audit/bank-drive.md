@@ -75,3 +75,23 @@ The first retry ended when the test session was interrupted during the closing s
 The 2,374 chase observations reported no subsystem faults, abandoned threads or skipped commands. The final handoff also reported none. The low health on arrival is still a concern. The run exercised the inputs and mission triggers with advance knowledge of the route, so it cannot establish how often new players will finish.
 
 Of 89 bicycle checks in Chrome, 88 passed together. During a terrain timeout the diagonal kerb case stopped responding. It passed in a fresh browser and climbed 17.7 cm with the rider still mounted. WebKit passed all five bank and bowl cases in one run. Both engines cleared the two recorded rim positions at steps 74 and 260.
+
+## Health on the final approach
+
+The [14 health losses](ride-health.tsv) in the completed touch run above account for the full change from 100 to 13.672. The last nine occurred between 298.600 and 301.600 seconds, costing 59.4 health. The car following the bike was 2.82–4.33 m away at those nine observations. Each observation showed a mounted player and no contact with the car. The samples came up to 133 ms after a loss, so they cannot rule out contact between samples.
+
+| Recording | Losses with INTRO1 first | Losses with DEALER first | Final health | Progress |
+| --- | ---: | ---: | ---: | --- |
+| lip-handoff | 4 | 10 | 13.672 | Reached Ryder |
+| [city-clock](population-clock.md) | 18 | 0 | 8.524 | Reached Ryder |
+| [pulse-full](arrival.md) | 18 | 0 | 8.524 | Stopped at the midpoint before the arrival fix |
+
+[StartNewScript](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Scripts/TheScripts.cpp#L1034-L1044) [inserts the new thread first](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Scripts/RunningScript.cpp#L181-L187). The [PC health calculation](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/PedDamageResponseCalculator.cpp#L118-L120) and the [mobile calculation at 0x10028a1b8](../../../tests/intro1-player-damage.test.ts) check that first thread. Its name alone says nothing about the cause of the loss.
+
+The observed losses were 5.082 with INTRO1 first and 6.6 with DEALER first. Applying 5.082 to all 14 events would leave 28.852 health. This arithmetic holds event count fixed. These runs used different builds and do not isolate one gameplay change. The low health with INTRO1 first throughout the losses in city-clock shows that the script order alone cannot explain the difficulty. The [street reference fix](browser.md#b09--street-character-lifetime) changes cleanup after a character disappears. It leaves the health calculation intact.
+
+To summarize another recording made with `--health`, pass its trace to the [offline reader](../../../scripts/research/ride-health.mjs). The event time comes from the health callback. The bike and escort fields come from the following sample.
+
+```sh
+node scripts/research/ride-health.mjs artifacts/gameplay-audit/touch-lip-replay/trace.jsonl
+```

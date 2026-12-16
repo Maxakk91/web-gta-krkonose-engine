@@ -8,6 +8,8 @@ The [title tests](../../../tests/browser/title-start.spec.ts) cover a dropped re
 
 [Pedalling out of the skatepark](bank-drive.md) covers two ways the bicycle lost drive while its tyres were touching the bank. The city tests replay both stalls, including a position that needs a short reverse before the rider can pedal out.
 
+[Health on the final approach](bank-drive.md#health-on-the-final-approach) accounts for all 14 losses in the ride to Ryder. [Street character cleanup](browser.md#b09--street-character-lifetime) covers a separate leak when a pedestrian disappears.
+
 [BMX landings](bicycle-roll.md#separating-a-new-impact-from-the-existing-turn) covers a steep impact that the steering calculation magnified. Four replays now turn about 70° and still land below the rim.
 
 [Opening dialogue and mission timing](mission-speech.md) traces three voices playing over one subtitle, eight early completions on a keyboard ride and a browser decode check of 843 clips.
@@ -78,7 +80,7 @@ The production build passed. The latest Vitest run reported 20,141 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `f4ed03ad` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,658 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,303 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `92f94a17` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,659 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,303 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
