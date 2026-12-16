@@ -719,6 +719,109 @@
         "Resumed after 19200 24 47"
       ],
       "escortContactSamples": 0
+    },
+    "route-patched": {
+      "rows": 2539,
+      "scenes": {
+        "INTRO1A": [
+          111766,
+          111766
+        ],
+        "INTRO1B": [
+          122366,
+          122366
+        ]
+      },
+      "control": {
+        "7319": 144683,
+        "11567": 218333
+      },
+      "final": {
+        "ms": 384933,
+        "stage": 1,
+        "passes": 1,
+        "health": 47.66199493408203
+      },
+      "issues": {
+        "abandoned": 0,
+        "skipped": 0,
+        "faults": 0
+      },
+      "house": {
+        "time": 431200,
+        "stage": 1,
+        "passes": 1,
+        "health": 47.66199493408203,
+        "mission": "INTRO2"
+      },
+      "exits": [
+        229733,
+        307083
+      ],
+      "riderHoldMs": [
+        278333
+      ],
+      "friendlySamples": 1531,
+      "exitContacts": [
+        {
+          "ms": 229733,
+          "contacts": [
+            "build4plaz_lan2",
+            "gm_build4_lan2"
+          ]
+        },
+        {
+          "ms": 307083,
+          "contacts": [
+            "lae2_roads17",
+            "trafficlight1",
+            "lae2_roads88"
+          ]
+        }
+      ],
+      "waiting": [],
+      "escortContactSamples": 16
+    },
+    "route-sweep": {
+      "rows": 2299,
+      "scenes": {
+        "INTRO1A": [
+          117533,
+          117533
+        ],
+        "INTRO1B": [
+          128266,
+          128266
+        ]
+      },
+      "control": {
+        "7319": 150366,
+        "11567": 215783
+      },
+      "final": {
+        "ms": 363666,
+        "stage": 1,
+        "passes": 1,
+        "health": 10.569988250732422
+      },
+      "issues": {
+        "abandoned": 0,
+        "skipped": 0,
+        "faults": 0
+      },
+      "house": {
+        "time": 410666,
+        "stage": 1,
+        "passes": 1,
+        "health": 10.569988250732422,
+        "mission": "INTRO2"
+      },
+      "exits": [],
+      "riderHoldMs": [],
+      "friendlySamples": 1279,
+      "exitContacts": [],
+      "waiting": [],
+      "escortContactSamples": 0
     }
   },
   "boarding": {
@@ -875,5 +978,151 @@
         }
       }
     ]
+  },
+  "returnJunction": {
+    "interval": "During INTRO1 return with local IP 11567. First sample with Ryder at x >= 2040 and browser z >= 1608 until x >= 2080. Speeds are sample minima.",
+    "rides": {
+      "chase-watch": {
+        "start": 657016,
+        "end": 670850,
+        "t": 13834,
+        "minEast": -5.37,
+        "minSpeed": 0.11
+      },
+      "coast-final": {
+        "start": 291783,
+        "end": 294416,
+        "t": 2633,
+        "minEast": 4.41,
+        "minSpeed": 10.9
+      },
+      "route-patched": {
+        "start": 281866,
+        "end": 284366,
+        "t": 2500,
+        "minEast": 4.99,
+        "minSpeed": 13.91
+      },
+      "route-sweep": {
+        "start": 277016,
+        "end": 279683,
+        "t": 2667,
+        "minEast": 5.41,
+        "minSpeed": 12.33
+      }
+    },
+    "fixture": {
+      "brakingOnly": [
+        {
+          "braked": true,
+          "minEast": -0.7657195329666138,
+          "peak": 5.574349403381348,
+          "dx": 19.4591064453125,
+          "dz": 6.6611328125
+        },
+        {
+          "braked": true,
+          "minEast": -0.7657195329666138,
+          "peak": 5.574349403381348,
+          "dx": 19.4591064453125,
+          "dz": 6.6611328125
+        },
+        {
+          "braked": true,
+          "minEast": -0.7657195329666138,
+          "peak": 5.574349403381348,
+          "dx": 19.4591064453125,
+          "dz": 6.6611328125
+        }
+      ],
+      "withTravel": [
+        {
+          "braked": true,
+          "minEast": 5.329154968261719,
+          "peak": 2.210331916809082,
+          "dx": 47.1199951171875,
+          "dz": 8.199462890625
+        },
+        {
+          "braked": true,
+          "minEast": 5.329154968261719,
+          "peak": 2.210331916809082,
+          "dx": 47.1199951171875,
+          "dz": 8.199462890625
+        },
+        {
+          "braked": true,
+          "minEast": 5.329154968261719,
+          "peak": 2.201277017593384,
+          "dx": 49.0074462890625,
+          "dz": 8.3468017578125
+        },
+        {
+          "braked": true,
+          "minEast": 5.329154968261719,
+          "peak": 2.210331678390503,
+          "dx": 47.1195068359375,
+          "dz": 8.1995849609375
+        },
+        {
+          "braked": true,
+          "minEast": 5.329154968261719,
+          "peak": 2.2012686729431152,
+          "dx": 48.9888916015625,
+          "dz": 8.3443603515625
+        }
+      ]
+    },
+    "parked": {
+      "measuredSteps": 60,
+      "before": [
+        {
+          "modelId": 481,
+          "idle": {
+            "reads": 960,
+            "casts": 121,
+            "sleeping": true
+          },
+          "awake": true,
+          "reads": 16,
+          "colliders": 16
+        },
+        {
+          "modelId": 462,
+          "idle": {
+            "reads": 840,
+            "casts": 1,
+            "sleeping": true
+          },
+          "awake": true,
+          "reads": 14,
+          "colliders": 14
+        }
+      ],
+      "after": [
+        {
+          "modelId": 481,
+          "idle": {
+            "reads": 0,
+            "casts": 0,
+            "sleeping": true
+          },
+          "awake": true,
+          "reads": 16,
+          "colliders": 16
+        },
+        {
+          "modelId": 462,
+          "idle": {
+            "reads": 0,
+            "casts": 0,
+            "sleeping": true
+          },
+          "awake": true,
+          "reads": 14,
+          "colliders": 14
+        }
+      ]
+    }
   }
 }

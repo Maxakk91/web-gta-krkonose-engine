@@ -55,7 +55,32 @@ Each ride used Chrome touch emulation at 667 × 375, 130% controls and the origi
 
 The last two runs recorded no skipped commands, abandoned threads or script faults. They check the handoff to Ryder, ending before that mission's objectives. Their results include the final escort and wheel changes. The separate late-loading mount test covers the later reach check. One of the live rides already had its game code loaded before the keyboard change.
 
-The test driver used the friendly marker to stop above 90 m separation and continued below 48 m. These thresholds are for the probe alone. On the uninterrupted ride the companion lost speed and turned around near the final junction. A 19 s wait is still disruptive. Compare more traffic patterns and routes before changing the path selection. A single contact sample can miss a shorter collision. The number of contacts, health totals and crash locations vary with traffic and steering.
+The test driver used the friendly marker to stop above 90 m separation and continued below 48 m. These thresholds are for the probe alone. On the uninterrupted ride the companion lost speed and turned around near the final junction. The [junction investigation](#why-ryder-turned-back-at-the-junction) below covers the 19 s wait. A single contact sample can miss a shorter collision. The number of contacts, health totals and crash locations vary with traffic and steering.
+
+## Why Ryder turned back at the junction
+
+The 19.2 s wait on **chase-watch** began before Ryder reached the turn. He was already behind. He then spent 13.83 s crossing a short stretch where another ride took 2.63 s. The active destination was still the house. As the next link became active, he braked into the turn and struck a pavement edge about 16 cm high. His heading went past east, then north, and his speed fell to 0.11 m/s. There was no script freeze at that point.
+
+On level ground, steering into a similar turn at 8, 12, 15 and 18 m/s worked in both directions. The [street test](../../../tests/browser/bicycle-restart.spec.ts) starts at the recorded pose and velocity from 657.016 s, creates a fresh route to the same destination and lets the simulation drive for 3.9 s. The original bike moved 19.46 m east and briefly travelled west. Changing the path or the mission's distance rules proved unnecessary.
+
+[WorldBike](../../../src/simulation/WorldBike.ts) now checks forward steps when coasting and braking. At the junction the horizontal ray passed between separate surfaces. The vertical sample previously reached 6 cm beyond the tyre, so a bike could collide with the higher surface before the next tick. Three runs with only the braking change still reversed direction. The sample now allows one step of forward travel, capped at one tyre radius. Five repeats with that extra reach covered 47.12 to 49.01 m east without reversing. The original wall, grade and height limits remain in place.
+
+The [data](bicycle-slip.json) include each fixture result and four live crossings. The interval starts at the first return sample with Ryder at browser X ≥ 2040 and Z ≥ 1608, and ends at X ≥ 2080. Sampling is approximately every 100 ms.
+
+| Run | Crossing | Lowest speed | Player waited to regroup | Player falls |
+| --- | ---: | ---: | ---: | ---: |
+| chase-watch, before | 13.83 s | 0.11 m/s | 19.20 s | 1 |
+| coast-final, before | 2.63 s | 10.90 m/s | 3.93 s | 0 |
+| route-patched, braking change | 2.50 s | 13.91 m/s | 0 s | 2 |
+| route-sweep, both changes | 2.67 s | 12.33 m/s | 0 s | 0 |
+
+The two new runs used touch input from New Game through the alley, both legs of the chase and the house. Both deliberately skipped cinematics. On **route-patched** the player fell near the plaza and at a traffic light, remounted twice and reached INTRO2 with 47.66 health. Ryder got far enough ahead for the script to hold him temporarily. The driver never had to stop for him. There were 16 samples of contact with the escort. On **route-sweep** the player stayed mounted, with no sampled escort contact. The first pass appeared at 363.67 s and INTRO2 started at 410.67 s. Health fell to 23.77 on the outward leg and 10.57 on the way home. Check survivability across more runs. Traffic and separation differed, and the faster baseline crossing shows why two full runs alone cannot isolate this fix.
+
+## Parked bikes and vehicle contacts
+
+The [parked bike test](../../../tests/browser/bike-kerb.spec.ts) counts calls into the physics engine over 60 steps. With the live prop lookup enabled, a sleeping BMX made 960 contact queries and 120 wheel animation probes. A scooter made 840 contact queries. The initial measurement also included one ground check per vehicle as the bike settled. After settling, both now make zero animation probes and zero prop scans while asleep. An impulse applied between the control and physics steps re-enabled all 16 BMX and 14 scooter collider checks immediately. The independent terrain streaming check still runs.
+
+Cars, bikes and the fallback prop handler now [share a collision pair traversal](../../../src/simulation/vehiclePropContacts.ts). It reads the collider count once per scan, retains each collider's own contact and clears old pairs when a vehicle is disabled. [Unit tests](../../../tests/vehicle-prop-contacts.test.ts) cover this behavior. These are query counts. The effect on frame rate on a physical phone remains unmeasured.
 
 ## Finding a companion on a phone
 
@@ -75,7 +100,7 @@ Run the reference commands with Unicorn installed and BINARY pointing at the pin
 python3 scripts/research/bike-brake-reference.py "$BINARY" --slip | cmp - tests/fixtures/bike-slip.json
 python3 scripts/research/bike-brake-reference.py "$BINARY" | cmp - tests/fixtures/bike-brake.json
 npx playwright test tests/browser/opening-input.spec.ts -g 'rolls away'
-npx playwright test tests/browser/{bicycle-restart,bicycle-escort-turn,bicycle-slip,bike-escort,bike-steering,touch-radar-mode}.spec.ts --workers=1
+npx playwright test tests/browser/{bicycle-restart,bike-kerb,bicycle-escort-turn,bicycle-slip,bike-escort,bike-steering,touch-radar-mode}.spec.ts --workers=1
 node scripts/research/keyboard-ride.mjs 5391 chase-watch --touch --full --compact --watch --regroup --health --incidents --pass-traffic --ryder
 node scripts/research/keyboard-ride.mjs 5391 coast-final --touch --full --compact --regroup --health --incidents --pass-traffic --ryder
 ```

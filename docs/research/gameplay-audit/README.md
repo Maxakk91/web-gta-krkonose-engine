@@ -4,9 +4,9 @@
 
 A developer preview and a production build served from /web-gta/ now offer the same campaign actions. The [entry page report](entry-page.md) includes measurements on small screens, save selection, reloading and the first terrain download. [The chase report](bicycle-slip.md) follows the player and the companions through the opening. It includes unsuccessful rides and records which tests deliberately skipped scenes.
 
-Both final 667 × 375 touch runs earned one pass and reached Ryder. One watched every opening scene. There was still a 19.2 s wait for the group on that run. The [ride measurements](bicycle-slip.json) include the earlier timeout and death. The runs used desktop Chrome with touch emulation.
+An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. Vitest reported 20,020 passes and 51 skips. With retries disabled, the 85 bicycle and escort checks passed. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. Vitest reported 20,021 passes and 51 skips. With retries disabled, all 87 bicycle and escort checks passed. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
