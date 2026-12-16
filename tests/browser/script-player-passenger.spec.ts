@@ -1,10 +1,7 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 import {endStoryMission} from './freeRoam';
 
-test('jumping from a moving passenger seat keeps the door height and the car’s velocity',async({page})=>{
- test.setTimeout(120000);
- const errors:string[]=[];
- page.on('pageerror',error=>errors.push(error.message));
+async function enterAsPassenger(page:Page){
  await page.addInitScript(()=>localStorage.setItem('web-gta.progress.v1',JSON.stringify({
   version:1,savedLocation:{x:2495,y:-1665,z:13.5,heading:0,timeMinutes:480},
  })));
@@ -22,6 +19,39 @@ test('jumping from a moving passenger seat keeps the door height and the car’s
   mission.runtime.world.warpPedIntoCarAsPassenger(1,handle,0);
  },handle);
  await page.waitForFunction(handle=>(window as any).__game.missionForProfiling().runtime.world.pedVehicle(1)===handle,handle);
+ return handle;
+}
+
+test('a passenger gets the moving vehicle radar range and city audio velocity',async({page})=>{
+ test.setTimeout(120000);
+ const handle=await enterAsPassenger(page);
+ const state=await page.evaluate(async handle=>{
+  const g=(window as any).__game,body=g.missionForProfiling().vehicles.entity(handle).car.body;
+  const path='/src/audio/native/NativeWeatherAudio.ts';
+  const {NativeWeatherAudio}=await import(path);
+  const proto=NativeWeatherAudio.prototype,service=proto.service;
+  let city:any;
+  proto.service=function(input:any){city=input.city;return service.call(this,input);};
+  try{
+   const p=body.translation();
+   body.setTranslation({...p,y:p.y+3},true);
+   body.setLinvel({x:22,y:0,z:0},true);
+   const start=g.gameTimeMs();
+   while((!city||g.gameTimeMs()-start<100)&&g.gameTimeMs()-start<500)await new Promise(requestAnimationFrame);
+   return {range:g.state().radar.range,city:city?.inVehicle,vx:city?.moveSpeed.x};
+  }finally{proto.service=service;}
+ },handle);
+ console.log('Passenger motion',state);
+ expect(state.range).toBeGreaterThan(200);
+ expect(state.city).toBe(true);
+ expect(state.vx).toBeGreaterThan(.35);
+});
+
+test('jumping from a moving passenger seat keeps the door height and the car’s velocity',async({page})=>{
+ test.setTimeout(120000);
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ const handle=await enterAsPassenger(page);
  await expect.poll(()=>page.evaluate(()=>{
   const render=(window as any).__game.render(),ambient=render.lighting.nativeWorldAmbient;
   const brightness=render.contactSurfaceBrightness;

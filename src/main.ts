@@ -6549,7 +6549,7 @@ async function boot() {
         for(const plane of fleet?.planes??[]){plane.onBurnExplosion??=at=>weapons.burningAircraftExplosion(at);if(plane.afterStep())weapons.vehicleExplosion(plane.body.translation(),'aircraft',()=>fleet?.planes.has(plane)?{...plane.body.translation()}:undefined,plane.explosionByPlayer);}
         if(stuntJumps){
          // Any vehicle but a boat, plane or helicopter: cars and bikes alike.
-         const car=[...(fleet?.cars??[])].find(c=>c.occupied)??(worldCar?.occupied?worldCar:undefined),bike=car?undefined:fleet?.occupiedBike;
+         const car=fleet?.occupied??(worldCar?.occupied?worldCar:undefined),bike=car?undefined:fleet?.occupiedBike;
          const body=car?.car.body??bike?.body,p=body?.translation(),v=body?.linvel();
          const water=p?render.lighting.water.levels?.level(p.x,-p.z,p.y):undefined,under=water!==undefined&&p!==undefined&&water>p.y;
          stuntJumps.update(step*1000,{driving:!!body&&sim.player.health>0&&!law.arrested,position:p?{x:p.x,y:-p.z,z:p.y}:{x:0,y:0,z:0},
@@ -6647,7 +6647,12 @@ async function boot() {
     if(playerPassenger&&!playerPassenger.car.playerPassengerSeat){playerPassenger=undefined;passengerExitPending=false;}
     const occupiedCar=worldCar?.occupied?worldCar:fleet?.occupied;
     const drivenVehicle=occupiedCar??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-    render.contactVehicle=playerPassenger?.car??drivenVehicle;
+    // FindPlayerVehicle includes passengers. Use the same body and speed for
+    // radar and city sound, but reserve radio ownership for the driver.
+    const ride=playerPassenger?.car??drivenVehicle;
+    const rideBody=ride&&attachedBody(ride);
+    const rideVelocity=rideBody?.linvel();
+    render.contactVehicle=ride;
     render.vehicleView=!!render.contactVehicle;
     render.bikeView=!!fleet?.occupiedBike;
     render.mountHeading=bikeMount.phase==='mount'?bikeMount.bike?.heading():undefined;
@@ -6965,7 +6970,7 @@ async function boot() {
       const engine=sound.nativeEngine,alive=sim.player.health>0,cars=[...(fleet?.cars??[])],planes=[...(fleet?.planes??[])],bikes=[...(fleet?.bikes??[])],boats=[...(fleet?.boats??[])],trains=[...(fleet?.trains??[])];
       if(engine)engine.surfaceAudio=surfaceAudio?.byId;
       for(const unit of police?.units??[])if(!unit.car.occupied)unit.car.siren=unit.siren;
-      const driven=cars.find(car=>car.occupied);
+      const driven=fleet?.occupied;
       for(const car of cars){
         car.onDoorEvent??=(event,door)=>engine?.vehicle(car,car.modelId)?.addAudioEvent((event==='open'?AE.carBonnetOpen:AE.carBonnetClose)+door);
         // CAutomobile::BurstTyre's AE_TYRE_BURST.
@@ -7005,12 +7010,11 @@ async function boot() {
       for(const car of cars)if(car.onFire){const p=car.car.body.translation();fires.push({key:car,at:{x:p.x,y:-p.z,z:p.y}});}
       for(const fire of weapons.fires.active)fires.push({key:fire,at:{...fire.position}});
       const audioCamera=nativeAudioCamera(render.camera,sim.player.position,render.scoped);
-      const cityVehicle=driven??fleet?.occupiedPlane;
-      const cityLin='car' in (cityVehicle??{})?(cityVehicle as ScriptCar).car.body.linvel():(cityVehicle as import('./simulation/WorldPlane').WorldPlane|undefined)?.body.linvel();
+      const cityLin=rideVelocity;
       return {camera:audioCamera,
         vehicles:[...cars.map(car=>[car,car.modelId,worldCarAudioInput(car,alive,surfaceAudio?.byId)] as const),...bikes.map(bike=>[bike,bike.modelId,worldBikeAudioInput(bike,alive)] as const),...boats.map(boat=>[boat,boat.modelId,worldBoatAudioInput(boat,alive)] as const),...trains.map(train=>[train,train.modelId,worldTrainAudioInput(train,alive)] as const),...planes.map(plane=>[plane,plane.modelId,worldPlaneAudioInput(plane,alive,{accelerate:Number(input.down('KeyW')),brake:Number(input.down('KeyS'))})] as const)],
         weather:weatherStarted?{rain:weather.rain,windClipped:weather.windClipped,lightningDuration:weather.lightningDuration,noRain:cullNoRain(),outside:render.lighting.area===0,cameraZ:render.camera.position.y,
-          city:{camPos:audioCamera.position,camRight:audioCamera.right,camForward:audioCamera.forward,playerPos:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},inVehicle:!!cityVehicle,moveSpeed:cityLin?{x:cityLin.x/50,y:-cityLin.z/50,z:cityLin.y/50}:{x:0,y:0,z:0},
+          city:{camPos:audioCamera.position,camRight:audioCamera.right,camForward:audioCamera.forward,playerPos:{x:sim.player.position.x,y:-sim.player.position.z,z:sim.player.position.y},inVehicle:!!ride,moveSpeed:cityLin?{x:cityLin.x/50,y:-cityLin.z/50,z:cityLin.y/50}:{x:0,y:0,z:0},
             los:(origin,target)=>{const dx=target.x-origin.x,dy=target.y-origin.y,dz=target.z-origin.z,dist=Math.hypot(dx,dy,dz);if(!(dist>0))return undefined;
               // CWorld::ProcessLineOfSight for city-noise whooshes: fixed world geometry blocks the lateral probe.
               const hit=sim.world.castRay(new RAPIER.Ray(origin,{x:dx/dist,y:dy/dist,z:dz/dist}),dist,true,RAPIER.QueryFilterFlags.ONLY_FIXED|RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
@@ -7040,8 +7044,7 @@ async function boot() {
     // A driver who dies or is arrested at the wheel turns it off at once (Service's PlayerAboutToExitVehicleAsDriver).
     // The vehicle itself is followed, so stepping from one car into another of its model restarts the radio, and
     // nothing is decided until the native engine has loaded.
-    {const seated=[...(fleet?.cars??[])].find(car=>car.occupied)??(worldCar?.occupied?worldCar:undefined)??fleet?.occupiedBike??fleet?.occupiedBoat??fleet?.occupiedPlane;
-     const driven=sim.player.health>0&&!law.arrested?seated:undefined;
+    {const driven=sim.player.health>0&&!law.arrested?drivenVehicle:undefined;
      const model=driven?.modelId,engine=sound.nativeEngine,hour=Math.floor(sim.timeMinutes/60)%24;
      if(engine&&driven!==radioDriven){
       if(radioModel!==undefined)engine.stopRadio(elapsed*1000,hour,sim.weekDay);
@@ -7206,7 +7209,7 @@ async function boot() {
     navigation?.update(fleet?.remoteVehicle?sim.worldFocus:sim.player.position,fleet?.remoteVehicle?.heading()??sim.player.heading,
       // CRadar: the camera looks along viewYaw + pi; the range follows the vehicle's speed, or a plane's altitude (not a
       // helicopter's or the Vortex's, which go by speed).
-      (()=>{const plane=fleet?.occupiedPlane,body=plane?plane.body:[...(fleet?.cars??[])].find(c=>c.occupied)?.car.body??fleet?.occupiedBike?.body??fleet?.occupiedBoat?.body;const v=body?.linvel();
+      (()=>{const plane=ride instanceof WorldPlane?ride:undefined,body=rideBody,v=rideVelocity;
         // CHud::DrawRadar: the ring for planes other than the Vortex, the altimeter for every plane and heli and a parachute.
         const vortex=plane?.modelId===539,q=plane?.body.rotation();
         const ring=plane&&q&&!plane.helicopter&&!vortex?Math.PI-Math.atan2(-2*(q.x*q.y+q.w*q.z),1-2*(q.x*q.x+q.z*q.z)):undefined;
@@ -9264,7 +9267,7 @@ async function boot() {
               if(Array.isArray(data.stuntJumps)){
                 stuntJumps=new StuntJumps(data.stuntJumps,{
                   // CTimer::SetTimeScale and TheCamera.TakeControl(vehicle, MODE_FIXED, JUMPCUT).
-                  onStart:jump=>{stuntCamera=render.fixedCamera={nativeMode:MODE_FIXED,position:new Vector3(jump.camera[0],jump.camera[2],-jump.camera[1]),target:()=>{const t=([...(fleet?.cars??[])].find(c=>c.occupied)?.car.body??(worldCar?.occupied?worldCar.car.body:undefined)??fleet?.occupiedBike?.body)?.translation()??sim.player.position;return new Vector3(t.x,t.y,t.z);}};},
+                  onStart:jump=>{stuntCamera=render.fixedCamera={nativeMode:MODE_FIXED,position:new Vector3(jump.camera[0],jump.camera[2],-jump.camera[1]),target:()=>{const t=(fleet?.occupied?.car.body??(worldCar?.occupied?worldCar.car.body:undefined)??fleet?.occupiedBike?.body)?.translation()??sim.player.position;return new Vector3(t.x,t.y,t.z);}};},
                   onFound:()=>{mission?.runtime.game.stats.increment(144,1);},onDone:()=>{mission?.runtime.game.stats.increment(145,1);},
                   // RestoreWithJumpCut only hands back the camera the jump took, not a script's that came since.
                   onEnd:()=>{if(render.fixedCamera===stuntCamera)render.fixedCamera=undefined;stuntCamera=undefined;},
