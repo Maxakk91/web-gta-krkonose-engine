@@ -27,7 +27,7 @@ test('an attractor spawn pass on the Grove Street porch steps plays and loops th
   if(!model)throw new Error('No unused Grove Street civilian model for the step fixture');
   crowd.roster.slots.fill(undefined);
   crowd.roster.slots[0]=model;
-  crowd.nextCheck=performance.now()+1500;
+  crowd.nextCheck=game.gameTimeMs()+1500;
   const spawned=await crowd.spawnAtAttractor(crowd.sim.worldFocus);
   return {spawned,model,attempt:crowd.snapshot().attractorTry,near:game.attractorsNear(60)};
  });

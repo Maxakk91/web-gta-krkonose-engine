@@ -5648,8 +5648,10 @@ async function boot() {
     let aimCameraPrepared=false;
     exitJustDown=false;
     if (!paused&&!terrainPause&&!interiorTransfer&&!navigation?.open&&!arsenal.open) {
+      // Population deadlines follow the same game clock as AI and missions.
+      // The RAF timestamp includes time spent in menus and streaming holds.
       const tPopulation=performance.now();
-      guard('traffic.update',()=>traffic?.update(now));guard('police.update',()=>police?.update(now));guard('driveby.update',()=>driveby?.update(now));
+      guard('traffic.update',()=>traffic?.update(frameStartGameTimeMs));guard('police.update',()=>police?.update(frameStartGameTimeMs));guard('driveby.update',()=>driveby?.update(frameStartGameTimeMs));
       // CAutomobile::ProcessControl excludes STATUS_FORCED_STOP before an AI law-enforcement car scans for an alarm.
       guard('scanForCrimes',()=>{
        const own=playerRide();
@@ -5668,7 +5670,7 @@ async function boot() {
        const zones=mission?.runtime.game.zones;
        updateDealerStrengths(zones?.loaded?zones.all:worldZones?.population,!!worldZones?.map.length,gangWars?.active===true,gameTimeMs,previousGameTimeMs);
       });
-      guard('pedestrians.update',()=>pedestrians?.update(now,newGameFrames));
+      guard('pedestrians.update',()=>pedestrians?.update(frameStartGameTimeMs,newGameFrames));
       // CGameLogic::Update derives total respect before CGangWars' periodic territory refresh.
       {const g=mission?.runtime.game;
        for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++){
@@ -5676,7 +5678,7 @@ async function boot() {
         checkForbiddenTerritory(f);
         if((f&255)===56&&!g?.playerInfo.cutsceneProcessing&&!cutscenes?.running)gangWars?.updateTerritoryUnderControlPercentage();
        }}
-      guard('fleet.update',()=>{for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)fleet?.tickFrame(f,gameTimeMs,playerPassenger?.car);fleet?.update(now);});
+      guard('fleet.update',()=>{for(let f=gameFrame-newGameFrames+1;f<=gameFrame;f++)fleet?.tickFrame(f,gameTimeMs,playerPassenger?.car);fleet?.update(frameStartGameTimeMs);});
       // CAudioZones::Update from Game.cpp's frame, with the camera's position.
       if(newGameFrames){const c=render.camera.position;mission?.runtime.game.audioZones.update(false,[c.x,-c.z,c.y],gameFrame);
        // CWaterLevel::PreRenderWater's FindNearestWaterAndItsFlow, every 32nd frame where the area can see water

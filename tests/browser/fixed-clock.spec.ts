@@ -111,3 +111,88 @@ test('a WAIT 0 loop advances once per game frame across fast redraws and catch-u
   expect(row.timer).toBe(row.frames*33);
  }
 });
+
+test('reading the map does not age a street pedestrian or advance population timers',async({page})=>{
+ test.setTimeout(90000);
+ await page.goto('/?touch=1');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).tap({timeout:60000});
+ await endStoryMission(page);
+ await page.waitForFunction(()=>{
+  const g=(window as any).__game;
+  return g.sim.player.grounded&&!g.state().terrainHold&&g.pedestrians()?.catalog&&g.fleet()&&g.traffic()&&g.police()&&g.driveby();
+ });
+ const result=await page.evaluate(async()=>{
+  const g=(window as any).__game,crowd=g.pedestrians(),q=g.sim.player.position;
+  const ped:any=await new Promise((resolve,reject)=>{
+   if(!crowd.spawnParkedDriver('MALE01',{x:q.x+6,y:q.y,z:q.z},0,undefined,undefined,resolve))reject(new Error('Could not spawn a pedestrian'));
+  });
+  if(!ped)throw new Error('Pedestrian unavailable');
+  const request=window.requestAnimationFrame,queue:FrameRequestCallback[]=[];
+  window.requestAnimationFrame=callback=>-queue.push(callback);
+  g.setFrameLimiter(false);
+  try{
+   await new Promise<void>(resolve=>request(()=>resolve()));
+   let time=performance.now();
+   const draw=(elapsed:number)=>{
+    time+=elapsed;
+    for(const callback of queue.splice(0))callback(time);
+   };
+   const map=()=>{
+    for(const type of ['keydown','keyup'])document.body.dispatchEvent(new KeyboardEvent(type,{code:'KeyM',key:'m',bubbles:true}));
+    draw(120);
+   };
+   draw(40);
+   const start=g.gameTimeMs(),before=crowd.clock;
+   // A civilian seen on the street has four game seconds of grace
+   // when he leaves the view at a moderate distance.
+   const grace=ped.neededUntil-before;
+   const visible=crowd.onScreen.bind(crowd);
+   crowd.onScreen=(p:any)=>p===ped?false:visible(p);
+   ped.actor.player.position={x:q.x+35,y:q.y,z:q.z};
+   ped.body.setTranslation({x:q.x+35,y:q.y+.9,z:q.z},true);
+   map();
+   const opened=g.gameTimeMs();
+   draw(185000);
+   const held=g.gameTimeMs();
+   const samples:Record<string,number[]>={},restore:Array<()=>void>=[];
+   for(const name of ['pedestrians','traffic','fleet','police','driveby']){
+    const system=g[name](),update=system.update;
+    restore.push(()=>{system.update=update;});
+    samples[name]=[];
+    system.update=(ms:number,...args:any[])=>{
+     samples[name].push(ms-g.gameTimeMs());
+     return update.call(system,ms,...args);
+    };
+   }
+   map();
+   draw(40);
+   for(const reset of restore)reset();
+   const elapsed=g.gameTimeMs()-start;
+   const retained=crowd.people.includes(ped),age=(crowd.clock-before)*1000;
+   // Check both sides of the actual removal deadline without an AI
+   // movement step that could walk the fixture back into view.
+   const deadline=Math.round(ped.neededUntil*1000);
+   crowd.update(deadline-1,0);
+   const beforeDeadline=crowd.people.includes(ped);
+   crowd.update(deadline+1,0);
+   const expired=!crowd.people.includes(ped);
+   return {grace,held:held-opened,elapsed,age,retained,beforeDeadline,expired,samples};
+  }finally{
+   window.requestAnimationFrame=request;
+   for(const callback of queue)request(callback);
+  }
+ });
+ console.log('map clocks',JSON.stringify(result));
+ expect(result.held).toBe(0);
+ expect(result.elapsed).toBeGreaterThan(0);
+ expect(result.elapsed).toBeLessThan(200);
+ expect(result.grace).toBeGreaterThan(3.8);
+ expect.soft(result.retained).toBe(true);
+ expect.soft(result.beforeDeadline).toBe(true);
+ expect.soft(result.expired).toBe(true);
+ expect.soft(Math.abs(result.age-result.elapsed)).toBeLessThan(2);
+ for(const offsets of Object.values(result.samples)){
+  expect(offsets.length).toBeGreaterThan(0);
+  expect.soft(offsets.every(offset=>offset===0)).toBe(true);
+ }
+});
