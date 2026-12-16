@@ -83,12 +83,24 @@ await withSources(async (load) => {
   const img = new Blob([readFileSync(dir + 'script.img')]),
     idx = await readImgIndex(img);
   const index = [['script', 'command', 'review', 'census', 'sites', 'decimal_byte_offsets']];
+  const requests = [['script', 'offset', 'kind', 'operand']];
   let decoded = 0,
     reviewed = 0;
   function block(name, instructions) {
     decoded += instructions.length;
     const ops = new Map();
-    for (const { name: op, offset } of instructions) {
+    for (const { name: op, offset, parameters } of instructions) {
+      if (op === 'REQUEST_ANIMATION' || op === 'LOAD_SPECIAL_CHARACTER') {
+        const value = parameters[op === 'REQUEST_ANIMATION' ? 0 : 1].value;
+        const kind = op === 'REQUEST_ANIMATION' ? 'animation' : 'actor';
+        requests.push([name, offset, kind, typeof value === 'string' ? value.toLowerCase() : '']);
+      } else if (op === 'REQUEST_MODEL') {
+        const { type, value } = parameters[0];
+        // Variable operands are storage offsets, never literal model IDs.
+        const id = [1, 4, 5].includes(type) ? value : undefined;
+        const kind = id > 0 && id < 290 ? 'pedestrian' : id >= 400 && id <= 611 ? 'vehicle' : 'other';
+        requests.push([name, offset, kind, id ?? '']);
+      }
       if (!commands.has(op)) continue;
       if (!ops.has(op)) ops.set(op, []);
       ops.get(op).push(offset);
@@ -133,5 +145,6 @@ await withSources(async (load) => {
     }
   }
   write('sites', index);
+  write('request-sites', requests);
   console.log({ files: sourcePaths.length, commands: commands.size, decoded, reviewed });
 });

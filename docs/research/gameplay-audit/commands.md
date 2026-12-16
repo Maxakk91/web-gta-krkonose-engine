@@ -1,5 +1,7 @@
 # Command review
 
+[Character and animation loading](character-loads.md) updates HAS_MODEL_LOADED, REQUEST_MODEL and the blocking load findings. The browser now checks vehicle and character availability and waits for explicit animation reads. General objects still need review.
+
 [Loading the first chase](blocking-loads.md) updates the baseline LOAD_ALL_MODELS_NOW finding. The animation and vehicle recording queues now hold the simulation while requested files are pending. General mesh readiness remains partial.
 
 [Restaurant speech](restaurant-speech.md) updates the baseline SET_CHAR_SAY_CONTEXT and SET_CHAR_SAY_CONTEXT_IMPORTANT rows. Scripted reactions with matching voice banks are now supported. Conversational lines remain incomplete.
