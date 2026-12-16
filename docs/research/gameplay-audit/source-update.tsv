@@ -36,7 +36,7 @@ src/engine/ScmZones.ts	78	AST	19	1	23-24
 src/engine/ScriptCameraShake.ts	48	AST	4	0	-
 src/engine/areaCode.ts	3	AST	1	0	-
 src/input/GamepadInput.ts	118	AST	14	0	-
-src/input/Input.ts	284	AST	46	0	-
+src/input/Input.ts	293	AST	48	0	-
 src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
@@ -61,6 +61,7 @@ src/simulation/BikeMount.ts	262	AST	46	0	-
 src/simulation/CarEntry.ts	1003	AST	158	5	32,79-84,290,474,907
 src/simulation/GangWars.ts	363	AST	37	2	4-10,51-52
 src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
+src/simulation/PlayerPhone.ts	94	AST	19	0	-
 src/simulation/Progression.ts	468	AST	77	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
 src/simulation/ScmMission.ts	6027	AST	1182	34	109-111,1078-1082,1242,1402,1411,1701,1837,1838,1839,1905,1910,1999,2001,2003,2034,2229,2262,2387,2431,2517,2520,2522,2526,2578,2746,2756,2801,2968,3450,3641-3646,5049-5055,5082-5093,5306-5315,5444-5447
@@ -83,7 +84,7 @@ src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
 src/simulation/fx/WorldFx.ts	346	AST	62	2	34,319-320
 src/simulation/installNativeCar.ts	342	AST	57	0	-
-src/simulation/introCheckpoint.ts	386	AST	28	0	-
+src/simulation/introCheckpoint.ts	404	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	64	AST	8	0	-
 src/simulation/nativeBikeLean.ts	54	AST	5	0	-
 src/simulation/nativeBmxPedalControl.ts	84	AST	8	0	-
@@ -107,7 +108,7 @@ src/simulation/territoryCheckpoint.ts	75	AST	8	0	-
 src/simulation/vehiclePedContact.ts	29	AST	3	0	-
 src/simulation/vehiclePropContacts.ts	240	AST	18	0	-
 src/simulation/vehicleVisibility.ts	24	AST	2	0	-
-src/style.css	589	inventory	-	-	-
+src/style.css	596	inventory	-	-	-
 src/ui/Hud.ts	570	AST	90	2	290-291,314-316
 src/ui/NativeMap.ts	410	AST	70	1	148
 src/ui/VitalStats.ts	52	AST	3	0	-

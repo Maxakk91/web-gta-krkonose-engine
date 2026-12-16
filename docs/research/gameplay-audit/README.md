@@ -2,6 +2,8 @@
 
 ## First session checks · December 16
 
+[From the first save to Ryder](ryder-directions.md) covers contradictory directions after a load, one tap that both ended a call and sent the player towards a car, overlapping dialogue and the shop checkpoint.
+
 [Failing the first ride and loading a checkpoint](chase-recovery.md) follows a stale instruction through the failure screen, a rider lifted onto the bike frame and two loads that lost 76 health. It includes the latest development and production menu comparison.
 
 [Parked vehicles and chase reminders](alley-generators.md) traces 68 replacements of one parked car in nine seconds, a BMX that appeared after clearing the driveway and dialogue that displaced directions even with subtitles off.
@@ -50,11 +52,11 @@ A developer preview and a production build served from /web-gta/ now offer the s
 
 An earlier uninterrupted 667 × 375 ride had a 19.2 s wait for the group. The [return junction recheck](bicycle-slip.md#why-ryder-turned-back-at-the-junction) traces a spin to the front wheel catching on a raised edge. Two follow-up rides skipped cinematics deliberately. Both reached Ryder with one pass and no stop to regroup. The second finished with only 10.57 health. The [ride measurements](bicycle-slip.json) include the previous timeout and death. All used desktop Chrome with touch emulation.
 
-The production build passed. The latest Vitest run reported 20,094 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
+The production build passed. The latest Vitest run reported 20,097 passes and 51 skips. With retries disabled, all 35 focused driving and escort checks passed after the drift fix. The [contact changes](bicycle-slip.md#parked-bikes-and-vehicle-contacts) also passed a focused set of 16 browser tests. The broader run across 28 startup, save and touch specifications had 108 passes and one opt-in skip. Separate focused runs verified the held Enter key, the moving bike and the activation of the save slot on the production preview. The suites overlap and ran at different points in the changes.
 
 ### Scope of the latest scan
 
-The scan at `738aab85` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,803 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 104 earlier files with changed measurements. A dash means no value. The scan counts 17,204 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `66c2ebe1` parsed 846 TypeScript files and inventoried two stylesheets, a total of 117,839 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 19 new files and 105 earlier files with changed measurements. A dash means no value. The scan counts 17,207 functions including callbacks and 229 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
@@ -119,6 +121,8 @@ The review combines a structural scan of every tracked TypeScript source file wi
 
 | Priority | Decision | What must stay true |
 |---|---|---|
+| Done for the first call | [One vehicle button](ryder-directions.md#one-tap-beside-a-car) supplies the script pad and reserves the press and hold for the phone. | A second tap after hangup must still work, even during the animation. |
+| Done for the first save | [Tutorial state](ryder-directions.md#directions-after-loading) restores completed lessons and retires the opening directions. | Older saves must still offer optional lessons that lack a completion record. |
 | Done for first-session flows | [Campaign menus and slots](entry-page.md) share one implementation. Explicit loads restore a slot. | Verify quota and private browsing behavior on physical phones. |
 | Done for tested cases | [Shared bike tyre solver](bicycle-slip.md) replaces separate steering force paths and isolates skid state by wheel. | Check mixed surfaces, multiple traffic patterns and simultaneous pedals. |
 | Done through Badlands | [Save locations and mission labels](angel-pine.md) use the installed disc tables and the last recorded pass. | Locked discs stay absent, and loading must never issue another pass. |
