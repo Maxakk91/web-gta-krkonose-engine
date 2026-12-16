@@ -1,5 +1,6 @@
 // A fresh browser session, natural mission triggers and keyboard or touch input.
 // --watch lets all prologue and chase cinematics run without Skip input.
+// --subtitles-off checks which prompts survive with spoken lines hidden.
 // --touch --compact uses a 667 × 375 viewport and maximum button size.
 // --touch stages the trip to the house and uses touch for the chase.
 // --touch --full rides from the alley to the house on the original BMX too.
@@ -52,6 +53,11 @@ const page = await browser.newPage(
     ? { viewport: compact ? { width: 667, height: 375 } : { width: 844, height: 390 }, hasTouch: true, isMobile: true }
     : { viewport: { width: 1280, height: 800 } },
 );
+if (process.argv.includes('--subtitles-off')) {
+  await page.addInitScript(() => {
+    localStorage.setItem('grove-display-v1', JSON.stringify({ subtitles: false }));
+  });
+}
 if (compact) {
   await page.addInitScript(() => {
     if (!localStorage.getItem('grove-touch-v1')) localStorage.setItem('grove-touch-v1', JSON.stringify({ buttonScale: 1.3 }));
@@ -225,6 +231,9 @@ function observe(keepDamage = false) {
     wanted: g.state().wanted.level,
     crimes: g.police()?.law.native.crimes.filter(Boolean),
     help: r.game.help.message,
+    subtitle: r.game.showSubtitles,
+    brief: r.game.messages.briefs[0]?.key,
+    prompt: document.querySelector('.prompt')?.textContent,
     bike,
     vehicle: w.pedVehicle(1),
     mount: !!(g.bikeMount().active || g.bikeApproach()),
@@ -607,6 +616,7 @@ try {
       if (b.frozen && !heldAt) {
         heldAt = s.ms;
         heldPosition = b.position;
+        await page.screenshot({ path: dir + '/held.jpg' });
         console.log('Held', heldAt, heldPosition);
         if (checkMap) await checkCompanionMap();
       }

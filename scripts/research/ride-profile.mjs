@@ -88,6 +88,16 @@ try{
  if(process.argv.includes('--fleet'))await page.evaluate(()=>{
   const fleet=window.__game.fleet();
   const counts=window.rideCounts??={};
+  // A stable total can conceal a generator replacing the very same car
+  // every population pass. Track re-use of the record across the ride.
+  const generated=fleet.generated,register=generated.set,seen=new Set(generated.values());
+  counts.parkedSpawns=counts.repeatedSpawns=0;
+  generated.set=function(vehicle,id){
+   counts.parkedSpawns++;
+   if(seen.has(id))counts.repeatedSpawns++;
+   seen.add(id);
+   return register.call(this,vehicle,id);
+  };
   for(const [name,key] of [['cars','occupied'],['bikes','occupiedBike'],['boats','occupiedBoat'],['planes','occupiedPlane']]){
    const pool=fleet[name],iterate=pool[Symbol.iterator],read=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fleet),key).get;
    const visits=name+'Visited',calls=name+'Lookups';
