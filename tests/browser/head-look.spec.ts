@@ -30,12 +30,35 @@ test('a street ped turns his head toward CJ through the look-at chain and blends
    crowd.canSpawn=()=>true;
    for(let i=0;i<300;i++)tick();
    const after={dot:p.view.headForward().dot(toPlayer()),angle:rot().angleTo(rest)*180/Math.PI,blend:p.view.headLookBlend,look:p.look??null,written:!!p.view.headWritten};
-   return {before,trace,during,after};
+   // Repositioning the actor and target together preserves the relative
+   // direction, even before the renderer publishes this frame's matrices.
+   const view=p.view,root=view.owner.root,update=root.updateMatrixWorld;
+   const target=view.headPosition().add(new THREE.Vector3(2,1,-3));
+   const offset=new THREE.Vector3(-12,0,9);
+   let walks=0;
+   root.updateMatrixWorld=function(force:boolean){walks++;return update.call(this,force);};
+   const sample=()=>{
+    view.setHeadLook(target,1);
+    view.applyHeadLook();
+    const pose=rot();
+    view.setHeadLook(undefined,0);
+    view.applyHeadLook();
+    return pose;
+   };
+   const original=sample();
+   view.root.position.add(offset);
+   target.add(offset);
+   const moved=sample();
+   root.updateMatrixWorld=update;
+   return {before,trace,during,after,walks,drift:original.angleTo(moved)};
   }finally{crowd.dispose();sim.dispose();}
  });
  // The head turns toward CJ at the side while the task blends in (tens of degrees off its animated pose), then
  // releases to the animated pose when the task ends: the idle clip moves the head too, so the release is checked
  // as the chain writing nothing and the head no longer facing CJ.
+ console.log('Head target translation',result.walks,result.drift);
+ expect(result.drift).toBeLessThan(.001);
+ expect(result.walks).toBe(0);
  expect(result.during.dot).toBeGreaterThan(result.before.dot+0.2);
  expect(result.during.angle).toBeGreaterThan(20);
  expect(result.during.blend).toBeGreaterThan(0.9);

@@ -66,6 +66,7 @@ const rollAction = (action: Action) => action === 'crouchRollL' || action === 'c
 const DUCK_ACTIONS = { fwd: 'crouchWalk', bwd: 'crouchWalkBack', rollL: 'crouchRollL', rollR: 'crouchRollR', stop: 'crouchIdle' } as const satisfies Record<DuckMoveClip, Action>;
 const TRANSITION_SECONDS = .18;
 const entityLightPosition=new Vector3();
+const inverseNeck=new Matrix4();
 const talkPosition=new Vector3(),talkScale=new Vector3(),talkRotation=new Quaternion();
 const talkPose={rotation:new Quaternion(),translation:null};
 /** AnimAssocDescriptions marks HIT_FRONT, HIT_WALK and the combo hits for forward velocity extraction. */
@@ -1138,10 +1139,13 @@ export class NativeCharacter {
     const head=this.bone(5),neck=head?.parent;if(!head||!neck)return;
     if(this.headWritten&&head.matrix.equals(this.headWritten.written)){head.matrix.copy(this.headWritten.animated);head.matrixWorldNeedsUpdate=true;}
     const look=this.activeLook();if(!look||look.blend<=0){this.headWritten=undefined;this.lookOrientation=undefined;return;}
-    this.owner.root.updateMatrixWorld(true);
+    // The character root and local animation have already moved, but
+    // the rendered skeleton still belongs to the previous frame. Walk
+    // only the neck chain here. updatePoseMatrices publishes the result.
+    inverseNeck.copy(this.worldOf(neck)).invert();
     const position=new Vector3(),rotation=new Quaternion(),scale=new Vector3();head.matrix.decompose(position,rotation,scale);
     this.lookOrientation??=[rotation.x,rotation.y,rotation.z,rotation.w];
-    const local=neck.worldToLocal(look.target.clone()),target:[number,number,number]=[local.x-position.x,local.y-position.y,local.z-position.z];
+    const local=look.target.clone().applyMatrix4(inverseNeck),target:[number,number,number]=[local.x-position.x,local.y-position.y,local.z-position.z];
     const animated:Quat=[rotation.x,rotation.y,rotation.z,rotation.w];
     this.lookOrientation=limitHead(moveHeadToTarget(this.lookOrientation,[...HEAD_EFFECTOR_OFFSET],target,LOOK_AT_SPEED));
     const blended=slerpQuat(animated,this.lookOrientation,look.blend);
@@ -1150,7 +1154,7 @@ export class NativeCharacter {
     this.headWritten={written:head.matrix.clone(),animated:animatedMatrix};
   }
   /** The head effector's world direction, for probes. */
-  headForward(){const head=this.bone(5);if(!head)return undefined;this.owner.root.updateMatrixWorld(true);const o=head.getWorldPosition(new Vector3()),e=head.localToWorld(new Vector3(...HEAD_EFFECTOR_OFFSET));return e.sub(o).normalize();}
+  headForward(){const head=this.bone(5);if(!head)return undefined;return new Vector3(...HEAD_EFFECTOR_OFFSET).transformDirection(this.worldOf(head));}
   private alphaApplied=1;
   private baseByMaterial=new Map<object,{opaque:boolean;opacity:number}>();
   /** CVisibilityPlugins::SetClumpAlpha for the whole clump: scales every material's own alpha by `alpha` (0 to 1). */
