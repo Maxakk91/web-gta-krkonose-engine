@@ -21,6 +21,9 @@ test('a gang uses clear spawn positions beside the storm drain building',async({
   const node=[...catalog.areas.values()].flatMap((a:any)=>a.nodes).find((n:any)=>n.position[0]===2590.625&&n.position[1]===-1412.375);
   const gang=catalog.gangs.findIndex((list:string[])=>list.includes('lsv3'));
   const originalRandom=Math.random,oldRoster=crowd.gangRoster,oldCanSpawn=crowd.canSpawn,oldCreate=crowd.createPed;
+  // Match the forced roster when the pedestrian model finishes streaming.
+  const oldNeeded=crowd.gangsNeeded;
+  crowd.gangsNeeded=()=>1<<gang;
   const spawned:{id:number;x:number;y:number;z:number}[]=[];
   // The leader and first follower are on the sidewalk. The second offset puts the ray origin inside hydro3_lae.
   const offsets=[[.64,.72,.2,.8],[.28,.92,.2,.8]];
@@ -37,7 +40,7 @@ test('a gang uses clear spawn positions beside the storm drain building',async({
    return p;
   };
   try{await crowd.spawnGangParty(gang,3,node,g.sim.player.position);}
-  finally{Math.random=originalRandom;crowd.gangRoster=oldRoster;crowd.canSpawn=oldCanSpawn;crowd.createPed=oldCreate;}
+  finally{Math.random=originalRandom;crowd.gangRoster=oldRoster;crowd.canSpawn=oldCanSpawn;crowd.createPed=oldCreate;crowd.gangsNeeded=oldNeeded;}
   return spawned;
  });
  expect(spawns.map(p=>p.x)).toEqual([2590.625,2589.395]);
