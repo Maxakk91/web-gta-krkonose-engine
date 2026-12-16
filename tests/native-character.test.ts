@@ -5,7 +5,7 @@ import { NativeCharacter, type CharacterSource } from '../src/render/NativeChara
 import {withHiddenVehicle} from '../src/render/vehicleRenderOwnership';
 import { readDff } from '../src/assets/dff';
 import { readIfp } from '../src/assets/ifp';
-import {Mesh} from 'three';
+import {Frustum,Mesh,PerspectiveCamera,SkinnedMesh} from 'three';
 import {Matrix4,Object3D,Vector3} from 'three';
 import {readPlayerBaseBody,PLAYER_CLASSIC_FILES} from '../src/assets/readPlayerBaseBody';
 import {playerShoulderMatrix} from '../src/animation/playerShoulders';
@@ -546,4 +546,38 @@ test('on foot the root keeps only its heading after a car frame facing past ±90
  character.update(sim,1);
  expect(character.root.rotation.x).toBe(0);expect(character.root.rotation.z).toBe(0);
  const up=new Vector3(0,1,0).applyQuaternion(character.root.quaternion);expect(up.y).toBeCloseTo(1,6);
+});
+
+test('pedestrian skin bounds follow animated bones across camera cuts without sampling vertices at draw time',()=>{
+ sim=new Simulation();sim.player.grounded=true;
+ character=new NativeCharacter({...source(),convention:'san-andreas-ped'});
+ let body!:SkinnedMesh;
+ character.root.traverse(o=>{if(o instanceof SkinnedMesh)body=o;});
+ const camera=new PerspectiveCamera(60,1,.1,100);
+ const view=()=>new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+ const point=new Vector3();
+ const vertex=vi.spyOn(body,'getVertexPosition');
+ const check=()=>{
+  vertex.mockClear();
+  character.root.updateMatrixWorld(true);
+  expect(vertex).not.toHaveBeenCalled();
+  expect(body.frustumCulled).toBe(true);
+  const sphere=body.boundingSphere!.clone().applyMatrix4(body.matrixWorld);
+  expect(Number.isFinite(sphere.radius)).toBe(true);
+  for(let i=0;i<body.geometry.getAttribute('position').count;i++){
+   body.getVertexPosition(i,point).applyMatrix4(body.matrixWorld);
+   expect(sphere.containsPoint(point)).toBe(true);
+  }
+ };
+ character.root.position.z=40;
+ check();
+ expect(view().intersectsObject(body)).toBe(false);
+ camera.rotation.y=Math.PI;camera.updateMatrixWorld();
+ expect(view().intersectsObject(body)).toBe(true);
+ const tip=character.root.getObjectByName('Tip')!;
+ tip.matrix.makeScale(1.2,2,1).setPosition(15,4,2);
+ tip.matrixWorldNeedsUpdate=true;
+ check();
+ character.update(sim,.5);
+ check();
 });

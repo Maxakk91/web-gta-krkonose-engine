@@ -17,7 +17,8 @@ import { MotionTransition } from '../animation/MotionTransition';
 import { PoseTransition } from '../animation/PoseTransition';
 import { armChain, stepIkBlend, type NativeIkChain } from '../animation/nativeIkChain';
 import { TORSO_INFO } from '../animation/nativeBoneInfo';
-import { Group, Quaternion, MeshBasicMaterial, Matrix4, Object3D, Mesh, Vector3, type SkinnedMesh, BufferAttribute, type DataTexture } from 'three';
+import {CharacterRoot} from './characterBounds';
+import { Quaternion, MeshBasicMaterial, Matrix4, Object3D, Mesh, Vector3, SkinnedMesh, BufferAttribute, type DataTexture } from 'three';
 import { bindAnimation,withoutForeignTracks} from '../animation/bind';
 import { locomotionMotion } from '../animation/locomotion';
 import { swimMotion, swimRootTrack } from '../animation/swimMotion';
@@ -77,7 +78,7 @@ type ReactionPose={name:string;time:number;loop:boolean;keepMovingLegs?:boolean}
 type CharacterPoseState=Pick<Simulation,'player'>&Partial<Pick<Simulation,'knockdown'>>;
 /** Session-local native locomotion. The simulation owns time and physical position. */
 export class NativeCharacter {
-  readonly root = new Group();
+  readonly root = new CharacterRoot();
   private worldPoseReady=false;
   private ambient = nativePhysicalAmbientState();
   private ambientInput:{rgb?:readonly number[];multiplier:number;contact:number;area:number;darkening:number}={multiplier:1,contact:1,area:0,darkening:1};
@@ -574,6 +575,8 @@ export class NativeCharacter {
     const playerMaterials=new Set<import('three').Material>();
     this.owner.root.traverse(o => { if (o instanceof Mesh) {
       o.castShadow = true; o.receiveShadow = true;
+      // The player's geometry can change in shops. Pedestrians keep their bind data.
+      if(!source.playerBody&&source.convention==='san-andreas-ped'&&o instanceof SkinnedMesh)this.root.bindPedestrian(o);
       if(source.convention==='san-andreas-ped')for(const material of Array.isArray(o.material)?o.material:[o.material])playerMaterials.add(material);
     } });
     playerMaterials.forEach(nativePlayerMaterial);
