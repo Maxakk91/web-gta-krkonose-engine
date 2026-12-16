@@ -922,3 +922,22 @@ test('the first story save retires alley directions but leaves optional lessons 
   expect(readIntroCheckpoint({...legacy,swimmingLesson,flags:['bikeControls','sprayTutorial','unknown']})).toEqual(legacy);
  }
 });
+
+test('legacy and malformed calendars do not invalidate the rest of a checkpoint',()=>{
+ const sim=new Simulation();
+ try{
+  const savedLocation={x:3,y:2,z:1,heading:.3,timeMinutes:735.5,weekDay:6};
+  const read=(calendar?:unknown)=>{
+   const text=JSON.stringify({version:1,savedLocation:{...savedLocation,calendar}});
+   const progress=new Progression(new WeaponInventory(),sim,{getItem:()=>text,setItem:()=>{}});
+   expect(progress.savedLocation).toMatchObject(savedLocation);
+   return progress.savedLocation?.calendar;
+  };
+  for(const value of [undefined,null,'June',{}, {days:1,month:13},{days:32,month:10},{days:1.5,month:1}])
+   expect(read(value)).toBeUndefined();
+  const date={days:30,month:2};
+  expect(read({...date,stored:{...date,hours:24,minutes:0}})).toEqual(date);
+  const stored={days:29,month:2,hours:23,minutes:59};
+  expect(read({...date,stored:{...stored,extra:true}})).toEqual({...date,stored});
+ }finally{sim.dispose();}
+});

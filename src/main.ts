@@ -2257,7 +2257,7 @@ async function boot() {
     const heading=point?(point.heading*Math.PI/180+Math.PI)%(Math.PI*2):sim.player.heading;
     const area=render.lighting.area,enexStack=area>0&&entryExits?entryExits.stack.map(e=>entryExits!.pool.indexOf(e)).filter(i=>i>=0):undefined;
     const runtime=mission?.runtime,intro=runtime&&captureIntroCheckpoint(runtime,scripted,gangWars?.timeTillNextAttack);
-    const location={x,y,z,heading,timeMinutes,weekDay,armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
+    const location={x,y,z,heading,timeMinutes,weekDay,calendar:runtime?.game.clock.previewCalendar(timeMinutes,weekDay),armour:sim.player.armour,...(area>0?{area,enexStack,enexLinks:entryExits?.saveStackLinks()}:{}),
       ...(walkDemo?{weather:weather.saveCheckpoint(gameTimeMs),extraColour:{...localLighting.extraColour},
         shopping:runtime&&startupStatsBound?captureShoppingCheckpoint(runtime.game):checkpoint?.location.shopping,
         intro,storyUnavailable:!intro&&storyCheckpointUnavailable(runtime)?true as const:undefined}:{})};
@@ -2268,10 +2268,8 @@ async function boot() {
       buildingSwaps:dataset?.startsWith('static-world:')?{datasetIdentity:dataset,rows:dataset===buildingSwapDataset?buildingSwaps.save(dataset).rows:[]}:undefined},slot);
     if(!saved)return false;
     garages?.commit();hunger.hoursDidntEat=0;
-    // CGameLogic::PassTime hands CPickups::PassTime a second of timer for each game minute.
-    sim.player.health=effects.health;sim.passTime(effects.passedMinutes);pickups.passTime(effects.passedMinutes);
-    // The checkpoint already counted midnight. Align the script clock before the next tick.
-    runtime?.game.clock.follow(sim.timeMinutes,sim.weekDay);
+    sim.player.health=effects.health;
+    applyPassedTime(effects.passedMinutes,true);
     law.setLevel(effects.wanted);sim.player.stamina=effects.stamina;sim.player.sprintExhausted=false;
     // PSAVE1 places CJ and restores the camera after its menu closes.
     if(!scripted&&point)restoreSavedLocation(location,true);
@@ -2703,6 +2701,14 @@ async function boot() {
     if(id!==false)left--;
    }
   }
+  /** Saves commit the days-passed counter atomically with the slot. Every
+   * other time skip books it here. SetGameClock always advances the date. */
+  function applyPassedTime(minutes:number,daysAlreadySaved:boolean){
+    const days=sim.passTime(minutes),game=mission?.runtime.game;
+    if(days>0&&!daysAlreadySaved)game?.stats.increment(STAT_DAYS_PASSED_IN_GAME,days);
+    game?.clock.setGameClock(Math.floor(sim.timeMinutes/60),sim.timeMinutes%60,sim.weekDay,gameTimeMs);
+    pickups.passTime(minutes);drops.passTime(minutes);moneyDrops.passTime(minutes);
+  }
   const gameLogicWorld:GameLogicWorld={
    setPadCamera:held=>{skipPadCamera=held;},
     playerOnAMission:()=>!!mission?.playerOnAMission(),
@@ -2724,14 +2730,7 @@ async function boot() {
    punish(fee){sim.money=Math.max(0,sim.money-fee);weapons.inventory.strip();weapons.vision=null;weapons.goggles=undefined;void weaponView.equip(0);progression.save();},
    showWastedMessage(){hud.whiteMiddleMessage('wasted',4000);},
    showBustedMessage(){hud.whiteMiddleMessage('busted',5000);},
-   // CGameLogic::PassTime: the clock and weekday, the days-passed stat, CClock::SetGameClock (which counts a day
-   // for any weekday it is given, midnight or not), then CPickups::PassTime.
-   passTime(minutes){
-    const days=sim.passTime(minutes),game=mission?.runtime.game;
-    if(days>0)game?.stats.increment(STAT_DAYS_PASSED_IN_GAME,days);
-    const whole=Math.floor(sim.timeMinutes);game?.clock.setGameClock(Math.floor(whole/60),whole%60,sim.weekDay,gameTimeMs);
-    pickups.passTime(minutes);drops.passTime(minutes);moneyDrops.passTime(minutes);
-   },
+   passTime:minutes=>applyPassedTime(minutes,false),
    incrementStat:(stat,value)=>{mission?.runtime.game.stats.increment(stat,value);},
    endGangWar:()=>{gangWars?.endGangWar(false);},
    resurrect:result=>{
@@ -6956,7 +6955,7 @@ async function boot() {
     if(checkpoint?.startedAt!==undefined&&!paused&&checkpoint.terrain!==undefined&&(startupStatsBound||checkpoint.scriptsUnavailable)){
       checkpoint.startedAt=undefined;
       if(checkpoint.terrain&&mission)mission.runtime.game.currentArea=checkpoint.location.area??0;
-      restoreSavedLocation(checkpoint.location,checkpoint.terrain);
+      restoreSavedLocation(checkpoint.location,checkpoint.terrain,true);
       // Only the final handoff has the saved body stats and the derived health limit.
       // Earlier terrain placement can run before MAIN, and loading must not pass six hours again.
       const maxHealth=mission?.runtime.game.playerInfo.maxHealth;
@@ -7974,10 +7973,10 @@ async function boot() {
   /** CEntryExit::TransitionFinished once the screen is black: CStreaming::LoadScene at the spawn point's exit in its
    * area (the game clock is suspended meanwhile), then the teleport. */
   /** Restore checkpoint armour and clock, and place the player once the saved terrain is ready. */
-  function restoreSavedLocation(saved:NonNullable<typeof progression.savedLocation>,place:boolean){
+  function restoreSavedLocation(saved:NonNullable<typeof progression.savedLocation>,place:boolean,restoreCalendar=false){
     if(place)playerAreaCode=saved.area??0;
     sim.timeMinutes=saved.timeMinutes;if(saved.weekDay)sim.weekDay=saved.weekDay;
-    if(mission)mission.runtime.game.clock.currentDay=sim.weekDay;
+    mission?.runtime.game.clock.resume(sim.timeMinutes,sim.weekDay,restoreCalendar?saved.calendar:undefined);
     if(saved.armour!==undefined)sim.player.armour=saved.armour;
     if(!place)return;
     // Interior disc respawns can be slightly below the floor. Use nearby support only,

@@ -733,7 +733,7 @@ test('walking into the original house save disc applies save effects and reloads
   await page.waitForFunction(()=>(window as any).__safehouseSave.passes.length>0,undefined,{timeout:15000});
   await page.waitForFunction(()=>{const g=(window as any).__game,s=g.state(),saved=JSON.parse(localStorage.getItem('web-gta.progress.v1')??'null');return g.missionForProfiling().playerControl&&s.player.grounded&&s.fadeAlpha===0&&saved?.savedLocation?.area===3;},undefined,{timeout:15000});
   const saved=await page.evaluate(()=>{const g=(window as any).__game,s=g.state();return {passes:(window as any).__safehouseSave.passes,save:JSON.parse(localStorage.getItem('web-gta.progress.v1')??'null'),position:{...g.sim.player.position},health:g.sim.player.health,stamina:g.sim.player.stamina,capacity:g.sim.playerSprintCapacity(),grounded:g.sim.player.grounded,stack:s.entryExits.stack,area:s.lighting.area};});
-  rows.push({mode:'saved',...saved});expect(saved.passes).toHaveLength(1);expect(saved.passes[0].minutes).toBe(360);expect((saved.passes[0].after-saved.passes[0].before+1440)%1440).toBeCloseTo(360,6);
+  rows.push({mode:'saved',...saved});expect(saved.passes).toHaveLength(1);expect(saved.passes[0].minutes).toBe(360);expect(saved.passes[0].after).toBe((Math.floor(saved.passes[0].before)+360)%1440);
   expect(saved.health).toBe(176);expect(saved.stamina).toBe(saved.capacity);expect(saved.area).toBe(3);expect(saved.stack).toEqual(['CARLS']);expect(saved.grounded).toBe(true);
   const location=saved.save.savedLocation;expect([location.x,location.y,location.z]).toEqual(point.respawn);expect(location.area).toBe(3);expect(location.enexStack).toHaveLength(1);
   expect(saved.save.cityUnlocked).toBe(1);
@@ -957,6 +957,17 @@ test('a rejected checkpoint preserves the player state and can be retried from t
   if(floor===null)throw new Error('No safehouse floor at the save disc.');
   g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
  },point.pickup);
+ await expect(saveMenu(page)).toBeVisible({timeout:15000});
+ await page.evaluate(()=>{
+  const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+  g.sim.timeMinutes=525.5;g.sim.weekDay=4;
+  clock.follow(g.sim.timeMinutes,g.sim.weekDay);clock.days=29;clock.month=2;
+  stats.set(134,5);
+ });
+ const readDate=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+  return [clock.days,clock.month,g.sim.weekDay,stats.get(134)];
+ });
  await confirmSave(page);
  await expect(saveMenu(page).getByRole('alert')).toHaveText('The game could not be saved.');
  const failed=await page.evaluate(()=>{
@@ -967,6 +978,7 @@ test('a rejected checkpoint preserves the player state and can be retried from t
  });
  expect(failed.health).toBe(25);
  expect(failed.minutes).toEqual([]);
+ expect(await readDate()).toEqual([29,2,4,5]);
  expect(failed.paused).toBe(true);
  expect(failed.checkpoint).toBeUndefined();
  expect(failed).toMatchObject({pendingKills:2,careerKills:4});
@@ -979,7 +991,8 @@ test('a rejected checkpoint preserves the player state and can be retried from t
  const saved=await page.evaluate(()=>{const g=(window as any).__game,t=(window as any).__saveTrial,stats=g.missionForProfiling().runtime.game.stats;
   return {health:g.sim.player.health,attempts:t.attempts,minutes:t.minutes,checkpoint:JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation,
    pendingKills:stats.get(176),careerKills:stats.get(177)};});
- expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
+ expect(await readDate()).toEqual([30,2,4,5]);
+ expect(saved).toMatchObject({health:100,attempts:2,minutes:[360],checkpoint:{timeMinutes:885,calendar:{days:30,month:2},area:3,enexStack:[expect.any(Number)]},pendingKills:0,careerKills:6});
 });
 
 test('safehouse reload keeps the outfit and receipt when shopping.dat arrives late',async({page})=>{
@@ -1040,4 +1053,45 @@ test('safehouse reload keeps the outfit and receipt when shopping.dat arrives la
  });
  expect(restored).toEqual({money:730,vestInWardrobe:true,price:23,owned:[true,true,true]});
  expect(errors).toEqual([]);
+});
+
+test('the house keeps the calendar and stored script clock when saving on Sunday night',async({page})=>{
+ test.setTimeout(120000);
+ const point=await enterHouse(page);
+ await page.evaluate(([x,y,z])=>{
+  const g=(window as any).__game,floor=g.groundAt(x,-y,z+1);
+  if(floor===null)throw Error('No floor beneath the save disc');
+  g.missionForProfiling().runtime.world.setPedCoordinatesNoOffset(1,x,y,floor);
+ },point.pickup);
+ await expect(saveMenu(page)).toBeVisible({timeout:15000});
+ // Seed a precise time while paused. The save must discard seconds and
+ // advance the weekday and the days-passed stat just once.
+ await page.evaluate(()=>{
+  const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+  Object.assign(clock,{days:16,month:5,hours:8,minutes:12,seconds:52});
+  clock.store();
+  g.sim.timeMinutes=22*60+37.75;g.sim.weekDay=7;
+  clock.follow(g.sim.timeMinutes,g.sim.weekDay);
+  clock.days=31;clock.month=5;
+  stats.set(134,11);stats.set(136,2);
+ });
+ const read=()=>page.evaluate(()=>{
+  const g=(window as any).__game,{clock,stats}=g.missionForProfiling().runtime.game;
+  const checkpoint=JSON.parse(localStorage.getItem('web-gta.progress.v1')!).savedLocation;
+  return {time:checkpoint.timeMinutes,weekDay:g.sim.weekDay,scriptWeekDay:clock.currentDay,
+   month:clock.month,days:clock.days,stored:clock.stored,passed:stats.get(134),visits:stats.get(136)};
+ });
+ await confirmSave(page);
+ await expect(saveMenu(page)).toBeHidden();
+ await expect(page.locator('.prompt')).toContainText('Game saved.',{timeout:10000});
+ const saved=await read();
+ await page.reload();await play(page);
+ await page.waitForFunction(()=>{
+  const s=(window as any).__game.state();
+  return s.lighting.area===3&&s.player.grounded&&!s.entryExits.loading&&s.fadeAlpha===0;
+ },undefined,{timeout:60000});
+ const expected={time:277,weekDay:1,scriptWeekDay:1,month:6,days:1,
+  stored:{days:16,month:5,hours:8,minutes:12,seconds:0},passed:12,visits:3};
+ expect(saved).toEqual({...expected,stored:{...expected.stored,seconds:52}});
+ expect(await read()).toEqual(expected);
 });

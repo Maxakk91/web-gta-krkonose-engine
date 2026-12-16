@@ -1,3 +1,4 @@
+import {readSavedCalendar,type SavedCalendar} from '../engine/ScmClock';
 import {STAT_DAYS_PASSED_IN_GAME,STAT_NUMBER_OF_HOSPITAL_VISITS,STAT_TIMES_BUSTED} from './nativeGameLogic';
 import {readShoppingCheckpoint,type ShoppingCheckpoint} from './shoppingCheckpoint';
 import {WEAPONS} from '../weapons/catalog';
@@ -88,7 +89,7 @@ function readScriptAssetRevenue(rows:unknown):ScriptAssetRevenue[]|undefined{
  }
  return assets;
 }
-interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
+interface SavedLocation {x:number;y:number;z:number;heading:number;timeMinutes:number;weekDay?:number;calendar?:SavedCalendar;armour?:number;area?:number;enexStack?:number[];enexLinks?:[number,number][];weather?:SavedWeather;extraColour?:SavedExtraColour;intro?:IntroCheckpoint;shopping?:ShoppingCheckpoint;storyUnavailable?:true}
 const validEnexIndex=(i:unknown):i is number=>typeof i==='number'&&Number.isInteger(i)&&i>=0&&i<400;
 const validCheckpointLocation=(saved:SavedLocation|undefined|null):saved is SavedLocation=>!!saved&&
  [saved.x,saved.y,saved.z,saved.heading,saved.timeMinutes].every(v=>typeof v==='number'&&Number.isFinite(v))&&
@@ -223,7 +224,7 @@ export class Progression {
    if(validCheckpointLocation(saved)){
     const intro=readIntroCheckpoint(saved.intro);
     this.savedLocation={x:saved.x,y:saved.y,z:saved.z,heading:saved.heading,timeMinutes:saved.timeMinutes,weekDay:typeof saved.weekDay==='number'&&Number.isInteger(saved.weekDay)&&saved.weekDay>=1&&saved.weekDay<=7?saved.weekDay:undefined,
-    armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro,shopping:readShoppingCheckpoint(saved.shopping),
+    calendar:readSavedCalendar(saved.calendar),armour:finite(saved.armour,255)?saved.armour:undefined,weather:readSavedWeather(saved.weather),extraColour:readSavedExtraColour(saved.extraColour),intro,shopping:readShoppingCheckpoint(saved.shopping),
     storyUnavailable:!intro&&(saved.storyUnavailable===true||saved.intro!=null)?true:undefined,
     ...(typeof saved.area==='number'&&Number.isInteger(saved.area)&&saved.area>0&&saved.area<=18?{area:saved.area,
      enexStack:Array.isArray(saved.enexStack)?saved.enexStack.slice(0,8).filter(validEnexIndex):[],

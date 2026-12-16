@@ -1,3 +1,4 @@
+import {passTime} from './nativeGameLogic';
 import { CHEATS, megaPunchBlow } from './nativeCheats';
 import {healthAfterFloat32,pedDamageFactor,scriptPedDamage,spendPedArmourFloat32} from '../ped/damage';
 import type {MeleeFight} from '../combat/nativeDamageAnim';
@@ -137,9 +138,10 @@ export class Simulation {
   /** CGameLogic::PassTime's clock half: the minutes carry into hours and days, and the weekday gains the days but
    * wraps past Sunday to Monday only, not by seven. */
   previewPassTime(minutes: number) {
-    const total = this.timeMinutes + minutes, days = Math.floor(total / 1440);
-    const day = days>0?this.weekDay+days:this.weekDay;
-    return { timeMinutes:wrapMinutes(total),weekDay:days>0&&day>7?1:day,days };
+    // PassTime reads whole minutes. SetGameClock discards the previous seconds.
+    const whole=Math.floor(this.timeMinutes);
+    const next=passTime({hours:Math.floor(whole/60),minutes:whole%60,weekDay:this.weekDay},minutes);
+    return {timeMinutes:next.hours*60+next.minutes,weekDay:next.weekDay,days:next.daysPassed};
   }
   passTime(minutes: number) {
     const {timeMinutes,weekDay,days}=this.previewPassTime(minutes);
