@@ -25,11 +25,12 @@ src/core/autoQuality.ts	118	AST	15	0	-
 src/core/serviceWorker.ts	37	AST	6	0	-
 src/engine/ScmAnimBlocks.ts	144	AST	26	0	-
 src/engine/ScmCamera.ts	266	AST	31	0	-
+src/engine/ScmClock.ts	108	AST	14	0	-
 src/engine/ScmClothes.ts	80	AST	12	0	-
 src/engine/ScmConversations.ts	200	AST	33	0	-
 src/engine/ScmCutscene.ts	91	AST	20	1	36
 src/engine/ScmGameCommands.ts	3366	AST	1429	8	113-114,2564,2689,2835,2845,3236,3321,3325
-src/engine/ScmGameState.ts	640	AST	68	0	-
+src/engine/ScmGameState.ts	572	AST	59	0	-
 src/engine/ScmGarages.ts	750	AST	68	0	-
 src/engine/ScmMenus.ts	176	AST	33	0	-
 src/engine/ScmMessages.ts	321	AST	54	1	241
@@ -52,7 +53,7 @@ src/input/TouchControls.ts	907	AST	155	1	174
 src/input/nativePadState.ts	146	AST	7	0	-
 src/input/scriptButtons.ts	63	AST	5	0	-
 src/input/touchRows.ts	57	AST	11	0	-
-src/main.ts	11499	AST	2400	11	1001-1012,1243,2928,4738-4740,5318,6014,6676,7885,9351,9381,11031
+src/main.ts	11498	AST	2401	11	1001-1012,1243,2927,4737-4739,5317,6013,6675,7884,9350,9380,11030
 src/ped/nativePedGroup.ts	116	AST	24	0	-
 src/ped/nativePedScanner.ts	49	AST	12	0	-
 src/render/CutscenePlayer.ts	285	AST	45	0	-
@@ -74,13 +75,13 @@ src/simulation/CarEntry.ts	1003	AST	158	5	32,79-84,290,474,907
 src/simulation/GangWars.ts	363	AST	37	2	4-10,51-52
 src/simulation/NativeRaycastVehicle.ts	140	AST	12	0	-
 src/simulation/PlayerPhone.ts	94	AST	19	0	-
-src/simulation/Progression.ts	468	AST	77	0	-
+src/simulation/Progression.ts	497	AST	79	0	-
 src/simulation/RequestedSceneCollision.ts	182	AST	31	0	-
 src/simulation/ScmMission.ts	6049	AST	1178	34	109-111,1075-1079,1239,1399,1408,1698,1834,1835,1836,1902,1907,1996,1998,2000,2031,2226,2259,2384,2428,2514,2517,2519,2523,2575,2754,2764,2809,2976,3465,3656-3661,5069-5075,5102-5113,5326-5335,5464-5467
 src/simulation/ScmPedPool.ts	398	AST	102	0	-
 src/simulation/ScriptCarMissions.ts	1217	AST	98	1	851-856
 src/simulation/ScriptObjectViews.ts	794	AST	94	1	125-126
-src/simulation/Simulation.ts	1228	AST	82	2	786,788
+src/simulation/Simulation.ts	1230	AST	82	2	788,790
 src/simulation/VehiclePool.ts	54	AST	8	0	-
 src/simulation/WorldBike.ts	1824	AST	157	6	80,207,299-301,350-352,354-356,477-481
 src/simulation/WorldBoat.ts	550	AST	67	0	-
@@ -95,6 +96,7 @@ src/simulation/characterMovement.ts	192	AST	14	0	-
 src/simulation/doorHinge.ts	64	AST	3	0	-
 src/simulation/flyingComponents.ts	49	AST	10	0	-
 src/simulation/fx/WorldFx.ts	346	AST	62	2	34,319-320
+src/simulation/gymCheckpoint.ts	36	AST	6	0	-
 src/simulation/installNativeCar.ts	356	AST	58	0	-
 src/simulation/introCheckpoint.ts	404	AST	28	0	-
 src/simulation/nativeBicycleBalance.ts	73	AST	8	0	-

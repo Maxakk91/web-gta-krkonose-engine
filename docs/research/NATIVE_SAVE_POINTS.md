@@ -23,7 +23,7 @@ The PICKUPSAVE discs from the original script now save the game (`src/assets/scm
 ## Gaps
 
 - The browser tests cover CJ's house, Verdant Meadows, and the takeoff, landing, and final skydive lessons. The three missions preceding `DESERT4`, the intervening flying-school exercises, and purchase flows at the other properties still need live coverage.
-- Native ACTIVATE_SAVE_MENU/HAS_SAVE_GAME_FINISHED remain unimplemented. The direct disc flow saves browser progress and shows a HUD confirmation; it does not provide the native menu or complete world/script persistence. `CStats` safehouse visits, gang wars, ropes and `TidyUpMemory` remain outside this flow.
+- The browser implements [ACTIVATE_SAVE_MENU and HAS_SAVE_GAME_FINISHED](../../src/engine/ScmGameCommands.ts#L2728-L2729) through the [save dialog](../../src/main.ts#L10886-L10890). The [first house save](gameplay-audit/first-house-save.md) also restores calendar fields, safehouse visits, jump totals and vehicle records. Checkpoints reconstruct selected story milestones. They do not persist every running script or the entire world.
 
 ## Verification
 
