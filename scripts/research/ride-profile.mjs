@@ -83,6 +83,45 @@ try{
    return result;
   };
  },bike);
+ // Measure the second visit to an already composed car during scene rendering.
+ // In verification runs compare the resulting world transforms to a forced pass.
+ const verifyCars=process.argv.includes('--verify-cars');
+ if(verifyCars||process.argv.includes('--cars'))await page.evaluate(verify=>{
+  const g=window.__game,{scene}=g.render(),fleet=g.fleet();
+  const counts=window.rideCounts??={};
+  counts.carModels=counts.carVisits=counts.carChecks=counts.carDifferences=0;
+  const observed=new WeakSet(),refresh=scene.updateMatrixWorld;
+  let drawing=false;
+  scene.updateMatrixWorld=function(force){
+   for(const {car} of fleet.cars){
+    if(car.root.parent!==scene)continue;
+    counts.carModels++;
+    const model=car.root.children[0];
+    if(observed.has(model))continue;
+    observed.add(model);
+    const update=model.updateMatrixWorld;
+    model.updateMatrixWorld=function(force){
+     if(drawing)counts.carVisits++;
+     return update.call(this,force);
+    };
+   }
+   drawing=true;
+   try{return refresh.call(this,force);}
+   finally{
+    drawing=false;
+    if(verify)for(const {car} of fleet.cars){
+     if(car.root.parent!==scene)continue;
+     const saved=[];
+     car.root.traverse(node=>saved.push([node,node.matrixWorld.clone()]));
+     car.root.updateMatrixWorld(true);
+     for(const [node,matrix] of saved){
+      counts.carChecks++;
+      if(!node.matrixWorld.equals(matrix))counts.carDifferences++;
+     }
+    }
+   }
+  };
+ },verifyCars);
  // Count only work inside the driver lookups. Other consumers still
  // need the complete vehicle sets to update traffic and draw the scene.
  if(process.argv.includes('--fleet'))await page.evaluate(()=>{
@@ -138,6 +177,7 @@ try{
   const result={frames,wall:Math.round(after.time-before.time),game:after.ms-before.ms,
    perFrame:average(before.profile,after.profile),renderer:average(before.profile.renderSections,after.profile.renderSections),
    callsPerFrame:after.counts&&average(before.counts,after.counts),before,after,errors};
+  if(after.counts?.carDifferences)throw Error('Stale car matrices: '+after.counts.carDifferences);
   if(process.argv.includes('--draws'))result.draws=await page.evaluate(async()=>{
    const g=window.__game,view=g.render(),renderer=view.renderer,world=g.terrainForProfiling()?.root;
    const draw=renderer.renderBufferDirect;

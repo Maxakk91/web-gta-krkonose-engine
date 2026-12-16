@@ -20,17 +20,23 @@ export function bindNativeWheelAnimation({wheels}:NativeCarFrames,scale?:(wheel:
   const frame=wheels[wheel],basis=frame.matrix.clone(),x=basis.elements[12],y=basis.elements[13];basis.setPosition(0,0,0);
   return {wheel,frame,basis,x,y,left:wheel.endsWith('Left'),rear:wheel.startsWith('rear')};
  });
- const steeringMatrix=new Matrix4(),rollingMatrix=new Matrix4(),scaleMatrix=new Matrix4();
+ const steeringMatrix=new Matrix4(),rollingMatrix=new Matrix4(),scaleMatrix=new Matrix4(),next=new Matrix4();
  return {update(previous:WheelAnimationPoses,current:WheelAnimationPoses,alpha:number){
   requireAsset(Number.isFinite(alpha)&&alpha>=0&&alpha<=1,'Invalid wheel interpolation.');
   for(const {wheel} of targets)for(const pose of [previous[wheel],current[wheel]])requireAsset(pose&&[pose.rotation,pose.steering,pose.height].every(Number.isFinite),'Invalid wheel pose.');
+  let changed=false;
   for(const {wheel,frame,basis,x,y,left,rear} of targets){
    const a=previous[wheel],b=current[wheel],lerp=(x:number,y:number)=>x+(y-x)*alpha;
    steeringMatrix.makeRotationZ(nativeAutomobileWheelYaw(lerp(a.steering,b.steering),left,rear));
    rollingMatrix.makeRotationX(lerp(a.rotation,b.rotation)*(left?-1:1));
-   frame.matrix.copy(steeringMatrix).multiply(rollingMatrix).multiply(basis);
-   const s=scale?.(wheel);if(s)frame.matrix.multiply(scaleMatrix.makeScale(s.width,s.diameter,s.diameter));
-   frame.matrix.setPosition(x,y,lerp(a.height,b.height));frame.matrixWorldNeedsUpdate=true;
+   next.copy(steeringMatrix).multiply(rollingMatrix).multiply(basis);
+   const s=scale?.(wheel);if(s)next.multiply(scaleMatrix.makeScale(s.width,s.diameter,s.diameter));
+   next.setPosition(x,y,lerp(a.height,b.height));
+   if(frame.matrix.equals(next))continue;
+   frame.matrix.copy(next);
+   frame.matrixWorldNeedsUpdate=true;
+   changed=true;
   }
+  return changed;
  }};
 }

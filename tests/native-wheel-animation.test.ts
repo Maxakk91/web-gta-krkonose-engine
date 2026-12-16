@@ -28,7 +28,12 @@ test('the wheel basis applies side-dependent steer and the left-side half turn c
 test('native frame animation preserves wheel centers and authored scale, interpolates without drift and rejects partial updates',()=>{
  const root=new Group(),indices={} as Record<typeof NATIVE_CAR_WHEELS[number],number>;NATIVE_CAR_WHEELS.forEach((wheel,i)=>{const frame=new Group();frame.matrixAutoUpdate=false;frame.userData.nativeFrame=i;frame.matrix.makeScale(1,2,3).setPosition(i,i*2,-.4);root.add(frame);indices[wheel]=i;});
  const bind=bindNativeWheelAnimation(bindNativeCarFrames(root,indices)),a=Object.fromEntries(NATIVE_CAR_WHEELS.map(w=>[w,{...zero}])) as WheelAnimationPoses,b=Object.fromEntries(NATIVE_CAR_WHEELS.map(w=>[w,{...zero,rotation:-1,steering:.3,height:-.6}])) as WheelAnimationPoses;
- bind.update(a,b,.5);const snapshots=root.children.map(c=>[...c.matrix.elements]);bind.update(a,b,.5);expect(root.children.map(c=>[...c.matrix.elements])).toEqual(snapshots);
+ expect(bind.update(a,b,.5)).toBe(true);
+ const snapshots=root.children.map(c=>[...c.matrix.elements]);
+ root.updateMatrixWorld(true);
+ expect(bind.update(a,b,.5)).toBe(false);
+ expect(root.children.every(c=>!c.matrixWorldNeedsUpdate)).toBe(true);
+ expect(root.children.map(c=>[...c.matrix.elements])).toEqual(snapshots);
  root.children.forEach((frame,i)=>{expect(frame.matrix.elements[12]).toBe(i);expect(frame.matrix.elements[13]).toBe(i*2);expect(frame.matrix.elements[14]).toBeCloseTo(-.515,8);const scale=new Vector3().setFromMatrixScale(frame.matrix);expect(scale.x).toBeCloseTo(1,8);expect(scale.y).toBeCloseTo(2,8);expect(scale.z).toBeCloseTo(3,8);});
  for(const [i,frame] of root.children.entries()){
   const left=NATIVE_CAR_WHEELS[i].endsWith('Left');
