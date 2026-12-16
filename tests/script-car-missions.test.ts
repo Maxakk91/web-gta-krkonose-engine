@@ -1532,6 +1532,27 @@ test.each([30,60,120])('a stalled side escort does not pulse the throttle into t
  expect(step(-.6).gas).toBeLessThan(0);
 });
 
+test('a creeping side escort counts the squeeze but brakes before reversing',()=>{
+ const ai=new ScriptCarMissions(()=>undefined),velocity={x:0,y:0,z:-.8};
+ const car=sized(0,0,velocity),bike=sized(1.57,-.4,{...velocity});
+ Object.assign(bike.raw,{modelId:481,gasPedal:1});
+ ai.player=()=>({position:bike.at,vehicle:bike.car,velocity:bike.car.car.body.linvel()});
+ ai.carMission(car.car,{mission:29,target:bike.car,cruise:30,style:3});
+ car.contacts.add(bike.car);
+ const step=()=>{
+  ai.step(.02);
+  return car.car.autopilot!.native!;
+ };
+ for(let i=0;i<60;i++){
+  const controls=step();
+  expect(controls.gas).toBe(0);
+  expect(controls.brake).toBeGreaterThan(0);
+ }
+ // The rider should not have to spend another second wedged here.
+ velocity.z=0;
+ expect(step().gas).toBeLessThan(0);
+});
+
 test('pedal taps count towards clearing an escort, a sustained release cancels the request',()=>{
  const missions=new ScriptCarMissions(()=>undefined),driver=sized(0,0),bike=sized(0,2);
  Object.assign(bike.raw,{modelId:481,gasPedal:0});

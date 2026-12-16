@@ -57,7 +57,7 @@ import {requireAsset} from '../assets/binary';
 import {bikeLeanDrop,bikeRiderLean,quadRiderLean,bikeRoadRight,stepBikeLean} from './nativeBikeLean';
 import {nativePedals} from './nativePedals';
 import {splitThrottle,type VehiclePedals} from '../input/vehiclePedals';
-import {stepNativeMotorcycleTransmission,stepNativeTransmission} from './nativeTransmission';
+import {stepNativeBikeTransmission,stepNativeTransmission} from './nativeTransmission';
 import {controlsOffSpeedScale,rawSteerTowards,steerFraction} from './nativeQuadSteer';
 import {bikePedals,bikeSteerFraction,bikeSteeringAngle} from './nativeBikeControls';
 import {knockOffForce,knocksOffRider} from './nativeBikeKnockOff';
@@ -742,24 +742,33 @@ export class WorldBike extends DrivableVehicle {
   const bicycleAirborne=!!tyres&&!support;
   const drivenMotorcycle=(this.occupied||this.autopilot)?motorcycleContacts:undefined;
   let thrust=0;
-  if(motorcycleContacts){
-   const transmission=stepNativeMotorcycleTransmission(this.assets.handling,this.gear,{velocity:speed/50,throttle:this.gasPedal,timeStep:dt*50,
+  // CBmx delegates to CBike::ProcessControl. Feed the shifted drive
+  // increment to the rear contact, separately from the pedal impulse.
+  const bikeTransmission=!!tyres||!!motorcycleContacts;
+  if(bikeTransmission){
+   const transmission=stepNativeBikeTransmission(this.assets.handling,this.gear,{velocity:speed/50,throttle:this.gasPedal,timeStep:dt*50,
     cheat:CHEATS.isActive('perfectHandling')?'perfect':'none'});
    this.gear=transmission.state.gear;thrust=transmission.acceleration;
+  }else if((this.occupied||this.autopilot)&&dt*50<=3){
+   // Quads and off-screen vehicles on a synthetic road use the simple
+   // speed controller below, but still need a gear for audio and poses.
+   this.gear=stepNativeTransmission(this.assets.handling,{gear:this.gear},{
+    velocity:speed/50,throttle:this.gasPedal,timeStep:dt*50,hasDriveWheelContact:false,
+   }).state.gear;
   }
-  if(!bicycleAirborne&&!motorcycleAirborne&&!drivenMotorcycle){
+  if(!tyres&&!motorcycleAirborne&&!drivenMotorcycle){
    // CQuadBike delegates power to CAutomobile's engine gate. CBike still calculates drive from the pedals.
-   if((!tyres||rearTyre)&&(!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
+   if((!this.quad||engineOn)&&(motorcycleContacts?gas!==0:Math.abs(gas)>.05)){
     if(motorcycleContacts){if(motorcycleContacts.rear>0)want+=thrust*50;}
     else if(gas>0){
-     // The flat-speed limit caps transmission thrust. Pedal force can push a bicycle faster, with drag still applied.
+     // Preserve overspeed on the synthetic road until the bike slows down.
      const driveLimit=bicycle?Math.max(top,speed):top;
      want=Math.min(driveLimit,speed+accelRate*dt*gas);
     }else want=Math.max(reverse,speed+accelRate*dt*gas);
-   }else if(!tyres)want=speed>0?Math.max(0,speed-COAST_DECEL*dt):Math.min(0,speed+COAST_DECEL*dt);
+   }else want=speed>0?Math.max(0,speed-COAST_DECEL*dt):Math.min(0,speed+COAST_DECEL*dt);
    if(braking>0){
     // A braking wheel receives no transmission thrust.
-    const change=tyres?0:brakeRate*dt*braking;
+    const change=brakeRate*dt*braking;
     want=speed>0?Math.max(0,speed-change):Math.min(0,speed+change);
    }
   }
@@ -810,7 +819,7 @@ export class WorldBike extends DrivableVehicle {
    linear.x+=pedalImpulse*direction.x;linear.y+=pedalImpulse*direction.y;linear.z+=pedalImpulse*direction.z;
    const motion=this.stepBikeTyres(dt,q,forward,
     {linear:nativeBikeSpeed(linear),angular:{x:0,y:0,z:Math.fround(yaw/50)}},nativeBikeVector(rotate(q,this.body.localCom())),
-    tyres,{steering:steerAngle,thrust:(want-speed)/50,brake:nativeBrake,handbrake:this.brake||!!input.disabled,
+    tyres,{steering:steerAngle,thrust,brake:nativeBrake,handbrake:this.brake||!!input.disabled,
      player,accelerating:hasDriver&&accelerate!==0});
    Object.assign(linear,browserBikeSpeed(motion.linear));
    yaw=motion.angular.z*50;
@@ -927,7 +936,7 @@ export class WorldBike extends DrivableVehicle {
   this.stepVelocity={...this.body.linvel()};this.stepTurn={...this.body.angvel()};
   this.mountTimer=Math.max(0,this.mountTimer-dt);
   this.engine01=bicycle?Math.min(1,Math.abs(this.throttle)):Math.min(1,Math.abs(want)/Math.max(1,top));
-  if(this.occupied||this.autopilot)this.stepWheelState(dt,speed,gas,braking,burnout&&!this.brake,!!motorcycleContacts,tyres);
+  if(this.occupied||this.autopilot)this.stepWheelState(dt,speed,gas,braking,burnout&&!this.brake,bikeTransmission,tyres);
  }
  /** Shared CBike local pitch damper. The motorcycles have four line
   * ratios. The pedal bikes use the contacts of their two wheel spheres. */
@@ -963,7 +972,7 @@ export class WorldBike extends DrivableVehicle {
   }
   return pitch;
  }
- private stepWheelState(dt:number,speed:number,gas:number,braking:number,burnout:boolean,updatedGear:boolean,
+ private stepWheelState(dt:number,speed:number,gas:number,braking:number,burnout:boolean,bikeTransmission:boolean,
   tyres?:{front:WorldPoint|undefined;rear:WorldPoint|undefined}){
   const a=this.audio,front=Number(tyres?!!tyres.front:this.wheelsDown(.5)),rear=Number(tyres?!!tyres.rear:this.wheelsDown(-.5));
   const timeStep=dt*50,locked=braking>.5&&rear&&Math.abs(speed)>.04*50;
@@ -980,18 +989,14 @@ export class WorldBike extends DrivableVehicle {
    rate*=drive==='4'?.25:.5;a.contactWheels=2*(front+rear);
   }else{
    a.counts[0]=front;a.counts[1]=rear;
-   a.states[0]=updatedGear||tyres?MOTORCYCLE_WHEEL_STATES[this.tyreStates[0]]:'normal';
-   a.states[1]=updatedGear||tyres?MOTORCYCLE_WHEEL_STATES[this.tyreStates[1]]:rear&&burnout?'spinning':locked?'fixed':'normal';
+   a.states[0]=bikeTransmission?MOTORCYCLE_WHEEL_STATES[this.tyreStates[0]]:'normal';
+   a.states[1]=bikeTransmission?MOTORCYCLE_WHEEL_STATES[this.tyreStates[1]]:rear&&burnout?'spinning':locked?'fixed':'normal';
    // CAutomobile::ProcessControl's rate for the one driven wheel: off the ground under more than half gas it races.
    rate=!rear&&Math.abs(gas)>.5||a.states[1]==='spinning'?5:0;a.driveOnGround=rear;
    a.contactWheels=this.bikeContactFrame?this.bikeContactFrame.front+this.bikeContactFrame.rear:front+rear;
   }
   const k=Math.pow(rate>=a.spinForAudio?.95:.7,timeStep);a.spinForAudio=a.spinForAudio*k+(1-k)*rate;a.brake=braking;
   this.freewheeling=!this.motorbike&&front+rear>0&&braking<=.5&&Math.abs(gas)<=.05;
-  const velocity=speed/50,h=this.assets.handling;
-  if(!updatedGear&&velocity>=h.maxReverseVelocity&&velocity<=h.values.maxVelocity&&timeStep<=3){
-   try{this.gear=stepNativeTransmission(h,{gear:this.gear},{velocity,throttle:Math.max(-1,Math.min(1,gas)),timeStep,hasDriveWheelContact:rear>0}).state.gear;}catch{/* The gear stays. */}
-  }
  }
  /** CBmx::ProcessBunnyHop (0x6C0590) and LaunchBunnyHopCB (0x6C0390): holding the hop button charges up to 25 steps,
   * letting go plays the hop out, and then, with a front and a rear wheel down, the bike jumps

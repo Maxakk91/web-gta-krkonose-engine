@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 // controller, brake forces and Rapier contacts. No camera or mission scripts.
 for (const [scenario, title] of [
   ['pinned', 'a rider can back away from a pinned escort and steer past its rear bumper'],
+  ['wide', 'holding the countersteer longer clears the pinned escort on the outside'],
   ['crossing', 'a joining escort yields at the BMX crossing'],
   ['overlap', 'a rider can pedal out of an initial overlap with a stopped escort'],
   ['sideLeft', 'an escort releases a rider turning into its left station'],
@@ -17,7 +18,7 @@ for (const [scenario, title] of [
   test(title, async ({ page }) => {
     await page.goto('/models.html');
     const result = await page.evaluate(async (scenario) => {
-      const pinned = scenario === 'pinned',
+      const pinned = scenario === 'pinned' || scenario === 'wide',
         crossing = scenario === 'crossing',
         turn = scenario === 'turn' || scenario === 'mirror',
         drift = scenario === 'drift' || scenario === 'driftRight',
@@ -129,6 +130,7 @@ for (const [scenario, title] of [
         let gasAgainstWall = 0,
           wallContacts = 0,
           contactFrames = 0,
+          recontacts = 0,
           maxStop = 0,
           stop = 0,
           braking = false,
@@ -140,10 +142,13 @@ for (const [scenario, title] of [
           else if (pinned) {
             if (i < 145) step(1, 1);
             else if (i < 215) step(-1, i >= 180 ? 1 : 0);
-            else step(1, i < 258 ? -1 : 0);
+            // The geared BMX turns sooner under power. Test the short
+            // turn across the rear bumper and the original wider exit.
+            else step(1, i < (scenario === 'wide' ? 258 : 240) ? -1 : 0);
           } else step(1);
           const contact = car.hasBodyContact(bike);
           if (contact) contactFrames++;
+          if (pinned && i >= 215 && contact) recontacts++;
           if (contact && blocked) {
             wallContacts++;
             if (car.autopilot?.native?.gas !== 0) gasAgainstWall++;
@@ -154,7 +159,7 @@ for (const [scenario, title] of [
           if (contactFrames && car.autopilot?.native?.gas > 0) released = true;
         }
         return {
-          heading, touchingAtStart, gasAgainstWall, wallContacts,
+          heading, touchingAtStart, gasAgainstWall, wallContacts, recontacts,
           ahead: (bike.body.translation().x - start.x) * Math.sin(heading) +
                  (bike.body.translation().z - start.z) * Math.cos(heading),
           across: -side * bike.body.translation().x,
@@ -173,12 +178,16 @@ for (const [scenario, title] of [
     }, scenario);
     if (scenario === 'stopped' || scenario === 'overlap') console.log('Escort start',scenario,JSON.stringify(result));
     expect(result.mounted, JSON.stringify(result)).toBe(true);
-    if (scenario === 'pinned') {
+    if (scenario === 'pinned' || scenario === 'wide') {
       console.log('Pinned recovery', JSON.stringify(result));
       expect(result.maxStop).toBeGreaterThan(60);
       expect(result.wallContacts).toBeGreaterThan(60);
       expect(result.gasAgainstWall).toBe(0);
-      expect(-result.across).toBeGreaterThan(2);
+      expect(result.recontacts).toBe(0);
+      if (scenario === 'wide') {
+        expect(result.ahead).toBeGreaterThan(4);
+        expect(result.travel).toBeGreaterThan(15);
+      } else expect(-result.across).toBeGreaterThan(2);
       expect(result.travel).toBeGreaterThan(4);
     } else if (scenario === 'sideLeft' || scenario === 'sideRight') {
       console.log('Side contact', scenario, JSON.stringify(result));

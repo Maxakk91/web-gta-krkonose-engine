@@ -18,11 +18,11 @@ export function stepNativeTransmission(handling:Handling,previous:TransmissionSt
 }
 
 /** iOS CBike::ProcessControl passes null engine-inertia pointers to CalculateDriveAcceleration (0x100475608). */
-export function stepNativeMotorcycleTransmission(handling:Handling,gear:number,input:Omit<TransmissionInput,'hasDriveWheelContact'>){
+export function stepNativeBikeTransmission(handling:Handling,gear:number,input:Omit<TransmissionInput,'hasDriveWheelContact'>){
   return stepTransmission(handling,{gear},{...input,hasDriveWheelContact:false},true);
 }
 
-function stepTransmission(handling:Handling,previous:TransmissionState,input:TransmissionInput,iosMotorcycle:boolean){
+function stepTransmission(handling:Handling,previous:TransmissionState,input:TransmissionInput,iosBike:boolean){
   const {values,gears,maxReverseVelocity}=handling;
   requireAsset(Number.isInteger(previous.gear)&&previous.gear>=0&&previous.gear<=values.gears,'Invalid transmission gear.');
   requireAsset(Number.isFinite(input.throttle)&&Math.abs(input.throttle)<=1&&Number.isFinite(input.timeStep)&&input.timeStep>=0&&input.timeStep<=3,'Invalid transmission throttle or timestep.');
@@ -48,14 +48,14 @@ function stepTransmission(handling:Handling,previous:TransmissionState,input:Tra
         else{
           const fraction=f(1-f((state.gear-1)/(values.gears-1)));
           const boost=(values.handlingFlags&1)?5:(values.handlingFlags&2)?4:3;
-          speedMultiplier=f((iosMotorcycle?f(fraction*f(fraction*boost)):f(f(fraction*fraction)*boost))+1);
+          speedMultiplier=f((iosBike?f(fraction*f(fraction*boost)):f(f(fraction*fraction)*boost))+1);
         }
       }
       const cheatMultiplier=cheat==='perfect'?f(1.2):1,nitrosMultiplier=cheat==='nitros'?2:1;
       // The iOS executable rounds the nitrous multiplier before gearing and uses division for the final scale.
-      const engineAcceleration=f((iosMotorcycle?nitrosMultiplier:cheatMultiplier)*values.engineAcceleration);
+      const engineAcceleration=f((iosBike?nitrosMultiplier:cheatMultiplier)*values.engineAcceleration);
       const gearedAcceleration=f(speedMultiplier*engineAcceleration);
-      const scaledAcceleration=iosMotorcycle?f(f(cheatMultiplier*gearedAcceleration)/2.5):f(f(gearedAcceleration*nitrosMultiplier)*f(.4));
+      const scaledAcceleration=iosBike?f(f(cheatMultiplier*gearedAcceleration)/2.5):f(f(gearedAcceleration*nitrosMultiplier)*f(.4));
       let acceleration=f(f(scaledAcceleration*throttle)*timeStep);
       if(useInertia){
         const inertia=state.inertia!;

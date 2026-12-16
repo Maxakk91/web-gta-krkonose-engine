@@ -170,7 +170,11 @@ export class BicycleEscort{
    // departure followed by a stop leaves the same obstacle a few metres on.
    return {...COAST,accel:away*.65,swerve:now-block.release>.15?block.swerve??0:0};
   }
-  if(speedOf(rider.moveSpeed)>.025||speedOf(state.moveSpeed)>.012){
+  // A side escort can creep along with a wedged bicycle. Count that
+  // contact while both are below walking speed, but brake the car to
+  // a stop before changing direction.
+  const carSpeed=speedOf(state.moveSpeed);
+  if(speedOf(rider.moveSpeed)>.025||carSpeed>(beside(side) ? .025 : .012)){
    this.blockedRider=undefined;return pedals;
   }
   // Rear-wheel torque can be zero under load or during a rider animation.
@@ -189,7 +193,7 @@ export class BicycleEscort{
    this.blockedRider={since:now,last:now};return pedals;
   }
   block.last=now;
-  if(now-block.since<1)return pedals.brake>0?pedals:{...COAST,brake:.1};
+  if(now-block.since<1||carSpeed>.012)return pedals.brake>0?pedals:{...COAST,brake:.1};
   block.release=now;block.direction=away;
   if(away>0&&beside(side)){
    const f=rider.forward,alignment=f.x*state.forward.x+f.y*state.forward.y;

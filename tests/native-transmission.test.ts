@@ -2,7 +2,7 @@ import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {readHandling} from '../src/assets/handling';
 import {prepareHandling} from '../src/simulation/nativeHandling';
-import {stepNativeMotorcycleTransmission,stepNativeTransmission,type TransmissionInput} from '../src/simulation/nativeTransmission';
+import {stepNativeBikeTransmission,stepNativeTransmission,type TransmissionInput} from '../src/simulation/nativeTransmission';
 const handling=()=>prepareHandling(readHandling('DIAGNOSTIC 1200 2400 0 0 0 0 75 .8 .9 .5 5 180 24 10 R P 8 .6 0 35 1.2 .15 .02 .3 -.2 .55 .1 .25 .7 12345 0 0 1 2 3').records[0],0);
 const input:TransmissionInput={velocity:0,throttle:1,timeStep:1,hasDriveWheelContact:true};
 test('drive increment follows gear boost, throttle and native timestep independently of mass forces',()=>{
@@ -69,8 +69,33 @@ test('motorcycle gears and drive increments match iOS ARM64 float32 captures',()
  ] as const;
  for(const {id,gear,resultGear,acceleration,...input} of captures){
   const h=prepareHandling(records[id],id);
-  const result=stepNativeMotorcycleTransmission(h,gear,input);
+  const result=stepNativeBikeTransmission(h,gear,input);
   expect(result.state.gear).toBe(resultGear);
   expect(result.acceleration).toBe(acceleration);
+ }
+});
+
+test('bicycles shift and apply throttle like the mobile gearbox',()=>{
+ const {records}=readHandling(readFileSync('public/play/world/files/vehicles/handling.cfg','utf8'));
+ // scripts/research/bicycle-transmission.py runs the mobile function on
+ // these handling records. BMX and CHOPPERB agree for this set of speeds.
+ const captures=[
+  // initial gear, speed, throttle, step, BMX gear and drive, MTB gear and drive
+  [1,0,1,50/60,1,.0019200000679120421,1,.003333332948386669],
+  [1,0,6/255,50/60,1,.00004517647175816819,1,.0000784313670010306],
+  [1,.15,.5,50/60,2,.000645000021904707,2,.0009259257349185646],
+  [1,.28,1,1,4,.0006839999696239829,2,.0022222218103706837],
+  [1,.395,1,50/60,5,.00048000001697801054,3,.0009629628621041775],
+  [4,0,1,1,1,.0023040000814944506,1,.003999999724328518],
+  [1,-.023,-1,50/60,0,-.00215999991632998,0,-.0029999997932463884],
+  [0,.01,1,50/30,1,.0038400001358240843,1,.006666665896773338],
+  [3,.52,1,.5,3,0,4,.0003999999607913196],
+ ] as const;
+ for(const id of [171,172,173]){
+  const bike=prepareHandling(records[id],id);
+  for(const [gear,velocity,throttle,timeStep,g,a,mtbGear,mtbDrive] of captures){
+   const result=stepNativeBikeTransmission(bike,gear,{velocity,throttle,timeStep});
+   expect([result.state.gear,result.acceleration],bike.name+' at '+velocity).toEqual(bike.name==='MTB'?[mtbGear,mtbDrive]:[g,a]);
+  }
  }
 });
