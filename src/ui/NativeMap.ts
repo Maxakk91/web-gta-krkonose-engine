@@ -13,7 +13,7 @@ export function mapToWorld(x:number,y:number){return {x:x*6000-3000,z:y*6000-300
 /** A live blip: browser x/z, a sprite by eRadarSprite or a coloured trace `size` lines each way; `dz` is its height over
  * the player's (for the trace's up and down triangles), `shortRange` hides it off the radar, `fade` keeps its own
  * alpha instead of the distance fade. */
-export interface LiveBlip {x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean}
+export interface LiveBlip {x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}
 /** CRadar::CalculateBlipAlpha (0x583420): 255 - d/6 x 255, as an unsigned, no less than 70, kept to a byte. */
 export function blipAlpha(distance:number){const a=(255-Math.trunc(distance/6*255))>>>0;return Math.max(a,70)&255;}
 /** A gang territory (CRadar::DrawRadarGangOverlay): a browser x/z rectangle and its rgba colour. */
@@ -307,6 +307,7 @@ export class NativeMap {
     c.fillStyle='#111';c.beginPath();c.arc(n.x,n.y,nr,0,Math.PI*2);c.fill();
     c.font=`bold ${Math.round(nr*1.5)}px sans-serif`;c.textAlign='center';c.textBaseline='middle';c.fillStyle='#fff';c.fillText('N',n.x,n.y+1);c.textAlign='start';c.textBaseline='alphabetic';
    }
+   const touch=document.documentElement.classList.contains('touch');
    // CRadar::DrawBlips draws every trace blip first and the sprites after them. A trace sits at its radar point
    // limited to the rim, a box at the player's height, a triangle pointing up for one more than 2 above him and down
    // for one more than 4 below (ShowRadarTraceWithHeight), each with a black border a line wider, faded by distance.
@@ -314,8 +315,13 @@ export class NativeMap {
     if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
     // DrawCoordBlip tests short range only for sprites: a trace stays pinned to the rim.
     const r=radarPoint({x:blip.x-this.position.x,z:blip.z-this.position.z},viewHeading,range),d=Math.hypot(r.u,r.v);
-    const p=screen(limitRadarPoint(r)),s=blip.size??1,a=blip.fade?1:blipAlpha(d)/255,dz=blip.dz??0;
-    c.save();c.globalAlpha=a;
+    const p=screen(limitRadarPoint(r)),size=blip.size??1,a=blip.fade?1:blipAlpha(d)/255,dz=blip.dz??0;
+    // On a phone a one-line companion blip shrinks to two CSS pixels
+    // across, then the distance fade can wrap to near zero. Keep the
+    // script's friendly markers legible when the player needs to regroup.
+    const companion=touch&&blip.friendly&&size>0;
+    const s=companion?Math.max(2.5,size):size;
+    c.save();c.globalAlpha=companion?Math.max(.85,a):a;
     // The apex `tip` lines up (or down), the base `base` lines the other way, `half` lines either side.
     const tri=(half:number,up:boolean,colour:string,tip:number,base:number)=>{const k=up?-1:1;c.fillStyle=colour;c.beginPath();c.moveTo(p.x,p.y+k*tip*u);c.lineTo(p.x+half*u,p.y-k*base*u);c.lineTo(p.x-half*u,p.y-k*base*u);c.closePath();c.fill();};
     if(dz>2){tri(s+3,true,'#000',s+3,s+2);tri(s+1,true,blip.colour??'#fff',s+1,s+1);}

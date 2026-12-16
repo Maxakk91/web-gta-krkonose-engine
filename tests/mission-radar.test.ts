@@ -1,7 +1,7 @@
 import {expect,test} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
-import {ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
+import {BLIP_CHAR,BLIP_COORD,BLIP_CONTACT_POINT,BLIP_DISPLAY_BOTH} from '../src/engine/ScmRadar';
+import {PLAYER_PED_HANDLE,ScmMission,type ScmMissionWorld} from '../src/simulation/ScmMission';
 import {EntryExitManager} from '../src/world/nativeEntryExits';
 
 test('outdoor radar uses the entrance, retains indoor objectives and hides only mission contacts',()=>{
@@ -36,4 +36,20 @@ test('outdoor radar uses the entrance, retains indoor objectives and hides only 
  expect(doors.radarPosition(1,raw)).toEqual({x:1,y:2,z:1});
  globals.setInt32(game.onAMissionFlag,0,true);
  expect(m.radarBlips()).toHaveLength(2);
+});
+
+test('only a friendly entity receives the companion radar treatment',()=>{
+ const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const position={x:20,y:10,z:5};
+ const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
+  playerPed:()=>({position}),
+ } as ScmMissionWorld);
+ const radar=m.runtime.game.radar;
+ const ped=radar.setEntityBlip(BLIP_CHAR,PLAYER_PED_HANDLE,BLIP_DISPLAY_BOTH);
+ const point=radar.setCoordBlip(BLIP_COORD,position,BLIP_DISPLAY_BOTH);
+ radar.setFriendly(ped,true);
+ radar.setFriendly(point,true);
+ expect(m.radarBlips().map(b=>b.friendly)).toEqual([true,false]);
+ radar.setFriendly(ped,false);
+ expect(m.radarBlips().map(b=>b.friendly)).toEqual([false,false]);
 });

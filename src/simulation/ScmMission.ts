@@ -5433,7 +5433,7 @@ export class ScmMission {
   * up in the pools the script made it from. A blip whose display does not include the radar, or whose entity
   * has gone, is not drawn — which is what CRadar::DisplayThisBlip and a stale handle come to. */
  radarBlips(){
-  const blips:{x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean}[]=[];
+  const blips:{x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}[]=[];
   const player=this.world.playerPed().position,onMission=this.playerOnAMission();
   const hud=(i:number)=>{const [r,g,b]=HUD_COLOURS[i];return `rgb(${r},${g},${b})`;};
   for(const trace of this.runtime.game.radar.traces){
@@ -5449,7 +5449,7 @@ export class ScmMission {
    // UNK, otherwise the trace colour taken as unfriendly. Entity blips (DrawEntityBlip, unreversed) keep the flag.
    const colour=entity?radarTraceColour(trace.colour,trace.bright,trace.friendly)
     :trace.appearance===BLIP_FLAG_THREAT?hud(HUD_COLOUR_BLUE):trace.appearance===BLIP_FLAG_UNK?hud(HUD_COLOUR_RED):radarTraceColour(trace.colour,trace.bright,false);
-   blips.push({x:at.x,z:-at.y,sprite:trace.sprite||undefined,colour,size:trace.blipSize,dz:at.z-player.z,shortRange:trace.shortRange,fade:trace.fade});
+   blips.push({x:at.x,z:-at.y,sprite:trace.sprite||undefined,colour,size:trace.blipSize,dz:at.z-player.z,shortRange:trace.shortRange,fade:trace.fade,friendly:entity&&trace.friendly});
   }
   return blips;
  }

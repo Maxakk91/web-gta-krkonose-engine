@@ -6,6 +6,7 @@
 // --touch --ryder continues on foot through the house to the next mission.
 // --incidents records bicycle exits, damage to nearby and distant cars and changes to the wanted level.
 // --pass-traffic compares early steering around oncoming and stopped cars with the usual fixed route.
+// --regroup brakes for a trailing companion before leaving radar range on the trip home.
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
@@ -23,6 +24,7 @@ const full = process.argv.includes('--full');
 const watch = process.argv.includes('--watch');
 const ryder = process.argv.includes('--ryder');
 const follow = process.argv.includes('--follow');
+const regroup = process.argv.includes('--regroup');
 const passTraffic = process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
 const stageHold = process.argv.includes('--stage-hold');
@@ -262,6 +264,7 @@ function observe(keepDamage = false) {
       });
     }
   }
+  if (t && row.control) row.friendly = m.radarBlips().filter(b => b.friendly);
   row.friends = [65, 66, 67].map(local).map((h) => (h > 1 && w.pedExists(h) ? w.pedPosition(h) : null));
   if (t && row.control) row.convoy = row.friends.map((point, index) => {
     if (!point) return null;
@@ -492,7 +495,7 @@ try {
   }
   console.log('House');
   const deadline = Date.now() + (watch ? 900000 : 480000);
-  let stagedAt, awayAt, heldAt, heldPosition, returnedAt;
+  let stagedAt, awayAt, heldAt, heldPosition, returnedAt, waitingAt;
   for (;;) {
     const s = await page.evaluate(observe);
     if (stageHold && s.ip === 7319 && s.ride && s.rider?.inRange && !awayAt && s.rider.position.x > 1050) {
@@ -697,6 +700,24 @@ try {
       if (s.ms < reverseUntil) keys.splice(0, keys.length, 'KeyS', ...(inBowl ? [] : [reverseTurn]));
     }
     if (passTraffic && riding) steerClear(s, keys);
+    // React to the friendly marker, leaving room to slow down before
+    // the script freezes the companion. Never move either bike directly.
+    if (regroup && riding && route === home) {
+      const {x,y,speed} = s.ride;
+      const [endX,endY] = home.at(-1);
+      const behind = s.friendly.find(b => Math.hypot(b.x-endX,b.z+endY) > Math.hypot(x-endX,y-endY));
+      const gap = behind ? Math.hypot(behind.x-x,behind.z+y) : 0;
+      if (gap > (waitingAt === undefined ? 90 : 48)) {
+        if (waitingAt === undefined) console.log('Waiting for companion',s.ms,leg,Math.round(gap));
+        waitingAt ??= s.ms;
+        keys.splice(0,keys.length,...(speed > 0.5 ? ['Space'] : []));
+        stalledAt = undefined;
+        reverseUntil = 0;
+      } else if (waitingAt !== undefined) {
+        console.log('Resumed after',s.ms-waitingAt,leg,Math.round(gap));
+        waitingAt = undefined;
+      }
+    }
     const applied = await drive(keys, !!s.ride);
     if (phone) {
       held.clear();

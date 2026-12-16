@@ -64,3 +64,46 @@ test('a phone sets the radar to blips only or off, and opens the map from the pa
  await page.reload();await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('grove-display-v1')!).radarMode)).toBe('off');
  expect(errors).toEqual([]);
 });
+
+test('the phone radar keeps a distant companion visible on its rim',async({page})=>{
+ await page.goto('/models.html');
+ const rows=await page.evaluate(async()=>{
+  const path='/src/ui/NativeMap.ts';
+  const {NativeMap}=await import(path);
+  const host=document.createElement('div');
+  document.body.append(host);
+  const map=new NativeMap(host,new Promise(()=>{}));
+  map.showRadar(true,true);
+  map.setRadarMode('blips');
+  const canvas=host.querySelector<HTMLCanvasElement>('.minimap-button canvas')!;
+  const ctx=canvas.getContext('2d')!;
+  const sample=(touch:boolean,friendly:boolean,distance:number,dz=0)=>{
+   document.documentElement.classList.toggle('touch',touch);
+   map.setLiveBlips([{x:distance,z:0,dz,colour:'rgb(20,25,200)',size:1,friendly}]);
+   map.update({x:0,z:0},0,{range:100,viewHeading:0});
+   const {data}=ctx.getImageData(0,0,canvas.width,canvas.height);
+   let pixels=0,alpha=0;
+   for(let i=0;i<data.length;i+=4){
+    if(data[i+2]<=data[i]+20)continue;
+    pixels++;
+    alpha=Math.max(alpha,data[i+3]);
+   }
+   return {pixels,alpha};
+  };
+  return {
+   desktop:sample(false,true,500),other:sample(true,false,500),
+   square:sample(true,true,500),above:sample(true,true,1200,10),below:sample(true,true,1200,-10),
+   removed:sample(true,false,500),
+  };
+ });
+ console.log('Radar companion',JSON.stringify(rows));
+ for(const normal of [rows.desktop,rows.other,rows.removed]){
+  expect(normal.pixels).toBeGreaterThan(0);
+  expect(normal.pixels).toBeLessThan(50);
+  expect(normal.alpha).toBeLessThan(130);
+ }
+ for(const marker of [rows.square,rows.above,rows.below]){
+  expect(marker.pixels).toBeGreaterThan(100);
+  expect(marker.alpha).toBeGreaterThanOrEqual(200);
+ }
+});
