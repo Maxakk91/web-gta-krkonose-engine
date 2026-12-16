@@ -64,7 +64,10 @@ function steerClear(s, keys) {
     const ahead = (c.x - x) * fx + (c.y - y) * fy;
     const left = (c.y - y) * fx - (c.x - x) * fy;
     const alignment = c.fx * fx + c.fy * fy;
-    if (c.order || ahead < 1 || (alignment > -0.65 && Math.hypot(c.vx, c.vy) > 1)) continue;
+    // A stationary mission car can block the lane too. Give the moving
+    // escort its usual space to take up position alongside the rider.
+    const moving = Math.hypot(c.vx, c.vy) > 1;
+    if (ahead < 1 || (moving && (c.order || alignment > -0.65))) continue;
     const eta = ahead / Math.max(1, speed - c.vx * fx - c.vy * fy);
     const cross = left + (c.vy * fx - c.vx * fy) * eta;
     const radius = c.width * Math.abs(alignment) + c.length * Math.abs(c.fy * fx - c.fx * fy);
