@@ -644,7 +644,8 @@ export class ScriptCarMissions{
     const rider=escort&&{bike:target,pedals:target.pedalPressures,position:p,velocity:v,moveSpeed,forward,right,bounds:b};
     if(escort&&rider){
      const avoid=escort.avoid(state,o,rider,side,this.seconds);
-     if(avoid)return avoid;
+     // Both braking and steering away interrupt a pending reverse.
+     if(avoid){escort.resetRecovery();return avoid;}
     }
     const station=escortStation(side,{position:{x:p.x,y:-p.z},right,forward,moveSpeed,halfWidth:b.x,halfLength:b.y},{halfWidth:o.x,halfLength:o.y});
     const pedals=steerInEscort(state,station,forward,moveSpeed,weave);

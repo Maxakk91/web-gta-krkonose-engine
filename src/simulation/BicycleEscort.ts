@@ -104,10 +104,7 @@ export class BicycleEscort{
    if((matching&&along>=o.y+b.y+1)||now-this.riderBrakedAt>=1)this.riderBrakedAt=undefined;
   }
   const turning=this.riderBrakedAt!==undefined;
-  if(turning||catching||crossingRider(state,p,v,b,o)){
-   this.resetRecovery();
-   return {...COAST,brake:1};
-  }
+  if(turning||catching||crossingRider(state,p,v,b,o))return {...COAST,brake:1};
   // At its station the escort coasts with straight wheels. If it is
   // still drifting across the lane at that point it can pin a bicycle
   // alongside it. Correct the heading before the near corner closes in.

@@ -1761,3 +1761,26 @@ test('an escort switches to the road using the player even when its leader stays
  missions.step(1/60);
  expect(missions.mission(driver.car)).toBe('escort');
 });
+
+test('yielding to a bicycle drifting across the lane ends an old reverse maneuver',()=>{
+ const ai=new ScriptCarMissions(()=>undefined),car=sized(0,0).car;
+ const rear=vi.fn(()=>true),velocity={x:0,y:0,z:0},bike=sized(0,-8,velocity);
+ Object.assign(car,{frontBlocked:true,reverseClear:rear});
+ Object.assign(bike.raw,{modelId:481});
+ ai.player=()=>({position:bike.at,velocity,vehicle:bike.car});
+ ai.carMission(car,{mission:29,target:bike.car,cruise:30,style:3});
+ for(let i=0;i<20;i++)ai.step(.02);
+ expect(car.autopilot!.native!.gas).toBeLessThan(0);
+ car.frontBlocked=false;
+ rear.mockClear();
+ Object.assign(bike.at,{x:2.7,z:0});
+ Object.assign(velocity,{x:-2,z:-4});
+ ai.step(.02);
+ expect(car.autopilot!.native!.steerAngle).not.toBe(0);
+ expect(car.autopilot!.native!.gas).toBe(0);
+ Object.assign(bike.at,{x:0,z:-8});
+ Object.assign(velocity,{x:0,z:0});
+ ai.step(.02);
+ expect(car.autopilot!.native!.gas).toBeGreaterThan(0);
+ expect(rear).not.toHaveBeenCalled();
+});
