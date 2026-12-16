@@ -26,11 +26,15 @@ try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + port + '/models.html');
   const results = await page.evaluate(async (items) => {
-    const [{ openStaticWorld }, { openWorldPedestrians }, { openStaticWorldVehicles }, { loadWorldAnimationBlock }] =
-      await Promise.all(['staticWorldArchive', 'worldPedestrians', 'staticWorldVehicles', 'worldPedAnimations']
+    const [{ openWorldPedestrians }, { openStaticWorldVehicles }, { loadWorldAnimationBlock }] =
+      await Promise.all(['worldPedestrians', 'staticWorldVehicles', 'worldPedAnimations']
         .map(name => import('/src/assets/' + name + '.ts')));
     const url = new URL('/play/world/', location.href).href;
-    const source = await openStaticWorld(url);
+    const [{ openStaticWorldSource }, { ScriptObjectViews }, { THREE }] = await Promise.all(
+      ['/src/assets/staticWorldSource.ts', '/src/simulation/ScriptObjectViews.ts', '/tests/fixtures/native-render-dependencies.ts']
+        .map(path => import(path)));
+    const { source, ideRecords } = await openStaticWorldSource(url);
+    const views = new ScriptObjectViews(new THREE.Scene(), url, ideRecords);
     const pedestrians = await openWorldPedestrians(url);
     const vehicles = await openStaticWorldVehicles(source);
     for (const item of items) {
@@ -38,6 +42,13 @@ try {
       try {
         if (kind === 'animation') {
           if (!await loadWorldAnimationBlock(source, value)) throw Error('No archive entry');
+        } else if (kind === 'object') {
+          const model = views.scriptObjectModel(value);
+          if (!model) throw Error('No scene model');
+          try {
+            await model.retain(item);
+            if (!model.resident()) throw Error('No resident scene model');
+          } finally { model.release(item); }
         } else if (kind === 'vehicle') {
           const id = Number(value);
           try { await vehicles.retainModel(id, item); }
@@ -53,6 +64,7 @@ try {
         item.result = String(error).replace(/[\t\n\r]/g, ' ');
       }
     }
+    views.dispose();
     return items;
   }, [...entries.values()].map(item => ({ ...item, scripts: item.scripts.size })));
   const columns = ['kind', 'value', 'count', 'scripts', 'first', 'result'];

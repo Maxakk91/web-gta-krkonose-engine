@@ -98,8 +98,14 @@ await withSources(async (load) => {
         const { type, value } = parameters[0];
         // Variable operands are storage offsets, never literal model IDs.
         const id = [1, 4, 5].includes(type) ? value : undefined;
-        const kind = id > 0 && id < 290 ? 'pedestrian' : id >= 400 && id <= 611 ? 'vehicle' : 'other';
-        requests.push([name, offset, kind, id ?? '']);
+        if (id < 0) {
+          const nameRef = header.objectNames[-id];
+          if (!nameRef) throw Error('Missing used-object entry ' + id);
+          requests.push([name, offset, 'object', nameRef.toLowerCase()]);
+        } else {
+          const kind = id > 0 && id < 290 ? 'pedestrian' : id >= 400 && id <= 611 ? 'vehicle' : 'other';
+          requests.push([name, offset, kind, id ?? '']);
+        }
       }
       if (!commands.has(op)) continue;
       if (!ops.has(op)) ops.set(op, []);

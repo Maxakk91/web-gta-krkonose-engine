@@ -25,7 +25,7 @@ The [animation probe](../../../tests/browser/script-animation-streaming.spec.ts)
 
 ### Archive survey
 
-The [results](mission-assets.tsv) record the first script offset, number of scripts and total uses for each distinct request. Two runs returned identical results. Of 2,060 request sites, 42 had variable operands and 529 were numeric IDs outside the ordinary pedestrian and vehicle ranges, including objects and direct slot requests. The browser decoded the following literal requests.
+The [results](mission-assets.tsv) record the first script offset, number of scripts and total uses for each distinct request. Two runs returned identical results. Of 2,060 request sites, 42 had variable operands and 324 were numeric IDs outside the ordinary pedestrian and vehicle ranges. The [object and shop checks](scene-loading.md) cover 205 references through the used-object table and separately exercise nine of the variable sites. The browser decoded the following literal requests.
 
 | Resource | Sites | Distinct | Decoded |
 |---|---:|---:|---:|
@@ -33,7 +33,8 @@ The [results](mission-assets.tsv) record the first script offset, number of scri
 | Ordinary pedestrian | 583 | 153 | 153 |
 | Vehicle | 451 | 148 | 148 |
 | Animation block | 306 | 73 | 72 |
-| Total | 1,489 | 405 | 404 |
+| Named object | 205 | 156 | 156 |
+| Total | 1,694 | 561 | 560 |
 
 The archive has no entry for `abcdfets`, requested in `gf_date.scm` at 24094 and 24193. After a confirmed absence, an explicit request can use the existing missing-clip fallback. The block stays unavailable to animation consumers. Failed downloads and model dependencies cannot use this fallback. The survey checks decoding only. It cannot establish appearance, timing or whether a script reaches a particular instruction.
 
