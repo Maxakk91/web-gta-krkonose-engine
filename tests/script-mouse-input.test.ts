@@ -132,3 +132,19 @@ test('multiple redraws contribute motion to one mission frame and pausing discar
   expect(input.scriptMouseMovement).toEqual({x:0,y:0});
  }finally{input.dispose();}
 });
+
+test('auto-repeat after resume restores held controls without replaying actions or letters',()=>{
+ const {input,target}=setup(false);
+ const key=(code:string,repeat=false)=>target.dispatchEvent(Object.assign(new Event('keydown'),{code,repeat}));
+ const letter=input.onLetter=vi.fn();
+ try{
+  key('KeyF');expect(input.consume('KeyF')).toBe(true);
+  input.clear();
+  key('KeyF',true);key('KeyW',true);
+  expect(input.down('KeyW')).toBe(true);expect(input.consume('KeyW')).toBe(false);
+  expect(input.consume('KeyF')).toBe(false);
+  expect(letter).toHaveBeenCalledTimes(1);
+  target.dispatchEvent(Object.assign(new Event('keyup'),{code:'KeyF'}));
+  key('KeyF');expect(input.consume('KeyF')).toBe(true);
+ }finally{input.dispose();}
+});

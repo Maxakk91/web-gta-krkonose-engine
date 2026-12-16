@@ -155,3 +155,20 @@ test('a pad\'s shake rumbles the pad played, where the browser can',()=>{
  // A pad without one, or none at all, is left alone.
  expect(()=>{new GamepadInput(input,()=>[{...pad,vibrationActuator:null}]).rumble(300,.5);new GamepadInput(input,()=>[]).rumble(300,.5);}).not.toThrow();
 });
+
+test('a held button survives resume and remapping without another press',()=>{
+ const {input,press,gamepad}=setup();
+ const frame=(context:'foot'|'menu'|'vehicle')=>{input.frameStart();gamepad.poll(1/30,context);};
+ try{
+  press('triangle',true);frame('foot');expect(input.consume('KeyF')).toBe(true);
+  input.clear();frame('menu');
+  press('cross',true);frame('menu');
+  input.clear();frame('vehicle');
+  expect(input.down('KeyF')).toBe(true);expect(input.consume('KeyF')).toBe(false);
+  expect(input.vehiclePedals().accelerate).toBe(1);expect(input.consume('KeyW')).toBe(false);
+  frame('foot');
+  expect(input.down('ShiftLeft')).toBe(true);expect(input.consume('ShiftLeft')).toBe(false);
+  press('triangle',false);frame('foot');
+  press('triangle',true);frame('foot');expect(input.consume('KeyF')).toBe(true);
+ }finally{input.dispose();}
+});

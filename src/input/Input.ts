@@ -48,12 +48,15 @@ export class Input {
       if (e.code === 'Escape') { if (!e.repeat && !(e.target as HTMLElement).closest('input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]), select, textarea')) onPause(); return; }
       if ((e.target as HTMLElement).closest('input, select, button')) return;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Home'].includes(e.code) || takesBrowserShortcut(e)) e.preventDefault();
+      // Pause and overlays clear the input state. Auto-repeat can restore
+      // a continuous action, but cannot press Enter Vehicle a second time.
+      if (e.repeat) { this.physical.add(e.code); return; }
       // CCheat::DoCheats feeds every standard key just pressed to the cheat string: a digit, the space or a punctuation
       // key breaks a code being typed (it can match nothing itself).
       if (!this.physical.has(e.code)) {
         // Gameplay may consume Space before the script update. Preserve
         // its edge independently, including a tap between two frames.
-        if (!e.repeat && ['Space','Enter','NumpadEnter'].includes(e.code)) this.pressed.add('SceneSkip');
+        if (['Space','Enter','NumpadEnter'].includes(e.code)) this.pressed.add('SceneSkip');
         this.holdPhysical(e.code);
         if (/^Key[A-Z]$/.test(e.code)) this.onLetter?.(e.code.slice(3)); else if (/^Digit[0-9]$/.test(e.code)) this.onLetter?.(e.code.slice(5)); else if (e.code === 'Space' || /^(Minus|Equal|Comma|Period|Slash|Semicolon|Quote|Backquote|BracketLeft|BracketRight|Backslash)$/.test(e.code)) this.onLetter?.(' ');
       }

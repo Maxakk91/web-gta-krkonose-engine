@@ -64,13 +64,17 @@ test('a complete Space tap between frames skips exactly the visible scene',async
   await tutorial(page);
 });
 
-test('a controller reconnecting with Cross held cannot skip the opening',async({page})=>{
+async function openingController(page:Page){
   await page.addInitScript(()=>{
     const pad={connected:true,mapping:'standard',axes:[0,0,0,0],
       buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
     Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>pad.connected?[pad]:[]});
     (window as any).openingPad=pad;
   });
+}
+
+test('a controller reconnecting with Cross held cannot skip the opening',async({page})=>{
+  await openingController(page);
   await start(page);
   await page.waitForFunction(()=>{
     const scene=(window as any).__game?.missionForProfiling()?.runtime.game.cutscene;
@@ -559,3 +563,45 @@ test('clearing a skipped prologue retires its active subtitle before the alley f
  expect(after.text).toBe('');
  await tutorial(page);
 });
+
+for(const device of ['keyboard','gamepad'] as const){
+  test(`holding Enter Vehicle across pause keeps the first BMX mounted on ${device}`,async({page},info)=>{
+    if(device==='gamepad')await openingController(page);
+    const enter=async(down:boolean)=>{
+      if(device==='keyboard')return down?page.keyboard.down('KeyF'):page.keyboard.up('KeyF');
+      await page.evaluate(held=>{
+        (window as any).openingPad.buttons[3]={pressed:held,value:held?1:0};
+      },down);
+    };
+    const advance=async(ms:number)=>{
+      const end=await page.evaluate(delta=>(window as any).__game.gameTimeMs()+delta,ms);
+      await page.waitForFunction(t=>(window as any).__game.gameTimeMs()>=t,end);
+    };
+    await page.goto('/?campaign');
+    for(const name of ['Start Game','New Game','Start new game']){
+      await page.getByRole('button',{name,exact:true}).click({timeout:60000});
+    }
+    await page.waitForFunction(()=>(window as any).__game?.missionForProfiling()?.runtime.game.cutscene.running);
+    await page.keyboard.press('Space');
+    await tutorial(page);
+    await enter(true);
+    await page.waitForFunction(()=>!!(window as any).__game.fleet().occupiedBike,undefined,{timeout:12000});
+    await advance(500);
+    await page.keyboard.press('Escape');
+    const resume=page.getByRole('button',{name:'Resume game'});
+    await expect(resume).toBeVisible();
+    const paused=await page.evaluate(()=>(window as any).__game.gameTimeMs());
+    await page.screenshot({path:info.outputPath('pause.png')});
+    expect(await page.evaluate(()=>(window as any).__game.gameTimeMs())).toBe(paused);
+    await resume.click();
+    if(device==='keyboard')await enter(true); // Browser auto-repeat while F stays down.
+    await advance(200);
+    await enter(false);
+    await advance(1800);
+    await page.screenshot({path:info.outputPath('resume.png')});
+    expect(await page.evaluate(()=>!!(window as any).__game.fleet().occupiedBike)).toBe(true);
+    await enter(true);
+    await page.waitForFunction(()=>!(window as any).__game.fleet().occupiedBike,undefined,{timeout:5000});
+    await enter(false);
+  });
+}

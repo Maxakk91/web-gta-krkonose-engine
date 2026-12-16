@@ -27,10 +27,21 @@ const AIRCRAFT:Readonly<Partial<Record<PadButton,string>>>={...VEHICLE,circle:'K
 /** What the pad plays: on foot, through a scope, at the wheel, flying, or a menu. */
 export type PadContext='foot'|'scope'|'vehicle'|'aircraft'|'menu';
 const MAPS:Readonly<Record<Exclude<PadContext,'menu'>,Readonly<Partial<Record<PadButton,string>>>>>={foot:FOOT,scope:SCOPE,vehicle:VEHICLE,aircraft:AIRCRAFT};
-/** The keys a pad's pressed buttons hold in a context. */
+/** Map holds and new presses together. The button history survives a menu
+ * or a change of controls even when the corresponding key changes. */
+function mapButtons(pressed:readonly boolean[],context:PadContext,held:Set<string>,previous?:readonly boolean[],fresh?:Set<string>){
+ held.clear();fresh?.clear();
+ if(context==='menu')return;
+ const map=MAPS[context];
+ for(const [name,index] of PAD_BUTTONS){
+  const code=map[name];if(!code||!pressed[index])continue;
+  held.add(code);
+  if(!previous?.[index])fresh?.add(code);
+ }
+}
 export function padCodes(pressed:readonly boolean[],context:Exclude<PadContext,'menu'>):Set<string>{
- const map=MAPS[context],codes=new Set<string>();
- for(const [name,index] of PAD_BUTTONS){const code=map[name];if(code&&pressed[index])codes.add(code);}
+ const codes=new Set<string>();
+ mapButtons(pressed,context,codes);
  return codes;
 }
 /** A stick's dead zone (a resting stick drifts) and the camera's turn at full deflection, in mouse pixels a second. */
@@ -48,6 +59,8 @@ export class GamepadInput {
  /** The family of the pad played last. */
  family:PadFamily='xbox';
  private held=new Set<string>();
+ private readonly mapped=new Set<string>();
+ private readonly fresh=new Set<string>();
  private previous?:{slot:number;id?:string;pressed:boolean[]};
  constructor(private readonly input:Input,private readonly pads:()=>readonly (PadState|null)[]=()=>(navigator.getGamepads?.()??[]) as readonly (PadState|null)[]){}
  /** A pad's shake (CPad::StartShake) on the pad played, where the browser can rumble it: `strength` 0 to 1. */
@@ -79,13 +92,14 @@ export class GamepadInput {
   const [lx=0,ly=0,rx=0,ry=0]=pad.axes,dead=(x:number,y:number)=>Math.hypot(x,y)<STICK_DEAD_ZONE;
   if(pressed.some(Boolean)||!dead(lx,ly)||!dead(rx,ry))this.lastUsed=now;
   // The game's keys: the buttons held now, the ones let go released once the frame has seen them.
-  const codes=context==='menu'?new Set<string>():padCodes(pressed,context);
+  const codes=this.mapped;
+  mapButtons(pressed,context,codes,previous,this.fresh);
   for(const code of this.held)if(!codes.has(code)){this.held.delete(code);this.input.releaseAfterFrame(code,'gamepad');}
   for(const code of codes){
    const wasHeld=this.held.has(code);
    if(wasHeld&&this.input.heldBy(code,'gamepad'))continue;
    // Input.clear() can run between two polls. Restore a held button without generating another press.
-   this.held.add(code);this.input.hold(code,'gamepad',!wasHeld);
+   this.held.add(code);this.input.hold(code,'gamepad',!wasHeld&&this.fresh.has(code));
   }
   // The left stick as the touch stick's analog walk (a light push walks, the PC's Alt) and steer.
   if(context!=='menu'&&!dead(lx,ly)){
