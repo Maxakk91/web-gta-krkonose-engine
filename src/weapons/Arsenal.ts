@@ -76,7 +76,7 @@ export class Arsenal {
   const photo=this.weapons.photoCameraEffect&&!!scope;
   const forced=this.weapons.forceCrosshair,mode=photo?'camera':this.weapons.firstPerson,circle=!mode&&(forced||w.id>=22&&w.id<=33||w.id===37||w.id===38);
   const image=mode==='sniper'||mode==='camera'?scope:mode==='rocket'||mode==='rocketHs'?this.hudSprites.siterocket:circle?this.hudSprites.siteM16:undefined;
-  this.crosshair.hidden=!(this.weapons.aiming||forced||photo)||this.open||!mode&&!circle;
+  this.crosshair.toggleAttribute('hidden',!(this.weapons.aiming||forced||photo)||this.open||!mode&&!circle);
   const scoped=(mode==='sniper'||mode==='camera')&&!!image,rocket=!!mode&&!scoped&&mode!=='sniper'&&mode!=='camera'&&!!image;
   this.crosshair.classList.toggle('native-scope',scoped);this.crosshair.classList.toggle('camera',scoped&&mode==='camera');
   this.crosshair.classList.toggle('native-rocket',rocket);this.crosshair.classList.toggle('native-site',circle&&!!image);

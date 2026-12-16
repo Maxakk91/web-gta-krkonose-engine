@@ -55,7 +55,7 @@ export class Hud {
     const radio=this.nameEls?.radio??this.element.querySelector<HTMLElement>('.radio-name')!;
     const els=this.nameEls??={radio,zone:this.element.querySelector<HTMLElement>('.location')!,vehicle:this.element.querySelector<HTMLElement>('.vehicle-name')!};
     if(!paused){if(!widescreen&&inVehicle&&this.radioPending){this.radioPending=false;this.radioLeftMs=2500;}else this.radioLeftMs=Math.max(0,this.radioLeftMs-dtMs);}
-    radio.hidden=!inVehicle||paused||widescreen||this.radioLeftMs<=0;
+    radio.toggleAttribute('hidden',!inVehicle||paused||widescreen||this.radioLeftMs<=0);
     // CHud::Draw skips DrawAreaName and DrawVehicleName in widescreen, so their fades and timers wait (CSS hides them).
     if(paused||widescreen)return;
     const out=this.names.update(dtMs,{...frame,message:!!(this.terrainNotice||this.messageText),bigMessage:this.element.classList.contains('white-middle')||this.missionTitleShowing});
@@ -66,7 +66,7 @@ export class Hud {
     }
   }
   /** CHud::DrawAmmo's text, or undefined when it draws nothing. */
-  ammo(text:string|undefined){this.ammoText.hidden=text===undefined;if(text!==undefined&&this.ammoText.textContent!==text)this.ammoText.textContent=text;}
+  ammo(text:string|undefined){this.ammoText.toggleAttribute('hidden',text===undefined);if(text!==undefined&&this.ammoText.textContent!==text)this.ammoText.textContent=text;}
   /** hud.txd's fist raster (SPRITE_FIST), which CHud::DrawWeaponIcon draws for an unarmed ped; the drawn fist stands in
    * until it loads. */
   fistIcon?:string;

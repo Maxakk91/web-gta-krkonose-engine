@@ -5319,6 +5319,7 @@ async function boot() {
   /** The frames drawn as the game is first held, and after anything that may change what is behind the menu. */
   const HELD_REDRAWS=3,HELD_REDRAW_MS=2000;let heldRedraws=HELD_REDRAWS,heldDrawnAt=-Infinity;
   const redrawHeld=()=>{heldRedraws=HELD_REDRAWS;};
+  const heldDrawDue=(now:number)=>heldRedraws>0||now-heldDrawnAt>=HELD_REDRAW_MS;
   for(const type of ['pointerdown','keydown','input','change','resize'] as const)window.addEventListener(type,redrawHeld,{capture:true,passive:true});
   canvas.addEventListener('webglcontextrestored',redrawHeld);
   // Sample the player, current script help and scene eligibility together.
@@ -5682,6 +5683,13 @@ async function boot() {
     if(last!==frameBaseline)dt=0;
     last=Math.max(now,last);
     const menuHeld=paused||!!navigation?.open||arsenal.open;
+    // Poll the menu on every menu tick. Between title redraws there is no
+    // running session to present. Loading and in-game overlays still need service.
+    if(!started&&paused&&!menuLoading&&!modelLoad&&!navigation?.open&&!arsenal.open&&!heldDrawDue(now)){
+      input.finishScriptFrame();
+      input.dropPresses();
+      return;
+    }
     // Measure play on foot, at the wheel and in the air separately. Held frames do not steer mobile quality.
     if(quality?.active){const scene=!!mission&&(mission.runtime.game.cutscene.running||mission.runtime.game.widescreenOn);
      const playing=started&&!menuHeld&&!streamingPaused()&&!interiorTransfer&&!scene&&document.visibilityState==='visible';
@@ -6704,7 +6712,7 @@ async function boot() {
         };
       }
     }
-    const aircraft=fleet?.controlledPlane;hud.element.classList.toggle('flying',!!aircraft);flightInstruments.hidden=!aircraft;if(aircraft)flightInstruments.textContent=touch
+    const aircraft=fleet?.controlledPlane;hud.element.classList.toggle('flying',!!aircraft);flightInstruments.toggleAttribute('hidden',!aircraft);if(aircraft)flightInstruments.textContent=touch
      // A phone's short screen gets one line, a stall first: the name shows below and the buttons say what they do.
      ?`${aircraft.stall?'STALL — lower nose · ':''}${Math.round(aircraft.airspeed*3.6)} km/h · ${Math.round(aircraft.altitude)} m${aircraft.retractableGear?` · Gear ${aircraft.gearUp?'UP':'DOWN'}`:''}${aircraft.modelId===520?` · ${aircraft.vtol?'VERTICAL':'FORWARD'}`:''}`
      :`${aircraft.name} · ${Math.round(aircraft.airspeed*3.6)} km/h · ${Math.round(aircraft.altitude)} m AGL · Throttle ${Math.round(aircraft.throttle*100)}% · Gear ${aircraft.gearUp?'UP':'DOWN'}${aircraft.modelId===520?` · ${aircraft.vtol?'VERTICAL':'FORWARD'} [T]`:''}${aircraft.armed?` · Guns [Ctrl]${aircraft.rocketsArmed?` · Rockets [B]`:''}`:''}${aircraft.stall?' · STALL — lower nose':''} | W/S throttle · ↓/↑ pitch · A/D bank · Q/E turn · G gear · Space ${aircraft.helicopter||aircraft.modelId===520&&aircraft.vtol?'hover':'brake'}${aircraft.remoteControlled?' · Remote control':' · F exit'}`;
@@ -6881,8 +6889,10 @@ async function boot() {
     // swapped in) or every two seconds, not ten times a second: a phone left on the title or paused keeps its GPU, and
     // its battery, idle. The map's own canvas draws independently.
     let draw=true;
-    if(!started||menuHeld||modelLoad){if(heldRedraws>0)heldRedraws--;else if(now-heldDrawnAt<HELD_REDRAW_MS)draw=false;if(draw)heldDrawnAt=now;}
-    else heldRedraws=HELD_REDRAWS;
+    if(!started||menuHeld||modelLoad){
+      draw=heldDrawDue(now);
+      if(draw){heldDrawnAt=now;if(heldRedraws>0)heldRedraws--;}
+    }else redrawHeld();
     if(draw){
     render.lighting.water.textureTimeMs=gameTimeMs;
     render.update(dt, alpha, input, elapsed, paused||streamingPaused()||!!navigation?.open||arsenal.open, aimCameraPrepared);

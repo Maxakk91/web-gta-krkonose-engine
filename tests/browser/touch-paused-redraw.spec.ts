@@ -10,7 +10,26 @@ test('a phone on the title or paused stops redrawing the held world, and draws a
  const frames=()=>page.evaluate(()=>(window as any).__game.state().frameProfile.frames as number);
  const drawnOver=async(ms:number)=>{const a=await frames();await page.waitForTimeout(ms);return (await frames())-a;};
  // The start screen holds the world too: once it has settled, four seconds draw a few frames, not forty.
- await page.waitForTimeout(6000);const title=await drawnOver(4000);console.log('TITLE FRAMES '+title);expect(title).toBeLessThanOrEqual(6);
+ await page.waitForTimeout(6000);
+ const title=await page.evaluate(async()=>{
+  const game=(window as any).__game,hud=game.hud(),update=hud.update;
+  const frames=()=>game.state().frameProfile.frames;
+  const start=frames();
+  let updates=0,writes=0;
+  hud.update=function(...args:unknown[]){updates++;return update.apply(this,args);};
+  const observer=new MutationObserver(records=>{writes+=records.length;});
+  for(const el of document.querySelectorAll('.flight-instruments,.weapon-crosshair,.weapon-ammo,.radio-name'))
+   observer.observe(el,{attributeFilter:['hidden']});
+  try{
+   await new Promise(resolve=>setTimeout(resolve,4000));
+   return {draws:frames()-start,updates,writes};
+  }finally{observer.disconnect();hud.update=update;}
+ });
+ console.log('TITLE ACTIVITY',title);
+ expect(title.draws).toBeGreaterThan(0);
+ expect(title.draws).toBeLessThanOrEqual(6);
+ expect(title.updates).toBe(title.draws);
+ expect(title.writes).toBe(0);
  await explore.click();
  await page.waitForFunction(()=>(window as any).__game?.state()?.player?.grounded===true,undefined,{timeout:90000});
  await endStoryMission(page);
