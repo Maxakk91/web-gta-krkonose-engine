@@ -37,7 +37,14 @@ export class FrontendMapView {
   const f=this.toFrame(m.x,m.y);this.pan((f.x-b.u)*FRONTEND_MAP_FRAME,(f.y-b.v)*FRONTEND_MAP_FRAME);
  }
  centreOn(x:number,y:number){this.cx=x;this.cy=y;this.clamp();}
- reset(){this.cx=.5;this.cy=.5;this.half=FRONTEND_MAP_FIT;}
+ /** CMenuManager::Initialise opens at maximum zoom on the player. Selecting
+  * a distant preset needs enough room to show both ends of the trip. */
+ focus(player:{x:number;y:number},destination=player){
+  const extent=Math.max(Math.abs(destination.x-player.x),Math.abs(destination.y-player.y));
+  const span=Math.min(1,Math.max(FRONTEND_MAP_FIT/FRONTEND_MAP_ZOOM_MAX,extent/.8));
+  this.half=FRONTEND_MAP_FIT/span;
+  this.centreOn((player.x+destination.x)/2,(player.y+destination.y)/2);
+ }
  /** The frame never shows past the map's edge (the original's clamp of the origin to the frame). */
  clamp(){const r=.5/this.magnification;this.cx=Math.min(1-r,Math.max(r,this.cx));this.cy=Math.min(1-r,Math.max(r,this.cy));}
 }

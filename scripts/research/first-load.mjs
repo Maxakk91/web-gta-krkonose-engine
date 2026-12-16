@@ -93,6 +93,33 @@ try{
  assert.ok(!new URL(page.url()).searchParams.has('load-slot'));
  assert.equal(await page.evaluate(slot=>localStorage.getItem(slot),slot),record);
  if(local)await page.waitForFunction(()=>window.__game?.state().money===5678);
+ // The built game has no development state API. Check the amount painted by
+ // the HUD after restoring the selected save and the actual phone controls.
+ await page.waitForFunction(()=>document.querySelector('.status .cash')?.textContent?.endsWith('5678'));
+ await page.locator('.minimap-button').tap({timeout:15000});
+ await page.locator('.world-map-panel canvas').waitFor({state:'visible',timeout:10000});
+ assert.equal(await page.locator('.map-aircraft,.map-fly').count(),0);
+ const mapButtons=await buttonsIn('.world-map-panel');
+ assert.equal(mapButtons.length,2);
+ console.log('menu-map',JSON.stringify(mapButtons));
+ await page.screenshot({path:dir+'/map.png'});
+ const alpha=await page.locator('.map-close').evaluate(button=>{
+  let opacity=1;
+  for(let el=button;el;el=el.parentElement)opacity*=Number(getComputedStyle(el).opacity);
+  return opacity;
+ });
+ assert.equal(alpha,1,'The map must remain visible while the game fade is paused');
+ for(const [width,height] of [[320,480],[390,844],[568,320]]){
+  await page.setViewportSize({width,height});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const buttons=await buttonsIn('.world-map-panel');
+  assert.equal(buttons.length,2,'Map closed on rotation to '+width);
+  assert.ok(buttons.every(([,disabled,x,y,w,h])=>!disabled&&x>=0&&y>=0&&x+w<=width&&y+h<=height&&h>=44));
+  console.log('menu-map-'+width,JSON.stringify(buttons));
+  await page.screenshot({path:dir+'/map-'+width+'.png'});
+ }
+ await page.locator('.map-close').tap();
+ await page.locator('.world-map-panel').waitFor({state:'hidden'});
  console.log('loaded',JSON.stringify({slot:4,errors}));
  if(errors.length)process.exitCode=1;
 }finally{await browser.close();}

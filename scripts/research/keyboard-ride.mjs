@@ -10,6 +10,7 @@
 // --stage-gap is a separate streaming check. Move only the player to
 // the midpoint and observe the companion until the checkpoint advances.
 // --stage-hold moves the player away and back after the distance check is armed.
+// --check-map adds a phone map pause during that hold and measures the rendered companion.
 import { startNewGame } from './start-game.mjs';
 import { touchRideInput } from './touch-ride-input.mjs';
 import { followToRyder } from './house-handoff.mjs';
@@ -28,6 +29,8 @@ const regroup = process.argv.includes('--regroup');
 const passTraffic = process.argv.includes('--pass-traffic');
 const stageGap = process.argv.includes('--stage-gap');
 const stageHold = process.argv.includes('--stage-hold');
+const checkMap = process.argv.includes('--check-map');
+if (checkMap && !(mobile && stageHold)) throw Error('Use --check-map with --touch --stage-hold');
 if (stageHold && stageGap) throw Error('Choose one distance check');
 if (ryder && (!mobile || stageHold || stageGap)) throw Error('Use --ryder with a touch chase without distance staging');
 const dir = 'artifacts/gameplay-audit/' + (mobile ? 'touch-' : 'keys-') + label;
@@ -140,6 +143,42 @@ const home = [
   [2464, -1663],
   [2493.82, -1669.91],
 ];
+async function checkCompanionMap() {
+  await page.screenshot({ path: dir + '/separated.png' });
+  await page.locator('.minimap-button').tap();
+  const canvas = page.locator('.world-map-panel canvas');
+  await canvas.waitFor({ state: 'visible' });
+  const measurement = await canvas.evaluate((c) => {
+    const g = window.__game, player = g.sim.player.position;
+    const companion = g.missionForProfiling().radarBlips().find((b) => b.friendly);
+    if (!companion) throw Error('Missing friendly blip');
+    const { width, height } = c.getBoundingClientRect(), side = Math.min(width, height);
+    const dx = companion.x - player.x, dz = companion.z - player.z;
+    const scale = side / c.width, pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let count = 0, x = 0, y = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] !== 20 || pixels[i+1] !== 25 || pixels[i+2] !== 200) continue;
+      count++;
+      x += (i / 4) % c.width + .5;
+      y += Math.floor(i / 4 / c.width) + .5;
+    }
+    if (!count) throw Error('Missing blue pixels for Sweet');
+    return {
+      time: g.gameTimeMs(), side, dx, dz, blueArea: count * scale * scale,
+      offsetX: (x / count - c.width / 2) * scale, offsetY: (y / count - c.height / 2) * scale,
+    };
+  });
+  await page.screenshot({ path: dir + '/companion-map.png' });
+  await page.waitForTimeout(750);
+  const after = await page.evaluate(() => window.__game.gameTimeMs());
+  writeFileSync(dir + '/map.json', JSON.stringify({ ...measurement, after }, null, 2));
+  if (after !== measurement.time) throw Error('Chase advanced behind the map');
+  const unit = measurement.side / 6000 * 1100 / 164;
+  if (measurement.blueArea < 28 || Math.hypot(
+    measurement.offsetX - measurement.dx * unit, measurement.offsetY - measurement.dz * unit,
+  ) > 1) throw Error('Companion marker is too small or misplaced');
+  await page.locator('.map-close').tap();
+}
 function observe(keepDamage = false) {
   const g = window.__game,
     m = g.missionForProfiling(),
@@ -517,6 +556,7 @@ try {
         heldAt = s.ms;
         heldPosition = b.position;
         console.log('Held', heldAt, heldPosition);
+        if (checkMap) await checkCompanionMap();
       }
       if (heldAt && (!returnedAt || b.frozen)) {
         if (!b.frozen || b.inRange || b.jammed || ['x', 'y', 'z'].some((axis) => b.position[axis] !== heldPosition[axis]))

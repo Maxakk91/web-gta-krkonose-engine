@@ -32,7 +32,7 @@ npm install
 npm run dev
 ```
 
-Use `npm run build` for static hosting. GitHub Pages uses `BASE_PATH=/web-gta/`. The development server has the same campaign menu. Open **Controls** for the local texture and model workshops. See the [entry page checks](docs/research/gameplay-audit/entry-page.md) for the simulation shortcuts and startup measurements.
+Use `npm run build` for static hosting. GitHub Pages uses `BASE_PATH=/web-gta/`. The development server has the same campaign menu. Open **Controls** for the local texture and model workshops. The local sandbox at `/?direct-play` also includes the aircraft launcher on the map and the developer equipment menu. See the [entry page checks](docs/research/gameplay-audit/entry-page.md) for the simulation shortcuts and startup measurements.
 
 - [World packaging](docs/static-world-content.md) and [asset provenance](docs/ASSETS.md)
 - [Mission tools](docs/port/README.md) and [campaign status](docs/port/STATUS.md)

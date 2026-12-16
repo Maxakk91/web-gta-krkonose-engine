@@ -25,6 +25,7 @@ import {speechLengthMs,MISSION_AUDIO_COUNT,scriptBankOfSample,SCRIPT_BANK_NULL} 
 import type {BeatTrackStream,TrackAudio} from '../engine/ScmCutsceneTrack';
 import {requireAsset} from '../assets/binary';
 import {gxtText,gxtControlKeyText,insertNumbers} from '../assets/gxt';
+import type {LiveBlip} from '../ui/NativeMap';
 import {nativeScriptTextWidth} from '../ui/nativeScriptTextWidth';
 import {pedCanTargetPoint} from '../ped/nativePedScanner';
 import {nativeObjectPickupPlan,nativeObjectPickupLift} from './nativeObjectPickup';
@@ -5432,24 +5433,35 @@ export class ScmMission {
   * a coord blip carries its own point and an entity blip follows the thing it names, so the handle is looked
   * up in the pools the script made it from. A blip whose display does not include the radar, or whose entity
   * has gone, is not drawn — which is what CRadar::DisplayThisBlip and a stale handle come to. */
- radarBlips(){
-  const blips:{x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}[]=[];
+ radarBlips(mapOffset?:{x:number;y:number;z:number}){
+  const blips:LiveBlip[]=[];
   const player=this.world.playerPed().position,onMission=this.playerOnAMission();
+  const area=this.runtime.game.currentArea;
+  const streetHeight=player.z+(mapOffset?.z??0);
   const hud=(i:number)=>{const [r,g,b]=HUD_COLOURS[i];return `rgb(${r},${g},${b})`;};
   for(const trace of this.runtime.game.radar.traces){
    if(trace.type===BLIP_NONE||!(trace.display&BLIP_DISPLAY_BLIPONLY))continue;
    if(trace.type===BLIP_CONTACT_POINT&&onMission)continue;
    let at=this.blipPosition(trace);if(!at)continue;
    const entity=trace.type===BLIP_CAR||trace.type===BLIP_CHAR||trace.type===BLIP_OBJECT||trace.type===BLIP_SPOTLIGHT;
-   // Navigation follows the player in local coordinates indoors. Leave world markers and the script target alone.
-   if(!entity&&trace.entryExit!==null&&this.runtime.game.currentArea===0){
-    at=this.world.entryExitRadarPosition?.(trace.entryExit,at)??at;
+   // The full map uses street coordinates. The indoor radar keeps its
+   // local frame. Never change the coordinates used by the mission itself.
+   let street=at;
+   if(!entity&&trace.entryExit!==null){
+    street=this.world.entryExitRadarPosition?.(trace.entryExit,at)??at;
+    if(area===0)at=street;
+   }else if(mapOffset&&area!==0&&(
+    trace.type===BLIP_CHAR&&(trace.entityHandle===PLAYER_PED_HANDLE||this.peds.areaOf(trace.entityHandle)===area)||
+    trace.type===BLIP_OBJECT&&this.runtime.game.objects.at(trace.entityHandle).areaCode===area)){
+    street={x:at.x+mapOffset.x,y:at.y+mapOffset.y,z:at.z+mapOffset.z};
    }
    // tRadarTrace::GetStaticColour for the coord blips DrawCoordBlip draws: HUD blue for a THREAT appearance, red for
    // UNK, otherwise the trace colour taken as unfriendly. Entity blips (DrawEntityBlip, unreversed) keep the flag.
    const colour=entity?radarTraceColour(trace.colour,trace.bright,trace.friendly)
     :trace.appearance===BLIP_FLAG_THREAT?hud(HUD_COLOUR_BLUE):trace.appearance===BLIP_FLAG_UNK?hud(HUD_COLOUR_RED):radarTraceColour(trace.colour,trace.bright,false);
-   blips.push({x:at.x,z:-at.y,sprite:trace.sprite||undefined,colour,size:trace.blipSize,dz:at.z-player.z,shortRange:trace.shortRange,fade:trace.fade,friendly:entity&&trace.friendly});
+   blips.push({x:at.x,z:-at.y,sprite:trace.sprite||undefined,colour,size:trace.blipSize,dz:at.z-player.z,
+    street:mapOffset?{x:street.x,z:-street.y,dz:street.z-streetHeight}:undefined,
+    shortRange:trace.shortRange,fade:trace.fade,friendly:entity&&trace.friendly});
   }
   return blips;
  }

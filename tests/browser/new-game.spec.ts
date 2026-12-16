@@ -12,6 +12,8 @@ async function openTitle(page:Page,records:Record<string,string>={}){
  await page.goto('/?campaign');
  await expect(button(page,'Start Game')).toBeEnabled({timeout:90000});
  await expect(page.locator('.menu-workshop')).toBeHidden();
+ await expect(page.locator('.world-map-panel canvas')).toHaveCount(1);
+ await expect(page.locator('.map-aircraft, .map-fly')).toHaveCount(0);
  await button(page,'Start Game').click();
  await expect(button(page,'New Game')).toBeFocused();
 }
@@ -131,5 +133,72 @@ test.describe('compact phone campaign',()=>{
     await dialog.getByRole('button',{name:'Back'}).tap();
    }
   }
+ });
+});
+
+test.describe('phone campaign',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:667,height:375}});
+ test('the campaign keeps developer controls out of the HUD and map after loading',async({page,context})=>{
+  test.setTimeout(120000);
+  await openTitle(page,{[first]:save});
+  await button(page,'Load Game').tap();
+  await button(page,'Slot 1 Saved game').tap();
+  await button(page,'Load selected game').tap();
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game?.state();
+   return s?.money===1234&&s.player.grounded&&!s.paused;
+  },undefined,{timeout:60000});
+  const slot=page.locator('.weapon-slot');
+  await expect(slot).toBeVisible();
+  const bounds=(await slot.boundingBox())!;
+  const client=await context.newCDPSession(page);
+  const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
+  await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x,y}]});
+  await page.waitForTimeout(700);
+  await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(page.locator('.arsenal')).toBeHidden();
+  await page.locator('.minimap-button').tap();
+  await expect(page.locator('.world-map-panel canvas')).toBeVisible();
+  await expect(page.locator('.map-fly,.map-aircraft')).toHaveCount(0);
+  for(const [width,height] of [[667,375],[568,320],[390,844],[320,480],[844,390]]){
+   await page.setViewportSize({width,height});
+   // Wait for the orientation media query's change event before measuring the panel.
+   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+   await expect(page.locator('.world-map-panel')).toBeVisible();
+   await expect(page.locator('.touch-rotate')).toBeHidden();
+   const fit=await page.locator('.world-map-panel').evaluate(panel=>{
+    const bounds=panel.getBoundingClientRect();
+    const canvas=panel.querySelector('canvas')!.getBoundingClientRect();
+    const controls=[...panel.querySelectorAll('button,select')].map(el=>{
+     const r=el.getBoundingClientRect();
+     const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+     return {height:r.height,reachable:el.contains(hit)&&r.left>=bounds.left&&r.top>=bounds.top&&
+      r.right<=bounds.right&&r.bottom<=bounds.bottom};
+    });
+    return {controls,side:Math.min(canvas.width,canvas.height),overflow:panel.scrollHeight-panel.clientHeight};
+   });
+   console.log('Campaign map',width,JSON.stringify(fit));
+   expect.soft(fit.side).toBeGreaterThanOrEqual(Math.min(260,Math.min(width,height)-70));
+   expect.soft(fit.overflow).toBeLessThanOrEqual(1);
+   expect.soft(fit.controls).toHaveLength(3);
+   for(const control of fit.controls){
+    expect.soft(control.height).toBeGreaterThanOrEqual(44);
+    expect.soft(control.reachable).toBe(true);
+   }
+  }
+  const close=page.locator('.map-close');
+  const rotate=page.locator('.touch-rotate');
+  await page.setViewportSize({width:390,height:844});
+  await close.tap();
+  await expect(rotate).toBeVisible();
+  await page.setViewportSize({width:844,height:390});
+  await expect(rotate).toBeHidden();
+  // A map opened from pause returns there, even when the phone has turned.
+  await page.locator('#menu-map').tap();
+  await page.setViewportSize({width:390,height:844});
+  await close.tap();
+  await expect(page.locator('.world-map-panel')).toBeHidden();
+  await expect(rotate).toBeHidden();
+  await expect(page.locator('#menu-map')).toBeFocused();
  });
 });

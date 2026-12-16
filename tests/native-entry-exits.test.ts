@@ -127,6 +127,7 @@ test('a shared interior checkpoint restores the particular entrance used to get 
  const restored=new EntryExitManager(rows,()=>.9);
  const index=enex.pool.indexOf(outside),insideIndex=enex.pool.indexOf(inside);
  expect(restored.restoreStack([insideIndex],[[insideIndex,index-1],...enex.saveStackLinks()])).toBe(restored.pool[insideIndex]);
+ expect(restored.mapOffset()).toEqual(enex.mapOffset());
  expect(restored.update({position:entryExitPosition(inside),canStartMission:true},12)?.spawn).toBe(restored.pool[index]);
 });
 
@@ -275,4 +276,15 @@ test('an unpaired door reports its centre and a zero heading',()=>{
  const door=enex.pool.find(e=>!e.link&&e.angle!==0)!;
  const [x,y,z]=entryExitPosition(door);
  expect(usedDoorPosition(door)).toEqual({x,y,z,heading:0});
+});
+
+test('the map follows the whole return path while a restart uses only the last entered door',()=>{
+ const enex=new EntryExitManager([
+  {position:[2000,-1800,10],angle:0,size:[2,1],exit:[100,100,1000],exitAngle:90,area:3,flags:0,name:'HOUSE',skyColor:0,pedCount:0,timeOn:0,timeOff:24},
+  {position:[102,98,1000],angle:0,size:[2,1],exit:[500,300,1200],exitAngle:90,area:5,flags:0,name:'ROOM',skyColor:0,pedCount:0,timeOn:0,timeOff:24},
+ ]);
+ enex.restoreStack([0,1]);
+ expect(enex.positionRelativeToOutsideWorld([500,300,1200])).toEqual([102,98,1000]);
+ expect(enex.mapOffset()).toEqual({x:1502,y:-2102,z:-1190});
+ enex.clearStack();expect(enex.mapOffset()).toEqual({x:0,y:0,z:0});
 });

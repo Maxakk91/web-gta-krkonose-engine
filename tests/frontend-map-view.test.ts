@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {FrontendMapView,FRONTEND_MAP_FIT,FRONTEND_MAP_ZOOM_MAX,FRONTEND_MAP_WHEEL_STEP} from '../src/ui/frontendMapView';
-test('the map opens whole, zooms about the frame centre to the original 1100 and never shows past its edge',()=>{
+test('the full island view zooms about the frame centre to the original 1100 and never shows past its edge',()=>{
  const v=new FrontendMapView();expect(v.window).toEqual({x:0,y:0,span:1});
  v.zoom(-50);expect(v.half).toBe(FRONTEND_MAP_FIT);
  v.zoom(FRONTEND_MAP_WHEEL_STEP);expect(v.half).toBe(FRONTEND_MAP_FIT+28);expect(v.cx).toBe(.5);
@@ -21,4 +21,24 @@ test('a pinch zooms about the point between the fingers, and a drag carries the 
  const cx=v.cx;v.follow({u:.5,v:.5,spread:0},{u:.4,v:.5,spread:0});expect(v.cx).toBeCloseTo(cx+.05,10);
  // Pinching in past the whole map stops at the whole map, kept covering the frame.
  v.follow({u:.5,v:.5,spread:80},{u:.5,v:.5,spread:10});expect(v.window).toEqual({x:0,y:0,span:1});
+});
+
+test('opening the map centres the chase, fits distant destinations and permits a return to the whole city',()=>{
+ const v=new FrontendMapView(),player={x:(1310+3000)/6000,y:(1148+3000)/6000};
+ v.focus(player);
+ expect(v.half).toBe(FRONTEND_MAP_ZOOM_MAX);
+ expect(v.toFrame(player.x,player.y)).toEqual({x:.5,y:.5});
+ expect(v.toFrame(player.x-213/6000,player.y).x).toBeCloseTo(.262,3);
+ v.follow({u:.5,v:.5,spread:120},{u:.5,v:.5,spread:60});
+ expect(v.half).toBe(550);
+ const far={x:.07,y:.96};
+ v.focus(player,far);
+ for(const p of [player,far]){
+  const f=v.toFrame(p.x,p.y);
+  expect(f.x).toBeGreaterThan(0);expect(f.x).toBeLessThan(1);
+  expect(f.y).toBeGreaterThan(0);expect(f.y).toBeLessThan(1);
+ }
+ v.focus({x:0,y:1});
+ expect(v.toFrame(0,1).x).toBeCloseTo(0);expect(v.toFrame(0,1).y).toBeCloseTo(1);
+ v.zoom(-2000);expect(v.window).toEqual({x:0,y:0,span:1});
 });

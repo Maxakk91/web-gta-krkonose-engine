@@ -148,7 +148,9 @@ export class EntryExitManager {
   * A linked entrance uses the destination's exit and the original entrance's centre. */
  radarPosition(index:number,point:{x:number;y:number;z:number}){
   const door=this.pool[index];
-  if(!door)return point;
+  return door?this.throughDoor(door,point):point;
+ }
+ private throughDoor(door:EntryExit,point:{x:number;y:number;z:number}){
   const destination=door.link??door;
   if(destination.area===0)return point;
   const [x,y,z]=entryExitPosition(door),exit=destination.exit;
@@ -280,9 +282,21 @@ export class EntryExitManager {
  /** CEntryExit::GetPositionRelativeToOutsideWorld (0x43EA00) for the ped's m_pEnex, the door last entered: inside
   * an interior the point moves by the outside door's centre less the interior spawn's exit. */
  positionRelativeToOutsideWorld(p:readonly [number,number,number]):[number,number,number]{
-  const door=this.enteredBy,inside=door&&(door.link??door);
-  if(!door||!inside||inside.area===0)return [p[0],p[1],p[2]];
-  const d=entryExitPosition(door);return [p[0]+d[0]-inside.exit[0],p[1]+d[1]-inside.exit[1],p[2]+d[2]-inside.exit[2]];
+  if(!this.enteredBy)return [...p];
+  const {x,y,z}=this.throughDoor(this.enteredBy,{x:p[0],y:p[1],z:p[2]});
+  return [x,y,z];
+ }
+ /** CEntryExitManager::GetPositionRelativeToOutsideWorld walks the return
+  * stack from the innermost room to the street. Our stack stores destination
+  * records. For shared rooms the player's actual entrance selects the street. */
+ mapOffset(){
+  let offset={x:0,y:0,z:0};
+  for(let i=this.stack.length-1;i>=0;i--){
+   const inside=this.stack[i];
+   const source=i===this.stack.length-1&&this.enteredBy?this.enteredBy:inside.link??inside;
+   offset=this.throughDoor(source,offset);
+  }
+  return offset;
  }
  /** The player’s CPed::m_pEnex, cleared on return to the street. */
  enteredBy?:EntryExit;

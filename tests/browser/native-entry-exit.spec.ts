@@ -1,3 +1,4 @@
+import {walkKeys} from './introTutorial';
 import {test,expect,type Page} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {endStoryMission,prepareGymVisitor} from './freeRoam';
@@ -465,4 +466,67 @@ test('dying indoors respawns CJ outside with the door stack cleared',async({page
  // Nowhere near the interior's hidden place above Grove Street: on the ground at a hospital.
  expect(out.player.position.y).toBeLessThan(200);
  expect(errors).toEqual([]);
+});
+
+for(const door of ['CARLS','BARBERS','FDPIZA'])test(`the pause map puts the player at the street entrance inside ${door}`,async({page})=>{
+ test.skip(!interiorsPublished,'Requires published interiors.');
+ test.setTimeout(120000);
+ await page.setViewportSize({width:800,height:400});
+ await page.goto('/');
+ await page.getByRole('button',{name:'Explore San Andreas',exact:true}).click({timeout:60000});
+ await endStoryMission(page);
+ await expect.poll(async()=>(await state(page)).entryExits?.count).toBe(376);
+ const warnings:string[]=[];
+ page.on('console',msg=>{if(msg.text().includes('Terrain window installed without support confirmation'))warnings.push(msg.text());});
+ if(door==='FDPIZA'){
+  // Start on the pavement. Dropping the raw player capsule on the step
+  // bypasses the normal controller's placement and obstruction handling.
+  await page.evaluate(()=>{
+   const r=(window as any).__game.missionForProfiling().runtime;
+   r.world.switchEntryExit('FDPIZA',true);
+   r.world.setPedCoordinates(1,2101.5,-1806.49,-100);
+  });
+  await page.waitForFunction(()=>{
+   const s=(window as any).__game.state();
+   return s.player.grounded&&!s.terrainHold&&Math.abs(s.player.position.x-2101.5)<1;
+  });
+  const started=Date.now();
+  let held:string[]=[];
+  try{
+   while(Date.now()-started<8000){
+    const s=await state(page);
+    if(s.entryExits.active||s.lighting.area!==0)break;
+    const {x,z}=s.player.position,yaw=s.camera.yaw,dx=2105.32-x,dz=1806.49-z;
+    const next=walkKeys(dx,dz,yaw);
+    for(const k of held)if(!next.includes(k))await page.keyboard.up(k);
+    for(const k of next)if(!held.includes(k))await page.keyboard.down(k);
+    held=next;
+    await page.waitForTimeout(70);
+   }
+  }finally{for(const k of held)await page.keyboard.up(k);}
+ }else await enterPublishedDoor(page,door);
+ await page.waitForFunction(door=>{
+  const g=(window as any).__game,s=g.state();
+  return s.lighting.area!==0&&!s.entryExits.loading&&s.player.grounded&&g.entryExits().enteredBy?.name===door;
+ },door,{timeout:45000});
+ const expected=await page.evaluate(()=>{
+  const g=(window as any).__game,d=g.entryExits().enteredBy,p=g.sim.player.position,exit=(d.link??d).exit;
+  const x=(d.rect[0]+d.rect[2])/2+p.x-exit[0],z=-(d.rect[1]+d.rect[3])/2+p.z+exit[1];
+  return {distance:Math.round(Math.hypot(x-2495,z-1687)),raw:Math.round(Math.hypot(p.x-2495,p.z-1687))};
+ });
+ await page.keyboard.press('KeyM');
+ const map=page.locator('.world-map-panel canvas');
+ await expect(map).toBeVisible();
+ await map.click();
+ const status=page.locator('.map-status');
+ const metres=async()=>Number((await status.textContent())?.match(/Waypoint (\d+) m/)?.[1]);
+ await expect(status).toContainText('Waypoint');
+ const centre=await metres();
+ await page.getByLabel('Map destination').selectOption('grove');
+ const toGrove=await metres();
+ console.log('Map inside',door,{...expected,centre,toGrove});
+ if(door!=='CARLS')expect(Math.abs(expected.raw-expected.distance)).toBeGreaterThan(100);
+ expect(Math.abs(toGrove-expected.distance)).toBeLessThanOrEqual(1);
+ expect(centre).toBeLessThan(10);
+ expect(warnings).toEqual([]);
 });

@@ -13,11 +13,31 @@ export function mapToWorld(x:number,y:number){return {x:x*6000-3000,z:y*6000-300
 /** A live blip: browser x/z, a sprite by eRadarSprite or a coloured trace `size` lines each way; `dz` is its height over
  * the player's (for the trace's up and down triangles), `shortRange` hides it off the radar, `fade` keeps its own
  * alpha instead of the distance fade. */
-export interface LiveBlip {x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}
+export interface LiveBlip {
+ /** The full map can show a different position and relative height while inside. */
+ street?:{x:number;z:number;dz:number};
+ x:number;z:number;sprite?:number;colour?:string;size?:number;dz?:number;shortRange?:boolean;fade?:boolean;friendly?:boolean}
 /** CRadar::CalculateBlipAlpha (0x583420): 255 - d/6 x 255, as an unsigned, no less than 70, kept to a byte. */
 export function blipAlpha(distance:number){const a=(255-Math.trunc(distance/6*255))>>>0;return Math.max(a,70)&255;}
 /** A gang territory (CRadar::DrawRadarGangOverlay): a browser x/z rectangle and its rgba colour. */
 export interface ZoneOverlay {x1:number;z1:number;x2:number;z2:number;colour:string}
+/** CRadar::ShowRadarTraceWithHeight. Map and radar share the same
+ * shape, outline and thresholds, with sizes in their own screen lines. */
+function drawTrace(c:CanvasRenderingContext2D,p:{x:number;y:number},unit:number,size:number,dz:number,colour:string){
+ const triangle=(half:number,tip:number,base:number,fill:string)=>{
+  const k=dz>2?-1:1;
+  c.fillStyle=fill;c.beginPath();c.moveTo(p.x,p.y+k*tip*unit);
+  c.lineTo(p.x+half*unit,p.y-k*base*unit);c.lineTo(p.x-half*unit,p.y-k*base*unit);c.closePath();c.fill();
+ };
+ if(dz>2||dz< -4){
+  triangle(size+3,size+3,size+2,'#000');
+  triangle(size+1,size+1,size+1,colour);
+ }else{
+  const r=size*unit,outer=r+unit;
+  c.fillStyle='#000';c.fillRect(p.x-outer,p.y-outer,2*outer,2*outer);
+  c.fillStyle=colour;c.fillRect(p.x-r,p.y-r,2*r,2*r);
+ }
+}
 export class NativeMap {
  onFly?:(modelId:number)=>Promise<void>;
  onToggle?:(open:boolean)=>void;
@@ -30,9 +50,19 @@ export class NativeMap {
  private radarButton:HTMLButtonElement;
  private mini:HTMLCanvasElement;
  private full:HTMLCanvasElement;
- private panel:HTMLElement;
+ private readonly panel=document.createElement('section');
  private status:HTMLElement;
  private position={x:2495,z:1687};
+ /** Native axes, from the current interior through the player's street door. */
+ streetOffset?:{x:number;y:number};
+ private get streetPosition(){
+  const d=this.streetOffset;
+  return d?{x:this.position.x+d.x,z:this.position.z-d.y}:this.position;
+ }
+ private mapCentre(){
+  const p=this.streetPosition;
+  return this.hideMapBlips?{x:.5,y:.5}:worldToMap(p.x,p.z);
+ }
  private heading=0;
  /** Where the camera looks (atan2(dx, dz)) and CRadar::m_radarRange, for the HUD radar. */
  private radar:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}={viewHeading:Math.PI,range:RADAR_MIN_RANGE};
@@ -83,15 +113,24 @@ export class NativeMap {
  private zoneOverlays:readonly ZoneOverlay[]=[];
  setZoneOverlays(overlays:readonly ZoneOverlay[]){this.zoneOverlays=overlays;}
  /** `after`: what the image waits for before it is fetched (the menu's button up, after what it waits on). */
- constructor(container:HTMLElement,after:Promise<unknown>=Promise.resolve()){
+ constructor(container:HTMLElement,after:Promise<unknown>=Promise.resolve(),directPlay=false){
   this.element.className='native-navigation';
-  const flightControls=import.meta.env.DEV?`<label>Aircraft <select aria-label="Aircraft" class="map-aircraft"><option value="593">Dodo</option><option value="476">Rustler</option><option value="519">Shamal</option><option value="511">Beagle</option><option value="512">Cropduster</option><option value="513">Stuntplane</option><option value="553">Nevada</option><option value="487">Maverick</option><option value="425">Hunter</option><option value="520">Hydra (VTOL)</option><option value="417">Leviathan</option><option value="447">Seasparrow</option><option value="469">Sparrow</option><option value="488">News Maverick</option><option value="497">Police Maverick</option><option value="548">Cargobob</option><option value="563">Raindance</option></select></label><button class="map-fly">Fly from Verdant Meadows</button>`:'';
-  this.element.innerHTML=`<button class="minimap-button" aria-label="Open San Andreas map"><canvas width="220" height="220" aria-label="Local roads and player position"></canvas></button><section class="world-map-panel" hidden tabindex="-1" aria-label="San Andreas map"><div class="map-toolbar"><strong>San Andreas</strong><label>Destination <select class="map-destination" aria-label="Map destination"><option value="">Choose a place</option><option value="grove">Grove Street</option><option value="meadows">Verdant Meadows airfield</option><option value="ls-airport">Los Santos airport</option><option value="sf-airport">San Fierro airport</option><option value="lv-airport">Las Venturas airport</option></select></label>${flightControls}<button class="map-clear">Clear waypoint</button><button class="map-close">Close <kbd>[M]</kbd></button></div><canvas width="1200" height="1200" aria-label="Full San Andreas map; click to set a waypoint"></canvas><p class="map-status" role="status">Loading map…</p></section>`;
-  container.append(this.element);
+  const flightControls=import.meta.env.DEV&&directPlay?`<label>Aircraft <select aria-label="Aircraft" class="map-aircraft"><option value="593">Dodo</option><option value="476">Rustler</option><option value="519">Shamal</option><option value="511">Beagle</option><option value="512">Cropduster</option><option value="513">Stuntplane</option><option value="553">Nevada</option><option value="487">Maverick</option><option value="425">Hunter</option><option value="520">Hydra (VTOL)</option><option value="417">Leviathan</option><option value="447">Seasparrow</option><option value="469">Sparrow</option><option value="488">News Maverick</option><option value="497">Police Maverick</option><option value="548">Cargobob</option><option value="563">Raindance</option></select></label><button class="map-fly">Fly from Verdant Meadows</button>`:'';
+  this.element.innerHTML=`<button class="minimap-button" aria-label="Open San Andreas map"><canvas width="220" height="220" aria-label="Local roads and player position"></canvas></button>`;
+  // The small radar fades with the HUD. Opening the full map pauses the
+  // fade clock, so its controls need their own layer outside that opacity.
+  this.panel.className=flightControls?'world-map-panel':'world-map-panel campaign-map';
+  this.panel.hidden=true;
+  this.panel.tabIndex=-1;
+  this.panel.setAttribute('aria-label','San Andreas map');
+  this.panel.innerHTML=`<div class="map-toolbar"><strong>San Andreas</strong><label>Destination <select class="map-destination" aria-label="Map destination"><option value="">Choose a place</option><option value="grove">Grove Street</option><option value="meadows">Verdant Meadows airfield</option><option value="ls-airport">Los Santos airport</option><option value="sf-airport">San Fierro airport</option><option value="lv-airport">Las Venturas airport</option></select></label>${flightControls}<button class="map-clear">Clear waypoint</button><button class="map-close">Close <kbd>[M]</kbd></button></div><canvas width="1200" height="1200" aria-label="Full San Andreas map; click to set a waypoint"></canvas><p class="map-status" role="status">Loading map…</p>`;
+  container.append(this.element,this.panel);
   this.altimeter.className='radar-altimeter';this.altimeterMark.className='radar-altimeter-mark';this.altimeter.hidden=this.altimeterMark.hidden=true;this.element.append(this.altimeter,this.altimeterMark);
-  this.radarButton=this.element.querySelector('.minimap-button')!;this.mini=this.radarButton.querySelector('canvas')!;this.full=this.element.querySelector('.world-map-panel canvas')!;this.panel=this.element.querySelector('.world-map-panel')!;this.status=this.element.querySelector('.map-status')!;
+  this.radarButton=this.element.querySelector('.minimap-button')!;this.mini=this.radarButton.querySelector('canvas')!;
+  this.full=this.panel.querySelector('canvas')!;
+  this.status=this.panel.querySelector('.map-status')!;
   this.radarButton.onclick=()=>this.toggle();
-  this.element.querySelector<HTMLButtonElement>('.map-close')!.onclick=()=>this.toggle(false);
+  this.panel.querySelector<HTMLButtonElement>('.map-close')!.onclick=()=>this.toggle(false);
   // Tab and Shift+Tab stay among the open map's controls, wrapping round; M closes it from any but a list.
   this.panel.addEventListener('keydown',e=>{
    // The game's keydown skips a focused control, and M stops here: those letters still go to the cheat string.
@@ -100,7 +139,7 @@ export class NativeMap {
    if(e.code==='KeyM'&&!target.closest('select')){e.preventDefault();e.stopPropagation();if(!e.repeat)this.toggle(false);return;}
    // The frontend map's keys: PgUp/PgDn zoom and the arrows pan while held; Home centres on CJ (the map's opening view).
    if(['PageUp','PageDown','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)&&!target.closest('select')){e.preventDefault();this.mapKeys.add(e.code);this.mapKeyTick=0;this.stepMapKeys();this.draw();return;}
-   if(e.code==='Home'&&!target.closest('select')){e.preventDefault();const m=worldToMap(this.position.x,this.position.z);this.view.centreOn(m.x,m.y);this.draw();return;}
+   if(e.code==='Home'&&!target.closest('select')){e.preventDefault();this.view.focus(this.mapCentre());this.draw();return;}
    if(e.code!=='Tab')return;e.stopPropagation();
    const controls=[...this.panel.querySelectorAll<HTMLElement>('select,button')].filter(c=>!(c as HTMLButtonElement).disabled),at=controls.indexOf(document.activeElement as HTMLElement);
    if(e.shiftKey&&at<=0){e.preventDefault();controls[controls.length-1]?.focus();}else if(!e.shiftKey&&(at<0||at===controls.length-1)){e.preventDefault();controls[0]?.focus();}
@@ -119,7 +158,7 @@ export class NativeMap {
    const u=(x-r.left-(r.width-side)/2)/side,v=(y-r.top-(r.height-side)/2)/side;
    if(u<0||u>1||v<0||v>1)return;
    this.notice=undefined;
-   this.element.querySelector<HTMLSelectElement>('.map-destination')!.value='';
+   this.panel.querySelector<HTMLSelectElement>('.map-destination')!.value='';
    const m=this.view.toMap(u,v);this.waypoint=mapToWorld(m.x,m.y);this.draw();
   };
   const gesture=()=>{const ps=[...fingers.values()],n=ps.length||1;return {x:ps.reduce((t,p)=>t+p.x,0)/n,y:ps.reduce((t,p)=>t+p.y,0)/n,spread:ps.length>1?Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y):0};};
@@ -145,11 +184,11 @@ export class NativeMap {
   const cancel=(e:PointerEvent)=>{fingers.delete(e.pointerId);mousePress=false;};
   this.full.addEventListener('pointercancel',cancel);
   this.full.addEventListener('lostpointercapture',e=>{fingers.delete(e.pointerId);});
-  this.element.querySelector<HTMLButtonElement>('.map-clear')!.onclick=()=>{this.notice=undefined;this.waypoint=undefined;this.element.querySelector<HTMLSelectElement>('.map-destination')!.value='';this.draw();};
-  this.element.querySelector<HTMLSelectElement>('.map-destination')!.onchange=e=>{const places:Record<string,{x:number;z:number}>={grove:{x:2495,z:1687},meadows:{x:400,z:-2500},'ls-airport':{x:1685,z:2420},'sf-airport':{x:-1330,z:240},'lv-airport':{x:1450,z:-1450}};const destination=places[(e.target as HTMLSelectElement).value];if(destination){this.notice=undefined;this.waypoint={...destination};this.draw();}this.panel.focus({preventScroll:true});};
-  if(import.meta.env.DEV){
-   const fly=this.element.querySelector<HTMLButtonElement>('.map-fly')!;
-   fly.onclick=async()=>{if(!this.onFly)return;fly.disabled=true;try{await this.onFly(Number(this.element.querySelector<HTMLSelectElement>('.map-aircraft')!.value));}catch(error){this.notice=error instanceof Error?error.message:String(error);this.draw();}finally{fly.disabled=false;}};
+  this.panel.querySelector<HTMLButtonElement>('.map-clear')!.onclick=()=>{this.notice=undefined;this.waypoint=undefined;this.panel.querySelector<HTMLSelectElement>('.map-destination')!.value='';this.draw();};
+  this.panel.querySelector<HTMLSelectElement>('.map-destination')!.onchange=e=>{const places:Record<string,{x:number;z:number}>={grove:{x:2495,z:1687},meadows:{x:400,z:-2500},'ls-airport':{x:1685,z:2420},'sf-airport':{x:-1330,z:240},'lv-airport':{x:1450,z:-1450}};const destination=places[(e.target as HTMLSelectElement).value];if(destination){this.notice=undefined;this.waypoint={...destination};this.view.focus(this.mapCentre(),worldToMap(destination.x,destination.z));this.draw();}this.panel.focus({preventScroll:true});};
+  if(import.meta.env.DEV&&directPlay){
+   const fly=this.panel.querySelector<HTMLButtonElement>('.map-fly')!;
+   fly.onclick=async()=>{if(!this.onFly)return;fly.disabled=true;try{await this.onFly(Number(this.panel.querySelector<HTMLSelectElement>('.map-aircraft')!.value));}catch(error){this.notice=error instanceof Error?error.message:String(error);this.draw();}finally{fly.disabled=false;}};
   }
   const track=(e:MouseEvent)=>{const r=this.full.getBoundingClientRect(),side=Math.min(r.width,r.height),u=(e.clientX-r.left-(r.width-side)/2)/side,v=(e.clientY-r.top-(r.height-side)/2)/side;this.pointer=u>=0&&u<=1&&v>=0&&v<=1?{x:u,y:v,held:(e.buttons&1)!==0}:undefined;this.requestDraw();};
   this.full.addEventListener('mousemove',track);this.full.addEventListener('mousedown',track);this.full.addEventListener('mouseup',track);this.full.addEventListener('mouseleave',()=>{this.pointer=undefined;this.requestDraw();});
@@ -176,7 +215,17 @@ export class NativeMap {
  get open(){return !this.panel.hidden;}
  /** Why the last flight was refused, kept in the status line (which every draw rewrites) until the next map action. */
  private notice?:string;
- toggle(open=!this.open){if(open&&!this.open&&this.canOpen?.()===false)return;if(open!==this.open){this.view.reset();this.mapKeys.clear();}this.notice=undefined;this.panel.hidden=!open;this.onToggle?.(open);
+ toggle(open=!this.open){
+  if(open&&!this.open&&this.canOpen?.()===false)return;
+  if(open!==this.open){
+   this.mapKeys.clear();
+   this.pointer=undefined;
+   if(open){
+    this.view.focus(this.mapCentre());
+    this.hereTimer=performance.now();this.hereShown=true;
+   }
+  }
+  this.notice=undefined;this.panel.hidden=!open;this.onToggle?.(open);
   // The open map takes the keyboard (Tab walks its controls from the panel); closed, the game has it back.
   if(open)this.panel.focus({preventScroll:true});
   else if(this.panel.contains(document.activeElement)||document.activeElement===this.radarButton||document.activeElement===document.body)
@@ -184,7 +233,7 @@ export class NativeMap {
   this.draw();}
  update(position:{x:number;z:number},heading:number,radar?:{viewHeading:number;range:number;ring?:number;altitude?:number;zoomed?:boolean;horizon?:number}){this.stepMapKeys();if(radar)this.radar=radar;this.position={x:position.x,z:position.z};this.heading=heading;this.draw();}
  snapshot(){return {position:{...this.position},heading:this.heading,...this.radar};}
- /** CRadar::DrawBlips with the frontend's map drawing (m_bDrawingMap): every trace at blip size 1 with its height
+ /** CRadar::DrawBlips with the frontend's map drawing (m_bDrawingMap): ordinary traces at blip size 1 with a height
   * triangle, and every sprite, short-range ones included, sized in the screen lines the menu draws in. */
  /** `ox`, `oy` and `scale`: the frame's window on the map (map fractions) and canvas pixels per map fraction. */
  private drawMapBlips(c:CanvasRenderingContext2D,w:number,ox:number,oy:number,scale:number){
@@ -193,19 +242,23 @@ export class NativeMap {
   if(zones&&zones.revealed<80){c.fillStyle='rgba(111,137,170,0.784)';const cell=scale/ZONE_SQUARES;for(let x=0;x<ZONE_SQUARES;x++)for(let y=0;y<ZONE_SQUARES;y++)if(!zones.visited[x*ZONE_SQUARES+y])c.fillRect(x*cell-ox*scale,y*cell-oy*scale,cell,cell);}
   if(this.hideMapBlips)return;
   const revealed=(x:number,z:number,shortRange?:boolean)=>!zones||zones.blipRevealed(x,-z,!!shortRange);
-  const shown=elementSize(this.full).height||w,u=(innerHeight/448)*(w/shown),at=(x:number,z:number)=>{const m=worldToMap(x,z);return {x:(m.x-ox)*scale,y:(m.y-oy)*scale};};
+  const box=elementSize(this.full),shown=Math.min(box.width,box.height)||w,u=(innerHeight/448)*(w/shown),at=(x:number,z:number)=>{const m=worldToMap(x,z);return {x:(m.x-ox)*scale,y:(m.y-oy)*scale};};
   for(const blip of this.liveBlips){
    if(blip.sprite!==undefined&&this.blipSprites.has(blip.sprite))continue;
-   const q=at(blip.x,blip.z),dz=blip.dz??0,colour=blip.colour??'#fff';
-   const tri=(half:number,up:boolean,fill:string,tip:number,base:number)=>{const k=up?-1:1;c.fillStyle=fill;c.beginPath();c.moveTo(q.x,q.y+k*tip*u);c.lineTo(q.x+half*u,q.y-k*base*u);c.lineTo(q.x-half*u,q.y-k*base*u);c.closePath();c.fill();};
-   if(dz>2){tri(4,true,'#000',4,3);tri(2,true,colour,2,2);}
-   else if(dz<-4){tri(4,false,'#000',4,3);tri(2,false,colour,2,2);}
-   else{c.fillStyle='#000';c.fillRect(q.x-2*u,q.y-2*u,4*u,4*u);c.fillStyle=colour;c.fillRect(q.x-u,q.y-u,2*u,2*u);}
+   const point=blip.street??blip;
+   const q=at(point.x,point.z),dz=point.dz??0,colour=blip.colour??'#fff';
+   // Keep a friendly trace visible over streets even at phone sizes.
+   const size=blip.friendly?Math.max(1,3*w/shown/u):1;
+   drawTrace(c,q,u,size,dz,colour);
   }
   // DrawRadarSprite: 8 lines either side of the blip.
   const sprite=(img:HTMLImageElement,x:number,z:number)=>{const q=at(x,z);c.drawImage(img,q.x-8*u,q.y-8*u,16*u,16*u);};
   for(const blip of this.blips){const img=this.blipSprites.get(blip.sprite);if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(blip.x,-blip.y,blip.shortRange))sprite(img,blip.x,-blip.y);}
-  for(const blip of this.liveBlips){const img=blip.sprite!==undefined?this.blipSprites.get(blip.sprite):undefined;if(img&&displayThisBlip(blip.sprite!,this.indoors)&&revealed(blip.x,blip.z,blip.shortRange))sprite(img,blip.x,blip.z);}
+  for(const blip of this.liveBlips){
+   if(blip.sprite===undefined)continue;
+   const img=this.blipSprites.get(blip.sprite),point=blip.street??blip;
+   if(img&&displayThisBlip(blip.sprite,this.indoors)&&revealed(point.x,point.z,blip.shortRange))sprite(img,point.x,point.z);
+  }
  }
  /** The full map's zoom and pan, and the zoom and pan keys held on it. */
  private readonly view=new FrontendMapView();private readonly mapKeys=new Set<string>();private mapKeyTick=0;
@@ -225,9 +278,9 @@ export class NativeMap {
   const drawRadar=this.hudVisible&&!this.radarButton.hidden,drawMap=this.open;
   if(!drawRadar&&!drawMap)return;
   const drawFullMap=()=>{
-   const p=worldToMap(this.position.x,this.position.z);
+   const street=this.streetPosition,p=this.mapCentre();
    if(this.loaded){
-    const distance=this.waypoint?Math.hypot(this.waypoint.x-this.position.x,this.waypoint.z-this.position.z):undefined;
+    const distance=this.waypoint?Math.hypot(this.waypoint.x-street.x,this.waypoint.z-street.z):undefined;
     const status=this.notice??(distance===undefined?(document.documentElement.classList.contains('touch')?'North is up · Pinch zooms · Drag pans · Tap to set a destination.':'North is up · Wheel or PgUp/PgDn zooms · Arrows pan · Home finds CJ · Click to set a destination.'):`Waypoint ${Math.round(distance)} m away · straight-line distance`);
     if(this.status.textContent!==status)this.status.textContent=status;
    }
@@ -239,7 +292,7 @@ export class NativeMap {
    const px=(p.x-ox)*scale,py=(p.y-oy)*scale;
    // The frontend map has no north blip and no line to the waypoint: the waypoint's own sprite at its spot, drawn
    // after the other blips, and the player as DrawYouAreHereSprite (below).
-   const shown=elementSize(this.full).height||w,u=(innerHeight/448)*(w/shown);
+   const box=elementSize(this.full),shown=Math.min(box.width,box.height)||w,u=(innerHeight/448)*(w/shown);
    if(this.waypoint){const target=worldToMap(this.waypoint.x,this.waypoint.z),tx=(target.x-ox)*scale,ty=(target.y-oy)*scale;
     if(this.sprites.waypoint)c.drawImage(this.sprites.waypoint,tx-8*u,ty-8*u,16*u,16*u);
     else{c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=3;c.beginPath();c.arc(tx,ty,8*u,0,Math.PI*2);c.fill();c.stroke();}}
@@ -247,7 +300,7 @@ export class NativeMap {
    // turned to the player's heading plus 180 degrees (the browser heading itself), corners 25 lines out, and set 17
    // screen pixels from him a quarter turn round from that angle.
    const now=performance.now();if(now-this.hereTimer>700){this.hereTimer=now;this.hereShown=!this.hereShown;}
-   if(this.hereShown){
+   if(this.hereShown&&!this.hideMapBlips){
     const angle=this.heading,circle=angle+Math.PI/2,px17=17*(w/shown),hx=px+px17*Math.cos(circle),hy=py-px17*Math.sin(circle);
     if(this.sprites.mapHere){const side=25*Math.SQRT2*u;c.save();c.translate(hx,hy);c.rotate(-angle);c.scale(1,-1);c.drawImage(this.sprites.mapHere,-side/2,-side/2,side,side);c.restore();}
     else{const s=13;c.save();c.translate(hx,hy);c.rotate(-this.heading);c.beginPath();c.moveTo(0,s);c.lineTo(-s*.7,-s*.8);c.lineTo(0,-s*.4);c.lineTo(s*.7,-s*.8);c.closePath();c.fillStyle='white';c.strokeStyle='#111';c.lineWidth=3;c.fill();c.stroke();c.restore();}
@@ -322,11 +375,7 @@ export class NativeMap {
     const companion=touch&&blip.friendly&&size>0;
     const s=companion?Math.max(2.5,size):size;
     c.save();c.globalAlpha=companion?Math.max(.85,a):a;
-    // The apex `tip` lines up (or down), the base `base` lines the other way, `half` lines either side.
-    const tri=(half:number,up:boolean,colour:string,tip:number,base:number)=>{const k=up?-1:1;c.fillStyle=colour;c.beginPath();c.moveTo(p.x,p.y+k*tip*u);c.lineTo(p.x+half*u,p.y-k*base*u);c.lineTo(p.x-half*u,p.y-k*base*u);c.closePath();c.fill();};
-    if(dz>2){tri(s+3,true,'#000',s+3,s+2);tri(s+1,true,blip.colour??'#fff',s+1,s+1);}
-    else if(dz<-4){tri(s+3,false,'#000',s+3,s+2);tri(s+1,false,blip.colour??'#fff',s+1,s+1);}
-    else{c.fillStyle='#000';c.fillRect(p.x-(s+1)*u,p.y-(s+1)*u,2*(s+1)*u,2*(s+1)*u);c.fillStyle=blip.colour??'#fff';c.fillRect(p.x-s*u,p.y-s*u,2*s*u,2*s*u);}
+    drawTrace(c,p,u,s,dz,blip.colour??'#fff');
     c.restore();
    }
    // CRadar::DrawBlips' sprite pass: a short-range blip only within the radar, the others limited to its rim.
@@ -343,8 +392,9 @@ export class NativeMap {
     if(blip.shortRange&&(this.radar.zoomed||Math.hypot(r.u,r.v)>1))continue;
     sprite(img,screen(limitRadarPoint(r)));
    }
-   if(this.waypoint&&waypoint)sprite(waypoint,screen(limitRadarPoint(radarPoint({x:this.waypoint.x-this.position.x,z:this.waypoint.z-this.position.z},viewHeading,range))));
-   else if(this.waypoint){const q=screen(limitRadarPoint(radarPoint({x:this.waypoint.x-this.position.x,z:this.waypoint.z-this.position.z},viewHeading,range)));c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=2;c.beginPath();c.arc(q.x,q.y,Math.max(4,w*.035),0,Math.PI*2);c.fill();c.stroke();}
+   const street=this.streetPosition;
+   if(this.waypoint&&waypoint)sprite(waypoint,screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range))));
+   else if(this.waypoint){const q=screen(limitRadarPoint(radarPoint({x:this.waypoint.x-street.x,z:this.waypoint.z-street.z},viewHeading,range)));c.fillStyle='#f765ce';c.strokeStyle='#1a1321';c.lineWidth=2;c.beginPath();c.arc(q.x,q.y,Math.max(4,w*.035),0,Math.PI*2);c.fill();c.stroke();}
    // RADAR_SPRITE_CENTRE: DrawRotatingRadarSprite at heading - m_fRadarOrientation - 180 degrees, corners 8 lines out.
    // Its vertices put the texture's first row at the bottom, turned counterclockwise by the angle; the native headings
    // are the browser ones plus 180 degrees, which cancels in the difference.

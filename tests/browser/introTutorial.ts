@@ -8,6 +8,13 @@ export async function skipPrologueScene(page:Page,scene:'PROLOG1'|'PROLOG3'){
  await page.keyboard.press('Space',{delay:150});
 }
 
+const directions=[['KeyW'],['KeyW','KeyD'],['KeyD'],['KeyS','KeyD'],['KeyS'],['KeyS','KeyA'],['KeyA'],['KeyW','KeyA']];
+/** A walking direction in browser coordinates, relative to the camera. */
+export function walkKeys(dx:number,dz:number,yaw:number){
+ const angle=Math.atan2(dx*Math.cos(yaw)-dz*Math.sin(yaw),-dx*Math.sin(yaw)-dz*Math.cos(yaw));
+ return directions[(Math.round(angle/(Math.PI/4))+8)%8];
+}
+
 type TutorialTouch={
  drive(keys:string[],mounted:boolean):Promise<unknown>;
  tap(name:string):Promise<unknown>;
@@ -27,10 +34,7 @@ export async function rideTutorialToJohnsonHouse(page:Page,bike:number,at:{x:num
    const dx=to.x-p.x,dz=p.y-to.y;
    last={x:p.x,y:p.y};
    if(p.intro1||Math.hypot(dx,dz)<radius)return;
-   const angle=Math.atan2(dx*Math.cos(p.yaw)-dz*Math.sin(p.yaw),-dx*Math.sin(p.yaw)-dz*Math.cos(p.yaw));
-   const keys=[['KeyW'],['KeyW','KeyD'],['KeyD'],['KeyS','KeyD'],['KeyS'],['KeyS','KeyA'],['KeyA'],['KeyW','KeyA']];
-   const choice=(Math.round(angle/(Math.PI/4))+8)%8;
-   await hold(keys[choice],130);
+   await hold(walkKeys(dx,dz,p.yaw),130);
   }
   throw new Error(`CJ did not walk within ${radius} units of (${to.x}, ${to.y}): ${JSON.stringify(last)}`);
  };

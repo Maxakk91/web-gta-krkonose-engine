@@ -627,7 +627,7 @@ async function boot() {
   // A removed body or collider answers as a tombstone instead of trapping Rapier for the rest of the session.
   installRapierTombstones(RAPIER);
   installRapierUnfilteredQueries(RAPIER);
-  const navigation=walkDemo?new NativeMap(hud.element,afterMenuReady):undefined;
+  const navigation=walkDemo?new NativeMap(hud.element,afterMenuReady,directPlay):undefined;
   const importedMode = true;
   const sim = new Simulation();
   const flightInstruments=document.createElement('div');flightInstruments.className='flight-instruments';flightInstruments.hidden=true;hud.element.append(flightInstruments);
@@ -4544,7 +4544,7 @@ async function boot() {
   /** The ped the touch aim assist last eased onto, kept while it stays near the crosshair. */
   let aimAssistHandle:number|undefined;
   let touchPanel:{element:HTMLElement;display:HTMLElement;refresh():void}|undefined;
-  const touch=touchScreen?new TouchControls(input,hud.element,{pause:()=>input.onPause(),arsenal:import.meta.env.DEV?()=>{if(!paused&&!navigation?.open)arsenal.toggle(true);}:undefined,playOn:()=>{hud.menu.inert=false;if(started&&paused)play();}},touchSettings,next=>{touchSettings=next;saveTouchSettings(next);useTouchControlNames(true,next.steering);hud.refreshHelp();applyVisualEffects();}):undefined;
+  const touch=touchScreen?new TouchControls(input,hud.element,{pause:()=>input.onPause(),arsenal:directPlay?()=>{if(!paused&&!navigation?.open)arsenal.toggle(true);}:undefined,playOn:()=>{hud.menu.inert=false;if(started&&paused)play();}},touchSettings,next=>{touchSettings=next;saveTouchSettings(next);useTouchControlNames(true,next.steering);hud.refreshHelp();applyVisualEffects();}):undefined;
   /** The touch settings' population share (peds through the density multiplier, cars through the fleet's traffic scale). */
   const touchPopulation=()=>touch?DENSITY_SCALE[touchSettings.density]:1;
   /** The touch controls keep a phone's screen on while the game plays (src/input/screenAwake). */
@@ -4579,6 +4579,8 @@ async function boot() {
   };
   arsenal.onToggle=onOverlayToggle;
   if(navigation)navigation.onToggle=open=>{
+    // The map already holds play and fits upright. Check orientation when returning to play.
+    if(!open&&!paused)onUpright();
     onOverlayToggle(open);
     if(!mapFromPause)return;
     if(!open)mapFromPause=false;
@@ -4885,7 +4887,7 @@ async function boot() {
   const onUpright = () => {
     if (!alive || !touch) return;
     if (upright?.matches && !touch.uprightAllowed) {
-      if (started && !paused) {
+      if (started && !paused && !navigation?.open) {
         pause();
         hud.menu.inert = true;
         touch.showRotatePrompt(true);
@@ -5552,7 +5554,7 @@ async function boot() {
      }
      if(pad.start)input.onPause();else if(pad.menuMove||pad.menuSelect)padMenu(pad.menuMove,pad.menuSelect);}
     if(loadingCheckpoint()&&!paused)input.clear();
-    if(import.meta.env.DEV&&input.consume('Backquote')&&!paused&&!navigation?.open)arsenal.toggle();
+    if(directPlay&&input.consume('Backquote')&&!paused&&!navigation?.open)arsenal.toggle();
     if(input.consume('KeyM'))navigation?.toggle();
     // A menu action can reset the clock inside this callback. A queued RAF can also predate that reset.
     if(last!==frameBaseline)dt=0;
@@ -7056,7 +7058,9 @@ async function boot() {
      if(navigation){navigation.zones=progression.zones;navigation.placeAt??=(x,y)=>worldZones?zoneText(worldZoneAt(worldZones,[x,y,sim.player.position.y]).textLabel):undefined;navigation.hideMapBlips=!!(game?.hideAllFrontEndMapBlips||game?.playerIsOffTheMap);}}
     navigation?.setZoneOverlays((gangWars?.zoneOverlays(elapsed*1000)??[]).map(o=>({x1:o.zone.min[0],z1:-o.zone.max[1],x2:o.zone.max[0],z2:-o.zone.min[1],colour:`rgba(${o.colour[0]},${o.colour[1]},${o.colour[2]},${(o.colour[3]/255).toFixed(3)})`})));
     // The script's own blips join the browser's: CRadar's table, drawn where the things it names are.
-    navigation?.setLiveBlips([...(mission?.radarBlips()??[]),...(gangWarBlip&&gangWarBlip.visible?[{x:gangWarBlip.position.x,z:-gangWarBlip.position.y,sprite:attackBlipSprite(gangWarBlip.gang)}]:[]),...(pedestrians?.attackWavePositions()??[]).map(p=>{const c=GANG_COLOURS[p.gang??0]??[255,255,255];return {x:p.x,z:p.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:2};}),
+    const mapOffset=entryExits?.stack.length&&render.lighting.area!==0?entryExits.mapOffset():undefined;
+    if(navigation)navigation.streetOffset=mapOffset;
+    navigation?.setLiveBlips([...(mission?.radarBlips(mapOffset)??[]),...(gangWarBlip&&gangWarBlip.visible?[{x:gangWarBlip.position.x,z:-gangWarBlip.position.y,sprite:attackBlipSprite(gangWarBlip.gang)}]:[]),...(pedestrians?.attackWavePositions()??[]).map(p=>{const c=GANG_COLOURS[p.gang??0]??[255,255,255];return {x:p.x,z:p.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:2};}),
      // The drive-by car's driver: a char blip in the gang's colour, scale 3, cleared with his death.
      ...(driveby?.waveDrivers()??[]).map(d=>{const c=GANG_COLOURS[d.gang]??[255,255,255];return {x:d.position.x,z:d.position.z,colour:`rgb(${c[0]},${c[1]},${c[2]})`,size:3};})]);
     const allowRadarOverlays=!paused&&!navigation?.open&&!arsenal.open&&!hudGame?.widescreenOn&&!hudGame?.cutscene.running&&hudGame?.displayRadar!==false;
@@ -9040,7 +9044,7 @@ async function boot() {
              carEntry.crowd=pedestrians;
            }
           }).catch(error=>{if(alive)hud.message(`Vehicle could not load: ${error.message}`);});
-          if(import.meta.env.DEV&&navigation)navigation.onFly=modelId=>{
+          if(import.meta.env.DEV&&directPlay&&navigation)navigation.onFly=modelId=>{
             if(remoteMode())return Promise.reject(new Error('Finish remote control before choosing an aircraft.'));
             // Any vehicle, and any entry or exit under way: the player can only be put in the new aircraft from on foot.
             const riding=fleet?.occupied||fleet?.occupiedPlane||fleet?.occupiedBike||fleet?.occupiedBoat||worldCar?.occupied||playerPassenger||playerAttached||carEntry.phase!==undefined||bikeMount.active;

@@ -107,3 +107,40 @@ test('the phone radar keeps a distant companion visible on its rim',async({page}
   expect(marker.alpha).toBeGreaterThanOrEqual(200);
  }
 });
+
+test('a phone map opens on the player with the separated companion on the correct street',async({page})=>{
+ await page.setViewportSize({width:667,height:375});
+ await page.goto('/models.html');
+ const result=await page.evaluate(async()=>{
+  const path='/src/ui/NativeMap.ts';
+  const {NativeMap}=await import(path);
+  document.documentElement.classList.add('touch');
+  const host=document.createElement('div');
+  document.body.append(host);
+  const map=new NativeMap(host,new Promise(()=>{}));
+  const canvas=host.querySelector<HTMLCanvasElement>('.world-map-panel canvas')!;
+  canvas.style.cssText='width:339px;height:339px';
+  const player={x:1310,z:1148};
+  const blue='rgb(20,25,200)';
+  // The local point and the street point are deliberately far apart.
+  map.streetOffset={x:1200,y:-1048};
+  map.update({x:110,z:100},0);
+  map.setLiveBlips([{x:-103,z:100,street:{x:player.x-213,z:player.z,dz:0},colour:blue,size:3,friendly:true}]);
+  map.toggle(true);
+  const measure=()=>{
+   const ctx=canvas.getContext('2d')!,w=canvas.width,px=ctx.getImageData(0,0,w,w).data;
+   let n=0,sum=0;
+   for(let i=0;i<px.length;i+=4){
+    if(px[i]===20&&px[i+1]===25&&px[i+2]===200){sum+=(i/4)%w+.5;n++;}
+   }
+   const scale=339/w;
+   return {blueArea:n*scale*scale,leftOfCentre:n?(w/2-sum/n)*scale:0};
+  };
+  const first=measure();
+  map.toggle(false);map.hideMapBlips=true;map.toggle(true);
+  return {first,hidden:measure()};
+ });
+ expect(result.first.blueArea).toBeGreaterThan(28);
+ expect(result.first.leftOfCentre).toBeCloseTo(213/6000*339*1100/164,0);
+ expect(result.hidden.blueArea).toBe(0);
+});

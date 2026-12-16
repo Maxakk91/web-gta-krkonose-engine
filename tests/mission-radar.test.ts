@@ -10,8 +10,9 @@ test('outdoor radar uses the entrance, retains indoor objectives and hides only 
   {position:[0,0,0],angle:0,size:[2,1],exit:[0,0,0],exitAngle:0,area:0,flags:0,name:'B',skyColor:0,pedCount:0,timeOn:0,timeOff:24},
  ]);
  const script=new Uint8Array(readFileSync('public/play/world/files/scripts/main.scm'));
+ const player={x:0,y:0,z:5};
  const m=new ScmMission(script,{infoLabels:['TEST'],navigation:[],map:[]},{
-  playerPed:()=>({position:{x:0,y:0,z:5}}),
+  playerPed:()=>({position:player}),
   entryExitRadarPosition:doors.radarPosition.bind(doors),
  } as ScmMissionWorld);
  const r=m.runtime,game=r.game,radar=game.radar;
@@ -25,9 +26,14 @@ test('outdoor radar uses the entrance, retains indoor objectives and hides only 
  expect(m.radarBlips()).toHaveLength(2);
  globals.setInt32(game.onAMissionFlag,1,true);
  expect(m.radarBlips()).toMatchObject([{x:11,z:-22,dz:1}]);
- game.currentArea=3;
- expect(m.radarBlips()).toMatchObject([{x:101,z:-102,dz:996}]);
- game.currentArea=0;
+ game.currentArea=3;Object.assign(player,{x:100,y:100,z:1000});
+ expect(m.radarBlips()).toMatchObject([{x:101,z:-102,dz:1}]);
+ // The map converts the objective and the player, but the local radar stays indoors.
+ expect(m.radarBlips({x:-90,y:-80,z:-995})).toMatchObject([
+  {x:101,z:-102,dz:1,street:{x:11,z:-22,dz:1}},
+ ]);
+ expect(m.radarBlips()).toMatchObject([{x:101,z:-102,dz:1}]);
+ game.currentArea=0;Object.assign(player,{x:0,y:0,z:5});
  expect(m.radarBlips()).toMatchObject([{x:11,z:-22,dz:1}]);
  expect(radar.traces[radar.index(objective)].position).toEqual(raw);
  expect(doors.radarPosition(1,raw)).toEqual(raw);

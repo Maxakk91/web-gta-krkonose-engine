@@ -9,6 +9,12 @@ test('a waypoint clicked on the full map in a short window lands where it was cl
  await page.keyboard.press('KeyM');
  const map=page.getByLabel('Full San Andreas map; click to set a waypoint');await expect(map).toBeVisible();
  const box=(await map.boundingBox())!;
+ // A new map starts on the player. The same click must work when zoomed all the way out.
+ await map.click();
+ await expect(page.locator('.map-status')).toHaveText(/Waypoint [0-9] m/);
+ await map.evaluate(c=>{
+  for(let i=0;i<35;i++)c.dispatchEvent(new WheelEvent('wheel',{deltaY:100,cancelable:true}));
+ });
  // Where CJ stands (2495, 1687 in browser space) on the drawn square.
  const side=Math.min(box.width,box.height),u=(2495+3000)/6000,v=(1687+3000)/6000;
  await page.mouse.click(box.x+(box.width-side)/2+u*side,box.y+(box.height-side)/2+v*side);

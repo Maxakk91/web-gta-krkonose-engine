@@ -30,6 +30,19 @@ test('a touch screen\'s HUD and buttons go with the screen fade, all but the pau
  expect(partial.overlay).toBeCloseTo(partial.value/255,5);
  expect(partial.controls).toBeCloseTo(1-partial.value/255,5);
  await expect.poll(()=>opacity('.touch-buttons'),{timeout:20000}).toBe(0);expect(await opacity('.touch-top .pause')).toBe(1);
+ // A tap during the save/load fade pauses the very clock which could
+ // bring the game back. The map and its Close button must remain usable.
+ await page.locator('.minimap-button').tap();
+ const panel=page.locator('.world-map-panel');
+ await expect(panel).toBeVisible();
+ const visible=await panel.evaluate(el=>{
+  let alpha=1;
+  for(let node:Element|null=el;node;node=node.parentElement)alpha*=Number(getComputedStyle(node).opacity);
+  return alpha;
+ });
+ expect(visible).toBe(1);
+ await page.locator('.map-close').tap();
+ await expect(panel).toBeHidden();
  await page.evaluate(()=>(window as any).__game.missionForProfiling().runtime.world.fade(500,1,performance.now()));
  await expect.poll(()=>opacity('.touch-buttons'),{timeout:20000}).toBe(1);await expect.poll(()=>opacity('.game-ui .status'),{timeout:20000}).toBe(1);
 });
