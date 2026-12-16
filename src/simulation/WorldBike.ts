@@ -641,7 +641,7 @@ export class WorldBike extends DrivableVehicle {
   // whose angle is the lock times the raw steer itself. A key press is not full lock at once: taken raw, each tap threw
   // the bike into its full turn and its full 48 degree lean, and it would not ride straight.
   this.rawSteer=rawSteerTowards(this.rawSteer,input.steer,dt);this.steer=this.quad?steerFraction(this.rawSteer):bikeSteerFraction(this.rawSteer);
-  this.bunnyHop(dt,!!input.hop,input.disabled);
+  const hopCutsDrive=this.bunnyHop(dt,!!input.hop,input.disabled);
   if(this.onFire){this.burnTimer+=dt;if(this.burnTimer>5)this.blowUp();}else this.burnTimer=0;
   const h=this.assets.handling.values,rotation=this.body.rotation(),v=this.body.linvel();
   const ghostYaw=ghostRoad===undefined?undefined:Math.atan2(2*(rotation.x*rotation.z+rotation.w*rotation.y),1-2*(rotation.x**2+rotation.y**2));
@@ -725,7 +725,9 @@ export class WorldBike extends DrivableVehicle {
   }else if(bicycle&&hasDriver&&!this.onGhostRoad){
    this.pedalCoefficient=stepBmxDriverPedals(this.pedalCoefficient,ai?.bmxPedalBurst,dt*50,this.useCarCheats);
   }
-  const poseBlocksPower=bicycle&&hasDriver&&!this.onGhostRoad&&(gas!==0||this.pedalCoefficient>5)
+  // Sprint memory can restore gas after the physical pedal is released.
+  // Apply the hop gate to the resolved drive, leaving service braking live.
+  const poseBlocksPower=hopCutsDrive||bicycle&&hasDriver&&!this.onGhostRoad&&(gas!==0||this.pedalCoefficient>5)
    &&this.bicycleRider&&bmxPedalPoseBlocksPower(this.bicycleRider.associations);
   if(poseBlocksPower)gas=0;
   // Rider associations read the vehicle's current pedal state, including script riders without an audio tick.
@@ -852,7 +854,10 @@ export class WorldBike extends DrivableVehicle {
   }
   const roll=!this.quad&&!this.wrecked&&(this.occupied||this.autopilot)?uprightRollRate(q,forward):0;
   const angular={x:forward.x*roll,y:yaw+forward.y*roll,z:forward.z*roll};
-  if(tyres&&this.riderForward){
+  // A neutral rider still has pitch momentum in flight. The support
+  // rays can touch for a step or two after the release callback fires.
+  const hop=this.hopState?.animation;
+  if(tyres&&(this.riderForward||player&&(bicycleAirborne||hop?.released&&!hop.launchPending))){
    const right=rotate(q,{x:1,y:0,z:0});
    const pitch=this.bicyclePitch({q,forward,right,velocity:v,front:!!frontTyre,rear:!!rearTyre,
     gas,brake:nativeBrake,brakingDelta:nativeBrake>0&&speed>0?want-speed:0,dt});
@@ -999,10 +1004,6 @@ export class WorldBike extends DrivableVehicle {
   const k=Math.pow(rate>=a.spinForAudio?.95:.7,timeStep);a.spinForAudio=a.spinForAudio*k+(1-k)*rate;a.brake=braking;
   this.freewheeling=!this.motorbike&&front+rear>0&&braking<=.5&&Math.abs(gas)<=.05;
  }
- /** CBmx::ProcessBunnyHop (0x6C0590) and LaunchBunnyHopCB (0x6C0390): holding the hop button charges up to 25 steps,
-  * letting go plays the hop out, and then, with a front and a rear wheel down, the bike jumps
-  * 0.06 x (1 + charge/25) units a frame along its up axis. The gas is cut while the hop pose holds.
-  * Pitch follows wheel contact. The extra nose-up impulse on launch is still missing. */
  /** The ANIM_ID_BIKE_BUNNYHOP clip's length for a CBmx model's ride group, once loaded. */
  static hopClipSeconds?:(modelId:number)=>number|undefined;
  /** Metadata for the same loaded IFP association the rider renderer samples. */
@@ -1016,12 +1017,22 @@ export class WorldBike extends DrivableVehicle {
   const animation=result.state.animation;
   this.hopLaunch=animation?.released&&animation.seconds<animation.duration?(animation.duration-animation.seconds)/1.5:undefined;
   if(result.launchCharge!==undefined)this.launchBunnyHop(result.launchCharge);
-  if(result.cutGas){this.throttle=0;this.playerPedals=undefined;}
+  if(result.cutGas&&this.throttle>0)this.throttle=0;
+  return result.cutGas;
  }
  private launchBunnyHop(charge:number){
-  // CBmx::LaunchBunnyHopCB: both axles must touch. STAT_MOD_6 is a retail stub; the cheat multiplies power by five.
+  if(!this.wheelsDown(.5)||!this.wheelsDown(-.5))return;
+  // CBmx::LaunchBunnyHopCB (0x6C0390). Move along local up and
+  // apply a separate turn force one unit forward of the frame origin.
   const power=(Math.min(charge/25,1)+1)*(CHEATS.isActive('hugeBunnyHop')?5:1);
-  if(this.wheelsDown(.5)&&this.wheelsDown(-.5)){const up=rotate(this.body.rotation(),{x:0,y:1,z:0}),v=this.body.linvel(),dv=.06*power*50;this.body.setLinvel({x:v.x+up.x*dv,y:v.y+up.y*dv,z:v.z+up.z*dv},true);}
+  const q=this.body.rotation(),up=rotate(q,{x:0,y:1,z:0});
+  const v=this.body.linvel(),lift=.06*power*50;
+  this.body.setLinvel({x:v.x+up.x*lift,y:v.y+up.y*lift,z:v.z+up.z*lift},true);
+  // ApplyTurnForce uses (point - COM) × force. In browser local
+  // axes forward is -Z. The force's turn mass cancels against inertia.
+  const com=this.body.localCom(),w=this.body.angvel(),turn=.01*power*50;
+  const delta=rotate(q,{x:(1+com.z)*turn,y:0,z:-com.x*turn});
+  this.body.setAngvel({x:w.x+delta.x,y:w.y+delta.y,z:w.z+delta.z},true);
  }
  /** Fixed ground or water under the bike. An unloaded area uses the autopilot's road height when available. */
  private groundCheck={seconds:0,loaded:true};
