@@ -166,12 +166,15 @@ export class GameRenderer {
     if(!door)return;
     const near=cameraNominalDistance('near');
     const turn=Math.hypot(angleDelta(door.yaw,this.viewYaw),this.viewPitch-FOLLOW_PITCH);
-    if(this.distance>=near-.005||turn>=.5||this.aiming||this.fixedCamera||this.vehicleView||
+    if(this.distance>=near-.005||turn>=.5||this.aiming||this.vehicleView||
        this.firstPerson||this.cameraFocus||this.glance!=='none'){
       this.doorView=undefined;
       return;
     }
-    if(this.distance<PLAYER_CAMERA_CLEARANCE)return;
+    // A script can show the room while the player stays in the doorway.
+    // Keep the shoulder for the return to follow mode. Recheck clearance
+    // against the current geometry before applying any offset.
+    if(this.fixedCamera||this.distance<PLAYER_CAMERA_CLEARANCE)return;
     const weight=clamp((near-this.distance)/.48,0,1)*(1-2*turn);
     const side=.35*weight*Math.min(1,this.camera.aspect);
     // The floor and the smoothed follow target settle while the screen is black.

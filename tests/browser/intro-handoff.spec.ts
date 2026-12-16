@@ -184,6 +184,15 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     const m=(window as any).__game.missionForProfiling(),r=m.runtime;
     return m.playerControl&&r.globals.getInt32(65*4,true)===2;
    },undefined,{timeout:45000});
+   // The save tutorial borrows the camera at the narrow interior door.
+   // On return the player is still there, with no movement to free the lens.
+   await page.waitForFunction(()=>!(window as any).__game.render().fixedCamera);
+   const house=await page.evaluate(()=>{
+    const r=(window as any).__game.render();
+    return {opacity:r.nativeCharacter.alpha,distance:r.followDistance};
+   });
+   console.log('After house tutorial',house);
+   expect(house.opacity).toBe(1);
    if(process.env.SWEEP_SAVE_INTRO1==='1'){
     await page.evaluate(async()=>{
      const path='/src/assets/scmSavePoints.ts',{readInitialSavePoints}=await import(path);

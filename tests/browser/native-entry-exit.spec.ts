@@ -222,6 +222,41 @@ test('CJ walks into his house and back out through the entry exits',async({page}
 
 test.describe('door camera on phones',()=>{
  test.use({hasTouch:true,isMobile:true,viewport:{width:844,height:390}});
+ test('returning from the house tutorial camera keeps the player visible in the doorway',async({page},info)=>{
+  test.skip(!interiorsPublished,'Requires the published interior archive.');
+  test.setTimeout(90000);
+  await page.setViewportSize({width:667,height:375});
+  await atCarlsDoor(page,'/?touch=1');
+  await page.waitForFunction(()=>{
+   const g=(window as any).__game,s=g.state();
+   return s.lighting.area===3&&!s.entryExits.loading&&s.player.grounded&&s.fadeAlpha===0&&g.render().followDistance<1;
+  });
+  // The first visit hands the camera to the script while the player
+  // remains against the closed door, then returns control in place.
+  const view=()=>page.evaluate(()=>{
+   const g=(window as any).__game,r=g.render(),cam=r.camera;
+   const head=r.nativeCharacter.headPosition(cam.position.clone()).project(cam);
+   return {alpha:r.nativeCharacter.alpha,headX:head.x,headY:head.y,yaw:r.yaw,distance:r.followDistance};
+  });
+  const initial=await view();
+  expect(initial.alpha).toBe(1);
+  await page.evaluate(()=>{
+   const c=(window as any).__game.missionForProfiling().runtime.game.camera;
+   c.setCamPositionForFixedMode({x:2498,y:-1696,z:1016},{x:0,y:0,z:0});
+   c.takeControlNoEntity({x:2496,y:-1693,z:1015},1,2);
+  });
+  await page.waitForFunction(()=>!!(window as any).__game.render().fixedCamera);
+  await page.evaluate(()=>(window as any).__game.missionForProfiling().restorePlayerCamera());
+  await page.waitForFunction(()=>!(window as any).__game.render().fixedCamera);
+  const returned=await view();
+  console.log('house camera',{initial,returned});
+  await page.screenshot({path:info.outputPath('returned.png')});
+  expect(returned.alpha).toBe(1);
+  expect(returned.yaw).toBeCloseTo(initial.yaw,4);
+  expect(Math.abs(returned.headX)).toBeLessThan(.85);
+  expect(Math.abs(returned.headY)).toBeLessThan(.96);
+ });
+
  test('both sides of a doorway frame an idle player and release a scripted view',async({page},info)=>{
   test.skip(!interiorsPublished,'Requires the published interior archive.');
   test.setTimeout(120000);
