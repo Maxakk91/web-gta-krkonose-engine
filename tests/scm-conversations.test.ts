@@ -216,6 +216,15 @@ describe('CConversationForPed::Update (iOS 0x1001a541c)',()=>{
   for(const ped of [1,2]){c.startSettingUp(ped);c.setUpNode(`HI${ped}`,undefined,undefined,10+ped,0,0);c.finishSettingUp(true,0);}
   c.update(20000,w);expect(log).toEqual(['ped says 11','ped says 12']);
  });
+ test('a busy mission voice cannot be replayed by another conversation',()=>{
+  const c=new ScmConversations(),{w}=world({value:true});
+  let played=0;
+  w.awkward={preload:()=>false,loaded:()=>true,play:()=>{played++;},finished:()=>false};
+  c.startSettingUp(7);c.setUpNode('Q',undefined,undefined,-20001,0,0);c.finishSettingUp(true,0);
+  c.update(20000,w);c.update(20033,w);
+  expect(played).toBe(0);
+  expect(c.awkwardSayStatus).toBe(AWKWARD_SAY_INACTIVE);
+ });
  test('a scripted line goes to mission audio, and no conversation updates until it has played',()=>{
   const c=new ScmConversations(),{log,w}=world({value:true}),audio={loaded:false,finished:false,played:0,preloaded:[] as unknown[]};
   w.awkward={preload:(sample,ped)=>{audio.preloaded.push([sample,ped]);},loaded:()=>audio.loaded,play:()=>{audio.played++;},finished:()=>audio.finished};

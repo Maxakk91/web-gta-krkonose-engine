@@ -126,6 +126,14 @@ export class AudioSystem {
     source.onended=()=>{if(this.speechVoices.get(scriptSlot)===voice)this.stopSpeechVoice(scriptSlot);};
     source.start();this.speechPlayed++;return true;
   }
+  /** Keep the script attached to the exact source it started, including
+   * the listener fallback when a native channel could not be allocated. */
+  startMissionVoice(scriptSlot:number,sample:number){
+    if(!this.playSpeech(scriptSlot,sample))return;
+    const fallback=this.speechVoices.get(scriptSlot),link=this.native?.scriptAudio.missionLinks[scriptSlot-1],source=link?.sound;
+    const playing=()=>fallback?this.speechVoices.get(scriptSlot)===fallback:!!source&&link?.sound===source;
+    return {playing,stop:()=>{if(playing())this.stopSpeech(scriptSlot);}};
+  }
   /** A mission audio line plays (the radio ducks under it). */
   get speechPlaying(){return this.speechVoices.size>0||!!this.native?.scriptAudio.missionAudioPlaying;}
   /** SET_MISSION_AUDIO_POSITION and the attach commands: the slot's link takes the point or the entity. */

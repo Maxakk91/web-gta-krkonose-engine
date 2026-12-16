@@ -21,7 +21,7 @@ import {ScmRuntime} from '../engine/ScmRuntime';
 import {scriptThingHandle} from '../engine/ScmFires';
 import {CREATED_CRUISE_SPEED,type ScriptCarTaskHandle,type CoordinateDriveTaskOptions,type EscortSide} from './ScriptCarMissions';
 import {ScmCameraFade} from '../engine/ScmCameraFade';
-import {speechLengthMs,MISSION_AUDIO_COUNT,scriptBankOfSample,SCRIPT_BANK_NULL} from '../engine/ScmMissionAudio';
+import {type MissionVoice,speechLengthMs,MISSION_AUDIO_COUNT,scriptBankOfSample,SCRIPT_BANK_NULL} from '../engine/ScmMissionAudio';
 import type {BeatTrackStream,TrackAudio} from '../engine/ScmCutsceneTrack';
 import {requireAsset} from '../assets/binary';
 import {gxtText,gxtControlKeyText,insertNumbers} from '../assets/gxt';
@@ -330,7 +330,7 @@ export interface ScmMissionWorld {
  beatTracks?:BeatTrackStream;
  /** CAudioEngine round those tracks: the radio and the ambience give way to them, and the radio comes back. */
  trackAudio?:TrackAudio;
- scriptSpeech?:{load(sample:number,scriptSlot?:number,signal?:AbortSignal):Promise<boolean>;play(scriptSlot:number,sample:number):void;stop(scriptSlot:number):void;lengthMs(sample:number):number|undefined};
+ scriptSpeech?:{load(sample:number,scriptSlot?:number,signal?:AbortSignal):Promise<boolean>;play(scriptSlot:number,sample:number):MissionVoice|void;stop(scriptSlot:number):void;lengthMs(sample:number):number|undefined};
  /** A whole SCRIPT bank into mission audio slot `index` (zero-based), and the slot letting it go. */
  loadMissionBank?(index:number,bank:number,signal?:AbortSignal):Promise<boolean>;clearMissionBank?(index:number):void;
  /** CModelInfo::GetModelInfo by name: the model index, or -1. */
@@ -3325,7 +3325,12 @@ export class ScmMission {
     });
     else this.world.clearMissionBank?.(slot-1);
    },
-   playMissionAudio:slot=>{const sample=this.runtime.game.missionAudio.slots[slot-1]?.audioEvent;if(sample!==undefined&&sample>=0)this.world.scriptSpeech?.play(slot,sample);},
+   playMissionAudio:slot=>{
+    const audio=this.runtime.game.missionAudio,sample=audio.slots[slot-1]?.audioEvent;
+    if(sample===undefined||sample<0)return;
+    const voice=this.world.scriptSpeech?.play(slot,sample);
+    if(voice)audio.follow(slot,voice);
+   },
    clearMissionAudio:slot=>{this.world.scriptSpeech?.stop(slot);this.world.clearMissionBank?.(slot-1);},
    missionAudioLengthMs:(sample,subtitle)=>this.world.scriptSpeech?.lengthMs(sample)??(subtitle?speechLengthMs(gxtText(subtitle,'')):undefined),
    // PRINT checks the raw ~z~ prefix, before the HUD strips formatting.
@@ -3681,7 +3686,10 @@ export class ScmMission {
    // CPed::Say: the ped speech banks are not published.
    say:()=>{},
    awkward:{
-    preload:(sample,ped)=>{game.missionAudio.preload(1,sample);this.adapterRef.loadMissionAudio?.(1,sample);game.missionAudio.attach(1,'ped',ped??PLAYER_PED_HANDLE);},
+    preload:(sample,ped)=>{
+     if(!game.missionAudio.preload(1,sample))return false;
+     this.adapterRef.loadMissionAudio?.(1,sample);game.missionAudio.attach(1,'ped',ped??PLAYER_PED_HANDLE);
+    },
     loaded:()=>game.missionAudio.hasLoaded(1),
     play:()=>{
      const audio=game.missionAudio,sample=audio.slots[0].audioEvent,subtitle=game.messages.briefs[0]?.key;

@@ -730,7 +730,7 @@ const handlers:Record<string,ScmCommandHandler>={
   * (missionAudioSlot) is passed over, and the two questions answer yes for it, as the iOS slot calls do. */
  LOAD_MISSION_AUDIO:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0])),sample=t.readInt(p[1]);if(slot===undefined)return;
-  game(t,i).missionAudio.preload(slot,sample);
+  if(!game(t,i).missionAudio.preload(slot,sample,!t.usesMissionCleanup))return;
   t.host?.world?.loadMissionAudio?.(slot,sample);
  },
  HAS_MISSION_AUDIO_LOADED:(t,p,i)=>{
@@ -1382,6 +1382,7 @@ const handlers:Record<string,ScmCommandHandler>={
   // (DeleteCutsceneData puts them back), so no traffic or street peds are made around it.
   const name=t.text(p[0]),g=game(t,i);
   g.cutscene.previousDensity={car:g.carDensityMultiplier,ped:g.pedDensityMultiplier};g.carDensityMultiplier=0;g.pedDensityMultiplier=0;
+  if(t.usesMissionCleanup)g.missionAudio.interruptBackgroundSpeech(slot=>t.host?.world?.clearMissionAudio?.(slot));
   g.cutscene.load(name);t.host?.world?.loadCutscene?.(name);
  },
  HAS_CUTSCENE_LOADED:(t,_p,i)=>{t.updateCompareFlag(game(t,i).cutscene.hasLoaded,negated(i));},

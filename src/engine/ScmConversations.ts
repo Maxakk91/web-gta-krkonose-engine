@@ -51,7 +51,7 @@ export interface ScmConversationWorld {
  /** CConversations::AwkwardSay's mission audio slot 0 (the script's slot 1): the sample is preloaded and attached to
   * the ped (the player when undefined), then played once loaded; Update waits until it has finished. A host without
   * mission audio leaves it out, and the line is passed over. */
-  awkward?:{preload(sample:number,ped:number|undefined):void;loaded():boolean;play():void;finished():boolean};
+  awkward?:{preload(sample:number,ped:number|undefined):false|void;loaded():boolean;play():void;finished():boolean};
 }
 /** CConversationForPed::Update's times (iOS 0x1001a541c): a line stands 4000 ms (the subtitle's time, and the ped's
  * turn before it waits; the player's before the ped goes on), an answer is taken 400 ms after the last change at the
@@ -155,7 +155,9 @@ export class ScmConversations {
  /** CConversations::AwkwardSay: the scripted line goes to mission audio slot 0, attached to the speaker. */
  private awkwardSay(sample:number,ped:number|undefined,world:ScmConversationWorld){
   if(!world.awkward)return;
-  world.awkward.preload(sample,ped);this.awkwardSayStatus=AWKWARD_SAY_LOADING;
+  // A busy slot still belongs to the current speaker. Never play their
+  // line again on behalf of a conversation whose preload was refused.
+  if(world.awkward.preload(sample,ped)!==false)this.awkwardSayStatus=AWKWARD_SAY_LOADING;
  }
  private speak(ped:number|undefined,speech:number,world:ScmConversationWorld){
   if(speech>=1)world.say(ped,speech);

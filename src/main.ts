@@ -10647,7 +10647,7 @@ async function boot() {
                  // CAudioEngine::PreloadBeatTrack: the radio, else the ambience track, gives the stream up to the track.
                  trackAudio:{stopForTrack:()=>{if(!sound.nativeEngine?.stopRadioForTrack())ambience.stopNow(gameTimeMs);},radioAfterTrack:kept=>{sound.nativeEngine?.restartRadioAfterTrack(kept);},
                   holdAmbience:()=>{ambienceHeldUntil=performance.now()+30000;}},
-                 scriptSpeech:{load:(sample,slot,signal)=>sound.loadSpeech(sample,slot,signal),play:(slot,sample)=>{sound.playSpeech(slot,sample);},stop:slot=>{sound.stopSpeech(slot);},lengthMs:sample=>sound.speechLengthMs(sample)},
+                 scriptSpeech:{load:(sample,slot,signal)=>sound.loadSpeech(sample,slot,signal),play:(slot,sample)=>sound.startMissionVoice(slot,sample),stop:slot=>{sound.stopSpeech(slot);},lengthMs:sample=>sound.speechLengthMs(sample)},
                  loadMissionBank:(index,bank,signal)=>sound.loadMissionBank(index,bank,signal),clearMissionBank:index=>sound.clearMissionBank(index),
                  garageDoorSound:(garage,event,position)=>sound.garageDoorEvent(garage,event,position),
                  setArrestPenalties:apply=>{gameLogic.penaltyForArrestApplies=apply;},

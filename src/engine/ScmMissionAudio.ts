@@ -1,15 +1,7 @@
 import {requireAsset} from '../assets/binary';
-/* CAEScriptAudioEntity's mission-audio slots, pinned gta-reversed ead3051. The command layer is reversed in
- * `Scripts/Commands/ScriptCommands.cpp` (`LoadMissionAudio`, `PlayMissionAudio`, `AttachMissionAudioToCar`,
- * `ReportMissionAudioEventAtChar` and `ReportMissionAudioEventAtCar`) and the slot interface in
- * `Audio/AudioEngine.h` (`PreloadMissionAudio`, `GetMissionAudioLoadingStatus`, `PlayLoadedMissionAudio`,
- * `ClearMissionAudio`, `SetMissionAudioPosition` and the three attach calls); the bodies behind those still
- * call into the executable, so what is known is the bookkeeping, not the mixing. That is enough for the script:
- * it loads a sample into one of four slots, waits for it, plays it, asks whether it has finished and clears it.
- *
- * Two details the commands carry are easy to lose. The script numbers its slots from one and every command
- * subtracts one before it reaches the engine. And CAudioLink::Init leaves the audio event, the bank and the bank
- * slot at -1, which is what an empty slot reads as rather than zero. */
+/* CAEScriptAudioEntity, gta-reversed 7beed6d, Audio/Entities/AEScriptAudioEntity.cpp.
+ * The script loads, plays and clears a one-based slot. Browser voices report
+ * their own completion. A line with no voice uses the subtitle timer. */
 /** CAEScriptAudioEntity::MISSION_AUDIO_COUNT. */
 export const MISSION_AUDIO_COUNT=4;
 /** GetMissionAudioLoadingStatus, as the script's wait loop reads it. */
@@ -22,12 +14,14 @@ export interface ScmMissionAudioSlot {
  entity?:{kind:'ped'|'vehicle'|'object';handle:number};
  /** Whether the sample is ready, playing, and done. */
  loadingStatus:number;playing:boolean;finished:boolean;
+ /** Slots 1 and 2 can carry neighborhood dialogue into a new mission. */
+ background:boolean;
  /** How much of the playing sample is left, in ms. */
  remainingMs:number;
  /** Played this frame and not yet sized from the subtitle the frame left up (settleLengths). */
  sizing:boolean;
 }
-const emptySlot=():ScmMissionAudioSlot=>({audioEvent:-1,bankId:-1,bankSlotId:-1,loadingStatus:AUDIO_NOT_LOADED,playing:false,finished:false,remainingMs:0,sizing:false});
+const emptySlot=():ScmMissionAudioSlot=>({audioEvent:-1,bankId:-1,bankSlotId:-1,position:undefined,entity:undefined,background:false,loadingStatus:AUDIO_NOT_LOADED,playing:false,finished:false,remainingMs:0,sizing:false});
 /** A sample's length when nothing better is known (no host plays the SCRIPT pack's lines). */
 export const DEFAULT_SAMPLE_MS=2000;
 /** The mission can proceed with its subtitle if the browser never delivers its audio. */
@@ -55,7 +49,12 @@ export function scriptBankOfSample(sample:number){return sample>=SCRIPT_BANK_SAM
 export function missionAudioSlot(operand:number){const index=(operand+0xff)&0xff;return index<MISSION_AUDIO_COUNT?index+1:undefined;}
 /** How many recent mission audio reports are kept. */
 export const REPORTS_KEPT=64;
+/** A real voice owns completion. Bound a stalled host to one extra second
+ * of game time after the decoded duration, including on suspended devices. */
+export const VOICE_OVERRUN_MS=1000;
+export interface MissionVoice {playing():boolean;stop():void}
 export class ScmMissionAudio {
+ private readonly voices=new Map<number,{voice:MissionVoice;overrun:number}>();
  readonly slots:ScmMissionAudioSlot[]=Array.from({length:MISSION_AUDIO_COUNT},emptySlot);
  private readonly loads=new Map<number,{controller:AbortController;remainingMs:number}>();
  /** The events the script reported, in order, for a host that plays them one by one. */
@@ -67,15 +66,20 @@ export class ScmMissionAudio {
   return this.slots[index];
  }
  /** LOAD_MISSION_AUDIO: the slot takes the sample and starts loading. A host moves it on. */
- preload(scriptSlot:number,sampleId:number){
+ preload(scriptSlot:number,sampleId:number,background=false){
   requireAsset(Number.isInteger(sampleId),'Invalid mission audio sample.');
   const slot=this.slot(scriptSlot);
+  // CAEScriptAudioEntity::PreloadMissionAudio (0x4EC190).
+  if(slot.playing)return;
   // A sample the slot already holds (or is loading) is not loaded again: the vending machine's script asks for its
   // sample every frame it waits for the button, and then waits for HAS_MISSION_AUDIO_LOADED, which a reload each
-  // frame would never let come true. (PreloadMissionAudio is unreversed; the scripts need it this way.)
-  if(slot.audioEvent===sampleId&&slot.loadingStatus!==AUDIO_NOT_LOADED&&!slot.playing&&!slot.finished)return slot;
+  // frame would never let come true.
+  if(slot.audioEvent===sampleId&&slot.loadingStatus!==AUDIO_NOT_LOADED&&!slot.finished){
+   if(!background)slot.background=false;
+   return slot;
+  }
   this.cancelLoad(scriptSlot);
-  Object.assign(slot,emptySlot(),{audioEvent:sampleId,loadingStatus:AUDIO_LOADING});
+  Object.assign(slot,emptySlot(),{audioEvent:sampleId,background,loadingStatus:AUDIO_LOADING});
   return slot;
  }
  /** What a host calls once the bank is in, if before the next service: the slot is ready to play. */
@@ -103,15 +107,29 @@ export class ScmMissionAudio {
   this.loads.delete(scriptSlot);
   load?.controller.abort();
  }
- /** HAS_MISSION_AUDIO_LOADED. */
- hasLoaded(scriptSlot:number){return this.slot(scriptSlot).loadingStatus===AUDIO_LOADED;}
+ /** GetMissionAudioLoadingStatus (0x4EBF60) also answers yes for an empty
+  * link. A script waiting on a cancelled load can continue without playback. */
+ hasLoaded(scriptSlot:number){return this.slot(scriptSlot).loadingStatus!==AUDIO_LOADING;}
+ /** A mission cutscene supersedes the background voices. Keep mission
+  * preloads, whole banks and the two effect slots intact. */
+ interruptBackgroundSpeech(clear?:(scriptSlot:number)=>void){
+  for(let i=0;i<2;i++){
+   const slot=this.slots[i];
+   if(!slot.background||slot.audioEvent<2000||slot.finished)continue;
+   this.clear(i+1);clear?.(i+1);
+  }
+ }
  /** PLAY_MISSION_AUDIO: a slot that is not ready is left alone, as an unloaded sample has nothing to play.
   * `lengthMs` is how long the sample runs. */
  play(scriptSlot:number,lengthMs=DEFAULT_SAMPLE_MS){
   const slot=this.slot(scriptSlot);
-  if(slot.loadingStatus!==AUDIO_LOADED)return false;
+  if(slot.loadingStatus!==AUDIO_LOADED||slot.playing)return false;
   requireAsset(Number.isFinite(lengthMs)&&lengthMs>=0,'Invalid mission audio length.');
   slot.playing=true;slot.finished=false;slot.remainingMs=lengthMs;slot.sizing=true;return true;
+ }
+ /** Only a successfully started voice replaces the timer fallback. */
+ follow(scriptSlot:number,voice:MissionVoice){
+  if(this.slot(scriptSlot).playing)this.voices.set(scriptSlot,{voice,overrun:0});
  }
  /** The lengths of the samples played last frame, from what a host can tell of them now: the decoded line's when it
   * has one, else its subtitle's, which the script prints beside the PLAY in either order (INTRO1 prints three of its
@@ -132,11 +150,23 @@ export class ScmMissionAudio {
     this.cancelLoad(scriptSlot);
     slot.loadingStatus=AUDIO_LOADED;
    }
-   else if(slot.playing&&(slot.remainingMs-=deltaMs)<=0){slot.remainingMs=0;slot.playing=false;slot.finished=true;}
+   else if(slot.playing){
+    const tracked=this.voices.get(index+1);
+    const remaining=slot.remainingMs-deltaMs;
+    slot.remainingMs=Math.max(0,remaining);
+    if(tracked){
+     if(tracked.voice.playing()){
+      tracked.overrun+=Math.max(0,-remaining);
+      if(tracked.overrun<VOICE_OVERRUN_MS)continue;
+      tracked.voice.stop();
+     }
+    }else if(remaining>0)continue;
+    this.finish(index+1);
+   }
   }
  }
  /** What a host calls when the sample runs out before its length. */
- finish(scriptSlot:number){const slot=this.slot(scriptSlot);slot.playing=false;slot.finished=true;slot.remainingMs=0;}
+ finish(scriptSlot:number){this.voices.delete(scriptSlot);const slot=this.slot(scriptSlot);slot.playing=false;slot.finished=true;slot.remainingMs=0;}
  /** HAS_MISSION_AUDIO_FINISHED: CAudioEngine::IsMissionAudioSampleFinished (iOS 0x100156f10) answers whether nothing
   * plays in the slot (no CAESound in the first two, the hardware channel idle in the other two), so a slot loaded and
   * not yet played, or empty, is finished. HOODS5 preloads its next line into the other slot and waits for both to
@@ -147,7 +177,7 @@ export class ScmMissionAudio {
  get anyPlaying(){return this.slots.some(slot=>slot.playing);}
  get anyLoading(){return this.slots.some(slot=>slot.loadingStatus===AUDIO_LOADING);}
  /** CLEAR_MISSION_AUDIO: the slot goes back to empty, which is -1 in its three fields. */
- clear(scriptSlot:number){this.cancelLoad(scriptSlot);Object.assign(this.slot(scriptSlot),emptySlot());}
+ clear(scriptSlot:number){this.voices.delete(scriptSlot);this.cancelLoad(scriptSlot);Object.assign(this.slot(scriptSlot),emptySlot());}
  /** SET_MISSION_AUDIO_POSITION: the sound sits at a point instead of following anything. */
  setPosition(scriptSlot:number,position:{x:number;y:number;z:number}){
   requireAsset([position.x,position.y,position.z].every(Number.isFinite),'Invalid mission audio position.');

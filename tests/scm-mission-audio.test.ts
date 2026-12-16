@@ -185,3 +185,69 @@ test('a line is sized from the subtitle its frame left up, which the script may 
  runtime.game.messages.addMessageJump('INT1_EA',4000,1,false,0);runtime.process(40,20);
  expect(audio.slots[0].remainingMs).toBe(3200-40);
 });
+
+test('a fresh load and a clear both forget where the previous line played',()=>{
+ const audio=new ScmGameState().missionAudio;
+ audio.preload(1,43205);audio.attach(1,'ped',12);
+ audio.preload(1,20001);
+ expect(audio.slots[0].entity).toBeUndefined();
+ audio.setPosition(1,{x:2,y:4,z:1});
+ audio.clear(1);
+ expect(audio.slots[0].position).toBeUndefined();
+ // An empty link has no outstanding bank read, but cannot play a sample.
+ expect(audio.hasLoaded(1)).toBe(true);
+ expect(audio.play(1)).toBe(false);
+});
+
+test('a preload cannot replace a line while it is playing',()=>{
+ const game=new ScmGameState(),a=game.missionAudio,loads:number[]=[];
+ a.preload(1,20000);a.loaded(1);a.play(1,900);
+ const load=()=>run(game,{loadMissionAudio:(_,sample)=>{loads.push(sample);}},instruction(op('LOAD_MISSION_AUDIO'),[1,20001]));
+ load();
+ expect(loads).toEqual([]);
+ expect(a.play(1)).toBe(false);
+ expect(a.slots[0]).toMatchObject({audioEvent:20000,remainingMs:900,playing:true});
+ a.service(900);load();
+ expect(loads).toEqual([20001]);
+});
+
+test('a cutscene releases background lines, including pending reads, without dropping mission lines or banks',async()=>{
+ const a=new ScmGameState().missionAudio,cleared:number[]=[];
+ a.preload(1,43205,true);a.loaded(1);a.play(1);
+ a.preload(2,43206,true);
+ let signal!:AbortSignal;
+ a.stream(2,43206,async s=>{signal=s;return true;});
+ a.preload(3,1800,true);a.loaded(3);
+ a.interruptBackgroundSpeech(slot=>cleared.push(slot));
+ await Promise.resolve();
+ expect(signal.aborted).toBe(true);
+ expect(cleared).toEqual([1,2]);
+ for(const slot of [1,2]){
+  expect(a.hasLoaded(slot)).toBe(true);
+  expect(a.hasFinished(slot)).toBe(true);
+  expect(a.play(slot)).toBe(false);
+ }
+ expect(a.slots[2].audioEvent).toBe(1800);
+ a.preload(1,20000);a.loaded(1);
+ a.preload(2,1802,true);a.loaded(2);
+ a.interruptBackgroundSpeech(slot=>cleared.push(slot));
+ expect(cleared).toEqual([1,2]);
+ expect(a.play(1)).toBe(true);
+});
+
+test('a stalled host cannot indefinitely block a mission or finish a later line',()=>{
+ const a=new ScmGameState().missionAudio;
+ let stopped=0;
+ a.preload(2,20000);a.loaded(2);a.play(2,500);
+ a.follow(2,{playing:()=>true,stop:()=>{stopped++;}});
+ a.service(1499);
+ expect(a.hasFinished(2)).toBe(false);
+ expect(a.slots[1].remainingMs).toBe(0);
+ a.service(1);
+ expect(a.hasFinished(2)).toBe(true);
+ expect(stopped).toBe(1);
+ a.preload(2,20001);a.loaded(2);a.play(2,600);
+ a.service(600);
+ expect(a.hasFinished(2)).toBe(true);
+ expect(stopped).toBe(1);
+});
