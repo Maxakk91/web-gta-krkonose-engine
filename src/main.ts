@@ -2092,8 +2092,8 @@ async function boot() {
   let arrested=false,gameTimeMs=0,previousGameTimeMs=0,gameTimeExact=0,gameFrameCounter=0,bumperGameTime=0;
   /** The script stop last reported to the player. */
   let scriptStopReported:unknown;
-  /** Seconds of free play the key hints have been up. */
-  let hintPlaySeconds=0;
+  /** Game time spent showing key hints outside scripted scenes. */
+  let hintPlayMs=0;
   /** The script messages last handed to the HUD, by label and creation time. */
   const shownScript={brief:'',big:['','','','','','',''],help:'',helpRevision:0};
   // CHud::DrawScriptText's two passes: the script's DISPLAY_TEXT lines and boxes under and over the screen fade.
@@ -5588,7 +5588,7 @@ async function boot() {
     // The pause menu, the full map and the arsenal all hold the game: the world behind them draws at the menu's rate.
     if(!frameDue(pacer,now,paused||navigation?.open||arsenal.open?MENU_FPS:display.frameLimiter?FRAME_LIMITER_FPS:undefined))return;
     requestedCollision.update(importedScene,localObjectDefs??resolvedObjectDefs);
-    const frameStartGameTimeMs=gameTimeMs;
+    const frameStartGameTimeMs=gameTimeMs,frameStartTick=clock.tick;
     const frameBaseline=last;
     let dt=Math.max(0,Math.min((now-frameBaseline)/1000,0.1));
     {const vehicle=remoteMode()||!!(worldCar?.occupied||fleet?.occupied||fleet?.occupiedBike||fleet?.occupiedBoat||fleet?.occupiedPlane||playerPassenger);
@@ -5777,8 +5777,6 @@ async function boot() {
         if((gearKey||submissionKey||submissionNumpad)&&!playerControlsDisabled())gearPlane.toggleGear();
       }
       elapsed += dt;
-      // The key hints fade after 20 s of play: paused, map and cutscene time do not count.
-      if(!mission?.runtime.game.widescreenOn)hintPlaySeconds+=dt;if(hintPlaySeconds>=20)hud.element.classList.add('playing-long');
       const cycleCamera = input.consume('KeyV'), alternateCamera = input.consume('Home');
       // The original switches camera modes without any text.
       if (cycleCamera || alternateCamera) render.cycleCameraDistance();
@@ -6548,6 +6546,14 @@ async function boot() {
       });
       frameProfile.steps+=performance.now()-tSteps-(frameProfile.population-populationBefore);
     }
+    // Use completed steps for work that runs once per draw. The phone
+    // catch-up limit and streaming holds can discard part of the frame.
+    const simulatedSeconds=(clock.tick-frameStartTick)*clock.step;
+    const simulatedMs=gameTimeMs-frameStartGameTimeMs;
+    if(hintPlayMs<20000&&!mission?.runtime.game.widescreenOn){
+     hintPlayMs+=simulatedMs;
+     if(hintPlayMs>=20000)hud.element.classList.add('playing-long');
+    }
     if(paused||terrainPause||interiorTransfer||navigation?.open||arsenal.open)input.dropPresses();
     render.lighting.lightningFlash=weatherStarted&&weather.lightningFlash;
     const tBetween=performance.now();
@@ -6633,7 +6639,7 @@ async function boot() {
       for(const car of fleet?.cars??[])skids.lay(car,now,{skidMark:material=>surfaces.records.get(material)?.skidMark,water:material=>!!surfaces.records.get(material)?.values.water},render.camera);}
     skids.render(Math.floor(elapsed*1000),nativeDayNightBalance(sim.timeMinutes));
     // The car over a stuck CJ runs him over only while the world runs, not under the pause menu, map or arsenal.
-    playerDamageReactions(!paused&&!terrainPause&&!navigation?.open&&!arsenal.open?dt:0);
+    playerDamageReactions(simulatedSeconds);
     breakPieces.sync(breakManager);
     syncMovedProps();
     const leavingAll=carEntry.npcPoses();
@@ -6671,9 +6677,8 @@ async function boot() {
       broken.length=0;
       mission.refreshAttachments();
       // The crane arms' ropes (CObject::ProcessControlLogic) and CRopes::Update move the hooks and loads before their bodies sync.
-      const objectStep=menuHeld||terrainPause||interiorTransfer||savedTransfer||savedTransferInstalling||scriptAreaHold?0:dt*timeScale();
-      mission.stepRopes(objectStep);
-      scriptObjectViews.update(mission.scriptObjects(),objectStep);
+      mission.stepRopes(simulatedSeconds);
+      scriptObjectViews.update(mission.scriptObjects(),simulatedSeconds);
       {const c=render.camera.position;(ropeViews??=new NativeRopes(render.scene)).update(mission.ropes.visible({x:c.x,y:-c.z,z:c.y},ROPE_RENDER_RANGE));}
     }
     // CCamera's fixed mode, which the script takes and gives back. The browser keeps its own camera until the
@@ -6803,7 +6808,7 @@ async function boot() {
      // SetTouched too in widescreen and under DisablePlayerControls (a scripted scene never idles). Aiming is not a
      // touch in the original, but the browser's reaction clips take the whole body, so the aim keeps counting from zero.
      if(input.touches!==playerIdleTouches||!onFoot||sim.player.crouched||sim.player.speed>.1||weapons.aiming||law.arrested||sim.knockdown>0||sim.climbing||sim.player.health<=0||!!mission?.runtime.game.widescreenOn||playerControlsDisabled()){playerIdleTouches=input.touches;playerUntouchedMs=0;}
-     else if(!paused)playerUntouchedMs+=dt*1000;
+     else playerUntouchedMs+=simulatedMs;
      if(view&&playerIdleClips&&view!==playerIdleRefused){
       // A rig without the native skeleton (a test or local character) cannot bind the clips; it just gets no idles.
       if(!view.hasReaction('stretch')){try{view.installReactions(playerIdleClips);}catch{playerIdleRefused=view;}}
@@ -6966,7 +6971,7 @@ async function boot() {
     const areaNameOff=checkpointTitlePending||openingPending||playerRide() instanceof WorldPlane||!!cutscenes?.running||
      !!hudGame?.cutscene.running||hudGame?.displayAreaName===false;
     hud.zoneNameColour=gangWars?.zoneNameColour();
-    hud.drawNames(gameTimeMs-frameStartGameTimeMs,{
+    hud.drawNames(simulatedMs,{
      paused,inVehicle:radioVehicle,widescreen:!!hudGame?.widescreenOn,areaNameOff,vehicleNameOff:hudGame?.displayVehicleName===false,
      cameraFade:cameraFade.alpha===255?'covered':cameraFade.fading?'moving':undefined,
      areaNameCanStart:(!hudGame?.playerIsOffTheMap&&hudGame?.displayHud!==false)||entryExits?.state===1||entryExits?.state===2,

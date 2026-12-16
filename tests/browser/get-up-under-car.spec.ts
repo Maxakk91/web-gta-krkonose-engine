@@ -36,6 +36,20 @@ test('a car parked over a fallen ped or CJ keeps them down until it moves; the g
  expect(await stuckQuery(page)).toBe(true);
  await expect.poll(async()=>(await state(page)).player.health,{timeout:5000}).toBeLessThan(hurt-10);
  const stuck=await state(page);expect(stuck.knockdown).toBeGreaterThan(0);expect(stuck.player.health).toBeLessThan(hurt-10);
+ // A held simulation can still draw the fall clip. No physics time
+ // should mean no extra damage, even with the car still in place.
+ const frozen=await page.evaluate(async()=>{
+  const g=(window as any).__game,w=g.missionForProfiling().runtime.world;
+  const read=()=>({health:g.sim.player.health,tick:g.state().tick,stuck:g.state().stuckUnderCar});
+  w.setTimeScale(0);
+  try{
+   const before=read();
+   for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);
+   return {before,after:read()};
+  }finally{w.setTimeScale(1);}
+ });
+ expect(frozen.before.stuck).toBe(true);
+ expect(frozen.after).toEqual(frozen.before);
  // The car moved off, he gets up and the bleeding stops.
  await page.evaluate(()=>{const g=(window as any).__game,s=g.state();g.placeCar(s.player.position.x+15,s.player.position.y+.7,s.player.position.z,0);});
  await expect.poll(async()=>(await state(page)).stuckUnderCar,{timeout:3000}).toBe(false);
