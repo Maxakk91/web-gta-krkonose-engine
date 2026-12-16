@@ -86,6 +86,13 @@ for(const scene of ['PROLOG1','PROLOG3',undefined] as const)test(`${scene?`skipp
     if(!g.sim.damagePlayer(1000,true,{weapon:54})||g.sim.player.health!==0)throw new Error('INTRO1 damage did not make CJ wasted');
     return {respect:r.game.stats.get(224),passes:r.game.stats.get(147)};
    });
+   // Inspect the failure screen before hospital cleanup clears all HUD messages.
+   const failure=await page.waitForFunction(()=>{
+    const g=(window as any).__game;
+    if(!g.intro1Attempt.doneDeathArrest||g.sim.player.health!==0)return false;
+    return {prompt:document.querySelector('.prompt')!.textContent};
+   });
+   expect(await failure.jsonValue()).toMatchObject({prompt:expect.not.stringContaining('Get on the bike.')});
    // The original death check takes INTRO1's failure and cleanup path without incrementing $448.
    await page.waitForFunction(()=>{
     const g=(window as any).__game,m=g.missionForProfiling(),r=m.runtime;
