@@ -243,3 +243,21 @@ for(const outcome of ['restart','restart and skip','failure','failure and skip',
   expect(runtime.active).toHaveLength(0);
  });
 }
+
+test('removing the next script defers the rest of the active list to the next pass',()=>{
+ const space=new Uint8Array(512);
+ space.set([...op('TERMINATE_ALL_SCRIPTS_WITH_THIS_NAME',name8('worker')),...op(0x4e)],128);
+ space.set([...op(1,int(0)),...op(0x4e)],256);
+ space.set([...op(4,global(8),int(7)),...op(1,int(0))],384);
+ const runtime=new ScmRuntime(space);
+ const last=runtime.start(384).thread;
+ runtime.start(256).thread.name='worker';
+ runtime.start(128);
+ runtime.process(33,1000/30);
+ expect(runtime.active.map(s=>s.thread)).toEqual([last]);
+ expect(last.ip).toBe(384);
+ expect(last.locals.getInt32(128,true)).toBe(0);
+ runtime.process(66,1000/30);
+ expect(last.locals.getInt32(128,true)).toBe(33);
+ expect(new DataView(space.buffer).getInt32(8,true)).toBe(7);
+});

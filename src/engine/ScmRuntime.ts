@@ -236,9 +236,10 @@ export class ScmRuntime {
    tick(this.missionLocals);
    for(let slot=this.head,next:Slot|undefined;slot;slot=next){
     next=slot.next;
-    // A script terminated by an earlier thread this pass keeps its list
-    // pointers (as native does) but is not processed again.
-    if(slot.retired)continue;
+    // The script that just ran may have retired the saved successor.
+    // CTheScripts::Process (iOS 0x1001cdf58) ends the pass there. Links no longer
+    // describe the active list, even if a new script reused its ID.
+    if(slot.retired)break;
     tick(slot.timers);
     const {thread}=slot;
     // A command this runtime has not ported stops that thread where the original would have carried on. The
