@@ -57,8 +57,17 @@ export function bicycleWheelieYaw(yaw:number,steerAngle:number,wheelieSteer:numb
  * roll correction whenever the nose points up or down. Differentiate the
  * horizontal heading of the forward vector (dF = angular × F) instead.
  * Fade out the ill-defined heading as the bike goes vertical, limiting
- * amplification of off-axis impacts to twice their angular speed. */
-export function bicycleHeadingRate(forward:Vec3,angular:Vec3){
+ * amplification of an existing turn to twice the angular speed.
+ *
+ * A collision supplies an angular impulse, not a commanded heading.
+ * Remove its component around forward and keep the world-up component
+ * of what remains. Dividing this new impulse by the shortened horizontal
+ * projection would magnify a sideways hit into a spin on steep landings. */
+export function bicycleHeadingRate(forward:Vec3,angular:Vec3,preImpact?:Vec3){
  const {x,y,z}=forward,horizontal=x*x+z*z;
- return (angular.y*horizontal-y*(x*angular.x+z*angular.z))/Math.max(.25,horizontal);
+ const d=Math.max(.25,horizontal);
+ const current=angular.y*horizontal-y*(x*angular.x+z*angular.z);
+ if(!preImpact)return current/d;
+ const before=preImpact.y*horizontal-y*(x*preImpact.x+z*preImpact.z);
+ return before/d+(current-before);
 }

@@ -194,7 +194,8 @@ async function replayLanding(page, dir, omit) {
         body.setAngvel({ x: -0.012892991304397583, y: -1.0183131694793701, z: 0.011003434658050537 }, true);
       }
       const hits = [];
-      for (let i = 0; i < body.numColliders(); i++) {
+      // The first frame still has contacts from the old staging position.
+      for (let i = 0; rows.length && i < body.numColliders(); i++) {
         const c = body.collider(i);
         world.contactPairsWith(c, (other) =>
           world.contactPair(c, other, (m) => {
@@ -220,7 +221,7 @@ async function replayLanding(page, dir, omit) {
         { ...input, throttle: 1, pedals: { accelerate: 1, reverse: 0 }, brake: false, steer: 0 },
         ...rest,
       );
-      rows.push({ hits, p, q, v, pre, post: body.angvel() });
+      rows.push({ hits, p, q, v, pre, post: body.angvel(), mounted: b.occupied });
       return result;
     };
     try {
@@ -243,6 +244,9 @@ async function replayLanding(page, dir, omit) {
     JSON.stringify({
       omit,
       hit,
+      mounted: rows.every((r) => r.mounted),
+      beforeControl: Math.hypot(...Object.values(rows[hit].pre)),
+      afterControl: Math.hypot(...Object.values(rows[hit].post)),
       peakYaw: Math.max(...rows.map((r) => Math.abs(r.pre.y))),
       turnDegrees: (turn * 180) / Math.PI,
       exit: rows.at(-1).p,

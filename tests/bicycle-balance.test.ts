@@ -85,3 +85,19 @@ test('a bike balanced on end cannot amplify an impact into unlimited spin',()=>{
   if(!x)expect(rate).toBe(0);
  }
 });
+
+test('a new impact cannot be magnified into steering by a steep bicycle pitch',()=>{
+ for(const pitch of [-1.55,-1,-.8,0,.8,1,1.55]){
+  const forward={x:Math.cos(pitch),y:Math.sin(pitch),z:0};
+  const prior={x:forward.x*1.5,y:-.6+forward.y*1.5,z:0};
+  const start=bicycleHeadingRate(forward,prior);
+  for(const impulse of [{x:0,y:1,z:0},{x:1,y:0,z:0},forward,{x:forward.y,y:-forward.x,z:0}]){
+   const after={x:prior.x+impulse.x,y:prior.y+impulse.y,z:0};
+   const delta=bicycleHeadingRate(forward,after,prior)-start;
+   expect(Math.abs(delta)).toBeLessThanOrEqual(1+1e-8);
+   if(impulse===forward)expect(delta).toBeCloseTo(0,8);
+   if(!pitch)expect(delta).toBeCloseTo(impulse.y,8);
+  }
+  expect(bicycleHeadingRate(forward,prior,prior)).toBeCloseTo(start,8);
+ }
+});

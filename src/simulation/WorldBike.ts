@@ -814,7 +814,9 @@ export class WorldBike extends DrivableVehicle {
   }
   const steerAngle=-wheelAngle;
   const freeTurn=motorcycleContacts?motorcycleContacts.front===0:bicycle?bicycleAirborne:!this.wheelsDown()&&!this.wheelsDown(.5)&&!this.wheelsDown(-.5);
-  let yaw=tyres?bicycleHeadingRate(forward,airTurn??this.body.angvel())
+  // collisionKnockOff records a solver impulse after the previous step.
+  // Only that step has a pre-impact turn to separate from the new spin.
+  let yaw=tyres?bicycleHeadingRate(forward,airTurn??this.body.angvel(),this.lastCollisionSeconds===0?this.stepTurn:undefined)
    :freeTurn?(airTurn??this.body.angvel()).y
    :Math.max(-2.5,Math.min(2.5,speed*Math.tan(steerAngle)/KINEMATIC_WHEELBASE));
   if(freeTurn){
@@ -1264,6 +1266,7 @@ export class WorldBike extends DrivableVehicle {
   const body=this.body;
   this.clearSuspensionContacts();
   this.groundCheck.seconds=0;
+  this.stepTurn=undefined;// Do not reuse a pre-impact turn after relocation.
   body.setTranslation(position,false);body.setRotation(rotation,false);body.setLinvel({x:0,y:0,z:0},false);body.setAngvel({x:0,y:0,z:0},false);
   // Idle needs a wheel on the ground (the suspension not at full stretch): one set down in the air comes down first.
   if(this.abandoned&&!this.wrecked&&this.tyreOnGround()){this.fakeFrames=10;this.stepVelocity={x:0,y:0,z:0};this.stepTurn={x:0,y:0,z:0};body.sleep();}

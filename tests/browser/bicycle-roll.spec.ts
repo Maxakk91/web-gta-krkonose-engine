@@ -50,3 +50,49 @@ test('righting a pitched bicycle in the air does not steer it',async({page})=>{
   expect(row.drift).toBeLessThan(.01);
  }
 });
+
+test('the first unsteered BMX landing on a steep bank does not amplify the impact',async({page})=>{
+ await page.goto('/models.html');
+ const sample=await page.evaluate(async()=>{
+  const [{openStaticWorld},{openStaticWorldVehicles},{loadFixedWorldBike},{WorldBike},{Simulation},{THREE,RAPIER}]=await Promise.all([
+   '/src/assets/staticWorldArchive.ts','/src/assets/staticWorldVehicles.ts','/src/assets/fixedWorldBike.ts',
+   '/src/simulation/WorldBike.ts','/src/simulation/Simulation.ts','/tests/fixtures/native-render-dependencies.ts',
+  ].map(p=>import(p)));
+  await RAPIER.init();
+  const catalog=await openStaticWorldVehicles(await openStaticWorld(new URL('/play/world/',location.href).href));
+  const assets=await loadFixedWorldBike(catalog,{modelId:481,primaryColor:-1,secondaryColor:-1});
+  const sim=new Simulation(),bike=new WorldBike(sim,new THREE.Scene(),assets,{x:0,y:10,z:0},0);
+  try{
+   bike.finishEnter();
+   // One tangent plane from the north bank. Drop from the same attitude
+   // and speed without any prior contacts or a neighbouring triangle.
+   const n=new THREE.Vector3(-.572432,.585779,.573746).normalize();
+   const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),n);
+   const origin=new THREE.Vector3(0,10,0).addScaledVector(n,-1.28);
+   sim.world.createCollider(RAPIER.ColliderDesc.cuboid(10,.5,10).setTranslation(origin.x,origin.y,origin.z).setRotation(rotation));
+   sim.world.step();// Register the bank for the ground probe.
+   const body=bike.body;
+   body.setTranslation({x:0,y:10,z:0},true);
+   body.setRotation({x:-.1408701,y:.8558881,z:-.3914503,w:-.3072101},true);
+   body.setLinvel({x:.4,y:-5.66,z:.59},true);
+   body.setAngvel({x:-.013,y:-1.018,z:.011},true);
+   const spin=()=>{const w=body.angvel();return Math.hypot(w.x,w.y,w.z);};
+   for(let step=0;step<20;step++){
+    bike.beforeStep(1/60);
+    sim.world.step();
+    bike.afterStep();
+    if(bike.collisionAge===0){
+     const impact=spin();
+     bike.beforeStep(1/60);
+     return {step,impact,controlled:spin(),mounted:bike.occupied};
+    }
+   }
+   throw Error('BMX missed the test bank');
+  }finally{bike.dispose();sim.dispose();}
+ });
+ console.log('Bank landing',JSON.stringify(sample));
+ expect(sample.mounted).toBe(true);
+ expect(sample.step).toBeGreaterThan(0);
+ expect(sample.impact).toBeGreaterThan(2);
+ expect(sample.controlled).toBeLessThanOrEqual(sample.impact);
+});
