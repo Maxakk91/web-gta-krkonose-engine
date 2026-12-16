@@ -2,7 +2,11 @@
 
 ## First session checks · December 16
 
-At `b46413c5` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 895 ms on first load and 355 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. The 95th percentile interval between animation callbacks during the opening was 17 ms. These measurements do not establish frame rate on a physical phone or latency on a live host.
+At `26455688` the [entry check](../../../scripts/research/first-load.mjs) matched all nine menu and load records between the development server and a production preview under `/web-gta/`. Both offered New Game, disabled Load Game without a save and loaded slot 4 after a save. In this local Chrome run the preview enabled Start Game at 560 ms on first load and 347 ms on refresh. The service worker served the cached response and revalidated with HTTP 304. An offline visit also matched the saved slot list. The 95th percentile interval between animation callbacks during the opening was 17 ms. These measurements do not establish frame rate on a physical phone or latency on a live host.
+
+The [title tests](../../../tests/browser/title-start.spec.ts) cover a dropped renderer import, drawing the street after a delayed download, the first music request and the campaign layout at three landscape sizes. Chrome and WebKit passed all three tests. The [media guide](../../ASSETS.md#startup-movies-and-music) describes how the browser uses the four loading cues and where the optional movies fit. The tests exercise skipping and a broken movie. The original videos were unavailable for playback checks.
+
+[Pedalling out of the skatepark](bank-drive.md) covers two ways the bicycle lost drive while its tyres were touching the bank. The city tests replay both stalls, including a position that needs a short reverse before the rider can pedal out.
 
 [BMX landings](bicycle-roll.md#separating-a-new-impact-from-the-existing-turn) covers a steep impact that the steering calculation magnified. Four replays now turn about 70° and still land below the rim.
 
@@ -74,7 +78,7 @@ The production build passed. The latest Vitest run reported 20,141 passes and 51
 
 ### Scope of the latest scan
 
-The scan at `b46413c5` parsed 848 TypeScript files and inventoried two stylesheets, a total of 118,406 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 21 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,284 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
+The scan at `26455688` parsed 849 TypeScript files and inventoried two stylesheets, a total of 118,638 lines. The [updated rows](source-update.tsv) supplement the [original file inventory](source.tsv). Use the new row for a matching path. There are 22 new files and 114 earlier files with changed measurements. A dash means no value. The scan counts 17,303 functions including callbacks and 230 comments containing review terms. Comment matches are leads for review. Identical counts can conceal code changes.
 
 The script scan decoded 416,669 instructions and checked all 11,829 indexed sites for 126 commands against [the original manual review](commands.md). The only change to the generated [site index](sites.tsv) was the automatic status of `RESET_STUFF_UPON_RESURRECTION` in CASINO6 at byte 2216991. It went from authored to unflagged. That status alone cannot establish correct behavior. The eight-byte `aaa.scm` entry still fails decoding. The original command verdicts and browser matrix below are historical. Consult the linked rechecks for fixes and remaining gaps.
 
@@ -223,10 +227,12 @@ PC comparisons support separate persistence of [shopping state](https://github.c
 
 | ID | Priority | Evidence | Expected check |
 |---|---|---|---|
-| W01 | High | Install two minimal builds in Chrome on one fresh loopback origin with the game's [generated worker](../../../scripts/serviceWorker.mjs#L20). Confirm B activated and both index files are cached. Offline navigation returns HTTP 200 with **build A** from the worker. | [Navigation](../../../scripts/serviceWorker.mjs#L34) searches all caches in creation order. Prefer the active shell for the page and stable names. Keep older hashed chunks available to already-open pages. Verify B offline and an A tab concurrently. |
+| W01 | High, fixed | Two minimal builds in a fresh Chrome profile reproduced an offline HTTP 200 with build A's page and manifest after B had activated. | [The worker](../../../scripts/serviceWorker.mjs#L29) now serves B for both. The open A tab still fetches its deferred A chunk. An incomplete installation no longer displaces the previous complete cache during cleanup. |
 | W02 | Medium, policy choice | With the same caches available an online HTTP 503 returned the outage page. | Fallback handles a rejected fetch. Decide which temporary server failures should also use the last successful response. Test navigation and game data separately, preserving legitimate errors. |
 
-[The version function](../../../scripts/serviceWorker.mjs#L8) hashes only URL names. An HTML-only or icon-only edit with an identical URL set cannot change this version. Check this independently of W01, which reproduced with distinct versions. The normal one-build production smoke test passed.
+Run `node scripts/research/gameplay-audit.mjs --update` for the [two-tab check](../../../scripts/research/gameplay-audit.mjs#L431). The test server runs on its own loopback port. A successful online visit can show a new release immediately. Until installation finishes, the offline menu stays paired with its own scripts. The [worker tests](../../../tests/service-worker.test.ts) also cover a stale HTTP cache, cached touch controls under `play/` and a failed download between releases.
+
+[Versioning](../../../scripts/serviceWorker.mjs#L8) used to consider only URL names. The [production build](../../../vite.config.ts#L55) now includes the emitted HTML and seven public files by content. Scripts, styles and WebAssembly already have hashes in their names. At `bf1a0bf8`, a check against all 66 emitted shell paths reproduced `66af3be466ea5098` from the files on disk. Changing only the words “New Game” in memory produced `b7bb8d4712e17f05`.
 
 ## Further gaps from source inspection
 

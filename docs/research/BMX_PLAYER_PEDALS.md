@@ -71,13 +71,18 @@ or below 5. `IMPROVE_CAR_BY_CHEATING` uses the faster rate throughout
 and raises the NPC pedal force by 25%. The current coefficient drives
 sprint and crank animation.
 
-The shared force block applies extra acceleration along the bicycle's
+The mobile force block applies extra acceleration along the bicycle's
 forward axis while its coefficient is above 5 and either rear suspension
 line has a hit. The two lines sit one-quarter wheel diameter ahead of and
 behind the rear wheel center. Heavy lean or drive-by blends suppress gas and
 the pedal force. Player force also uses the live fat, stamina, muscle and
-cycling skill stats. The runtime uses Rapier suspension-line queries for
-traction and adds the captured impulse to the existing bicycle integration.
+cycling skill stats.
+
+The browser checks both suspension lines in Rapier and applies the captured
+impulse when either one reaches the ground. On steep banks the solid wheel
+can touch the surface beyond the reach of both lines. In this case a
+[contact check along the bank normal](gameplay-audit/bank-drive.md)
+verifies that the tread is within 2 mm of the surface at the current pose.
 Synthetic roads advance distant mission bicycles without a traction impulse.
 The original suspension dynamics remain an open part of bicycle physics.
 
