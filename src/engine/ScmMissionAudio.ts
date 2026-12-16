@@ -60,22 +60,25 @@ export class ScmMissionAudio {
   requireAsset(Number.isInteger(index)&&index>=0&&index<MISSION_AUDIO_COUNT,'Mission audio slot out of range.');
   return this.slots[index];
  }
- /** LOAD_MISSION_AUDIO: the slot takes the sample and starts loading. A host moves it on. */
- preload(scriptSlot:number,sampleId:number,background=false){
+ /** An accepted preload can reuse a sample. Only 'load' needs a request to the host. */
+ preload(scriptSlot:number,sampleId:number,background=false):'load'|'reuse'|undefined{
   requireAsset(Number.isInteger(sampleId),'Invalid mission audio sample.');
   const slot=this.slot(scriptSlot);
   // CAEScriptAudioEntity::PreloadMissionAudio (0x4EC190).
   if(slot.playing)return;
-  // A sample the slot already holds (or is loading) is not loaded again: the vending machine's script asks for its
-  // sample every frame it waits for the button, and then waits for HAS_MISSION_AUDIO_LOADED, which a reload each
-  // frame would never let come true.
+  // VENDING asks every frame. Keep the read and its deadline, but reset the link
+  // just as PreloadMissionAudio does when the host loads a fresh sample.
   if(slot.audioEvent===sampleId&&slot.loadingStatus!==AUDIO_NOT_LOADED&&!slot.finished){
    if(!background)slot.background=false;
-   return slot;
+   if(slot.entity||slot.position){
+    slot.entity=slot.position=undefined;
+    this.onPlace?.(scriptSlot,undefined);
+   }
+   return 'reuse';
   }
   this.cancelLoad(scriptSlot);
   Object.assign(slot,emptySlot(),{audioEvent:sampleId,background,loadingStatus:AUDIO_LOADING});
-  return slot;
+  return 'load';
  }
  /** What a host calls once the bank is in, if before the next service: the slot is ready to play. */
  loaded(scriptSlot:number,bankId=-1,bankSlotId=-1){
@@ -185,7 +188,7 @@ export class ScmMissionAudio {
   this.onPlace?.(scriptSlot,{kind,handle});
  }
  /** CAEScriptAudioEntity's SetMissionAudioPosition and AttachMissionAudioToPhysical: the host's slot link. */
- onPlace?:(scriptSlot:number,at:{x:number;y:number;z:number}|{kind:'ped'|'vehicle'|'object';handle:number})=>void;
+ onPlace?:(scriptSlot:number,at:ScmMissionAudioSlot['position']|ScmMissionAudioSlot['entity'])=>void;
  /** CAudioEngine::ReportMissionAudioEvent's host: CAEScriptAudioEntity::ProcessMissionAudioEvent. */
  onReport?:(audioEvent:number,at:{x:number;y:number;z:number}|{kind:string;handle:number})=>void;
  /** The report commands, which do not use a slot at all: they ask for one event at a place or an entity. */

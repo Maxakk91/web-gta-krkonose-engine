@@ -186,6 +186,48 @@ test('a line is sized from the subtitle its frame left up, which the script may 
  expect(audio.slots[0].remainingMs).toBe(3200-40);
 });
 
+test('VENDING can ask every frame without resubmitting a pending or ready sample',async()=>{
+ const game=new ScmGameState(),audio=game.missionAudio;
+ let requests=0,reads=0;
+ const world:Partial<ScmWorldCommands>={loadMissionAudio:(slot,sample)=>{
+  requests++;
+  audio.stream(slot,sample,async()=>{reads++;return true;});
+ }};
+ const load=()=>run(game,world,instruction(op('LOAD_MISSION_AUDIO'),[4,42600]));
+ for(let frame=0;frame<60;frame++)load();
+ expect(audio.hasLoaded(4)).toBe(false);
+ await Promise.resolve();
+ expect(audio.hasLoaded(4)).toBe(true);
+ for(let frame=0;frame<60;frame++)load();
+ expect(reads).toBe(1);
+ expect(requests).toBe(1);
+ expect(audio.play(4,100)).toBe(true);
+ audio.service(100);load();
+ expect(requests).toBe(2);
+ audio.clear(4);load();
+ expect(requests).toBe(3);
+});
+
+test('reusing a line forgets its previous speaker or point unless it is playing',()=>{
+ const audio=new ScmGameState().missionAudio,placements:unknown[]=[];
+ audio.onPlace=(slot,at)=>placements.push([slot,at]);
+ audio.preload(1,43205,true);
+ audio.attach(1,'ped',12);
+ audio.preload(1,43205);
+ expect(audio.slots[0]).toMatchObject({entity:undefined,background:false});
+ audio.loaded(1,353,2);
+ const point={x:10,y:20,z:30};
+ audio.setPosition(1,point);
+ audio.preload(1,43205,true);
+ audio.preload(1,43205,true);
+ expect(audio.slots[0]).toMatchObject({position:undefined,background:false,bankId:353,bankSlotId:2});
+ audio.attach(1,'ped',34);
+ audio.play(1,100);
+ audio.preload(1,43205);
+ expect(audio.slots[0].entity).toEqual({kind:'ped',handle:34});
+ expect(placements).toEqual([[1,{kind:'ped',handle:12}],[1,undefined],[1,point],[1,undefined],[1,{kind:'ped',handle:34}]]);
+});
+
 test('a fresh load and a clear both forget where the previous line played',()=>{
  const audio=new ScmGameState().missionAudio;
  audio.preload(1,43205);audio.attach(1,'ped',12);

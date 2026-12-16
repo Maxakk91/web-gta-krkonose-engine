@@ -375,8 +375,12 @@ test("a mission audio slot's line plays from its link: at what it follows, at it
  expect([third.slot,third.volume,third.has(SOUND.frontEnd),third.has(SOUND.unduckable)]).toEqual([28,-3,false,false]);expect(third.currPos).toEqual({x:5,y:6,z:7});
  // Cleared: everything in its bank slot stops and the link goes back to nowhere.
  script.clearMissionAudio(2);expect(script.missionLinks[2].sound).toBeUndefined();expect(script.missionLinks[2].position).toEqual({x:-1000,y:-1000,z:-1000});
- // Nowhere: ahead of the listener, as a front-end sound.
- script.preloadMissionAudio(1,20000);await e.bank.loadSoundAsync(237,0,27);expect(script.playLoadedMissionAudio(1)).toBe(true);
+ // Reusing the loaded sample drops its previous speaker and plays ahead of the listener.
+ script.preloadMissionAudio(1,20000);await e.bank.loadSoundAsync(237,0,27);
+ script.attachMissionAudioToPhysical(1,{position:()=>({...ped})});
+ script.setMissionAudioPosition(1);
+ expect(script.missionLinks[1].physical).toBeUndefined();
+ expect(script.playLoadedMissionAudio(1)).toBe(true);
  const ahead=script.missionLinks[1].sound!;expect([ahead.has(SOUND.frontEnd),ahead.currPos]).toEqual([true,{x:0,y:1,z:0}]);
  // A slot whose line plays is not loaded again until it has finished.
  script.preloadMissionAudio(1,20001);expect(script.missionLinks[1].event).toBe(20000);

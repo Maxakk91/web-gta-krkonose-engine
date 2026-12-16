@@ -140,9 +140,9 @@ export class AudioSystem {
   /** A mission audio line plays (the radio ducks under it). */
   get speechPlaying(){return this.speechVoices.size>0||!!this.native?.scriptAudio.missionAudioPlaying;}
   /** SET_MISSION_AUDIO_POSITION and the attach commands: the slot's link takes the point or the entity. */
-  missionAudioAt(scriptSlot:number,at:import('./native/NativeScriptAudio').MissionAudioAt){
+  missionAudioAt(scriptSlot:number,at?:import('./native/NativeScriptAudio').MissionAudioAt){
     const script=this.native?.scriptAudio;if(!script)return;
-    if('physical' in at)script.attachMissionAudioToPhysical(scriptSlot-1,at.physical);else script.setMissionAudioPosition(scriptSlot-1,at.position);
+    if(at&&'physical' in at)script.attachMissionAudioToPhysical(scriptSlot-1,at.physical);else script.setMissionAudioPosition(scriptSlot-1,at?.position);
   }
   /** CLEAR_MISSION_AUDIO, and the mission's clean-up: the slot's line stops (ClearMissionAudio: everything in its bank
    * slot). */

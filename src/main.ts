@@ -7123,6 +7123,7 @@ async function boot() {
       };
       // SET_MISSION_AUDIO_POSITION and the attach commands: the slot's link follows the same physical a report would.
       game.missionAudio.onPlace??=(slot,at)=>{
+        if(!at){sound.missionAudioAt(slot);return;}
         if(!('kind' in at)){sound.missionAudioAt(slot,{position:{...at}});return;}
         const owner=mission;if(owner)sound.missionAudioAt(slot,{physical:missionPhysical(owner,at.kind,at.handle)});
       };

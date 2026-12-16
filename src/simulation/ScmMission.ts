@@ -3687,8 +3687,10 @@ export class ScmMission {
    say:()=>{},
    awkward:{
     preload:(sample,ped)=>{
-     if(!game.missionAudio.preload(1,sample))return false;
-     this.adapterRef.loadMissionAudio?.(1,sample);game.missionAudio.attach(1,'ped',ped??PLAYER_PED_HANDLE);
+     const request=game.missionAudio.preload(1,sample);
+     if(!request)return false;
+     if(request==='load')this.adapterRef.loadMissionAudio?.(1,sample);
+     game.missionAudio.attach(1,'ped',ped??PLAYER_PED_HANDLE);
     },
     loaded:()=>game.missionAudio.hasLoaded(1),
     play:()=>{

@@ -338,7 +338,7 @@ export class NativeScriptAudio implements NativeAudioEntity {
   link.physical=undefined;link.sound=undefined;link.position={...NOWHERE};
  }
  /** SetMissionAudioPosition (iOS 0x10015730c): a point, following nothing. A line already playing stays where it is. */
- setMissionAudioPosition(index:number,position:NativeVec){const link=this.missionLinks[index];if(link){link.position={...position};link.physical=undefined;}}
+ setMissionAudioPosition(index:number,position:NativeVec=NOWHERE){const link=this.missionLinks[index];if(link){link.position={...position};link.physical=undefined;}}
  /** AttachMissionAudioToPhysical (iOS 0x10015732c, behind the ped, car and object commands): the entity, from its
   * next update on, and nowhere for a point. */
  attachMissionAudioToPhysical(index:number,physical:NativePhysicalEntity){const link=this.missionLinks[index];if(link){link.physical=physical;link.position={...NOWHERE};}}

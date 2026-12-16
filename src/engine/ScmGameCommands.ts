@@ -726,12 +726,11 @@ const handlers:Record<string,ScmCommandHandler>={
  SET_AREA_VISIBLE:(t,p,i)=>{game(t,i).currentArea=t.readInt(p[0]);},
  /* --- CAEScriptAudioEntity's four mission-audio slots. Every command's slot operand is one-based and the
   * engine's is not, so each subtracts one; the sample the script names is an audio event. Playing the sound is
-  * the host's, which is told each time the script loads, plays or clears a slot. An operand that names no slot
+  * the host's, which is told when a slot needs loading, playing or clearing. An operand that names no slot
   * (missionAudioSlot) is passed over, and the two questions answer yes for it, as the iOS slot calls do. */
  LOAD_MISSION_AUDIO:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0])),sample=t.readInt(p[1]);if(slot===undefined)return;
-  if(!game(t,i).missionAudio.preload(slot,sample,!t.usesMissionCleanup))return;
-  t.host?.world?.loadMissionAudio?.(slot,sample);
+  if(game(t,i).missionAudio.preload(slot,sample,!t.usesMissionCleanup)==='load')t.host?.world?.loadMissionAudio?.(slot,sample);
  },
  HAS_MISSION_AUDIO_LOADED:(t,p,i)=>{
   const slot=missionAudioSlot(t.readInt(p[0]));
