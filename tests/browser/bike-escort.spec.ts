@@ -9,6 +9,8 @@ for (const [scenario, title] of [
   ['overlap', 'a rider can pedal out of an initial overlap with a stopped escort'],
   ['sideLeft', 'an escort releases a rider turning into its left station'],
   ['sideRight', 'an escort releases a rider turning into its right station'],
+  ['passLeft', 'the left escort yields to a bicycle passing close to its side'],
+  ['passRight', 'the right escort yields to a bicycle passing close to its side'],
   ['stopped', 'a stopped escort gives a pedalling BMX room to move'],
   ['turn', 'a parallel escort leaves the braking rider room to turn left'],
   ['mirror', 'a parallel escort leaves the braking rider room to turn right'],
@@ -22,8 +24,9 @@ for (const [scenario, title] of [
         crossing = scenario === 'crossing',
         turn = scenario === 'turn' || scenario === 'mirror',
         drift = scenario === 'drift' || scenario === 'driftRight',
+        passing = scenario === 'passLeft' || scenario === 'passRight',
         wedged = scenario === 'sideLeft' || scenario === 'sideRight',
-        side = scenario === 'sideRight' || scenario === 'mirror' || scenario === 'driftRight' ? -1 : 1;
+        side = scenario === 'sideRight' || scenario === 'mirror' || scenario === 'driftRight' || scenario === 'passRight' ? -1 : 1;
       const [
         { openStaticWorld },
         { openStaticWorldVehicles },
@@ -67,7 +70,7 @@ for (const [scenario, title] of [
         scene,
         await loadFixedWorldBike(catalog, { modelId: 481, primaryColor: -1, secondaryColor: -1 }),
         { x: 0, y: 1.5, z: 0 },
-        pinned ? -1.213 : wedged ? -.05 * side : 0,
+        pinned ? -1.213 : wedged ? -.05 * side : passing ? .13 * side : 0,
       );
       const car = new WorldCar(
         sim,
@@ -75,6 +78,8 @@ for (const [scenario, title] of [
         await loadFixedWorldCar(catalog, { modelId: 412, primaryColor: 53, secondaryColor: 0 }),
         pinned ? { x: 1.54, y: 1.3, z: 3.31 } : wedged
           ? { x: -1.57 * side, y: 1.3, z: .4 }
+          : passing
+          ? { x: -1.76 * side, y: 1.3, z: .66 }
           : crossing
           ? { x: -11, y: 1.3, z: -15.5 }
           : drift
@@ -104,6 +109,9 @@ for (const [scenario, title] of [
         // At 201.416 s in the touch run the rider is 0.4 m ahead of
         // center, steering towards the car with both wheels down.
         if (wedged) bike.body.setLinvel({ x: 0, y: 0, z: -.4 }, true);
+        // 80.400 s in the compact touch ride. The bike is passing a
+        // stopped escort and turning into its side at the first junction.
+        if (passing) bike.body.setLinvel({ x: -.56 * side, y: 0, z: -4.26 }, true);
         if (pinned) bike.body.setLinvel({ x: 0.38, y: 0, z: -0.14 }, true);
         if (crossing) {
           bike.body.setLinvel({ x: 0, y: 0, z: -19.9 }, true);
@@ -128,6 +136,7 @@ for (const [scenario, title] of [
         const touchingAtStart = car.hasBodyContact(bike);
         ai.carMission(car, { mission: side === 1 ? 29 : 30, target: bike, cruise: 30, style: 3 });
         let gasAgainstWall = 0,
+          poweredContacts = 0,
           wallContacts = 0,
           contactFrames = 0,
           recontacts = 0,
@@ -137,7 +146,9 @@ for (const [scenario, title] of [
           released = false;
         for (let i = 0; i < (crossing ? 90 : turn ? 140 : pinned ? 390 : 300); i++) {
           const blocked=car.frontBlocked;
+          const touching = passing && car.hasBodyContact(bike);
           if (wedged) step(1, i < 120 ? -.9 * side : 0);
+          else if (passing) step(1, i < 60 ? -side : 0);
           else if (turn) step(i >= 70 ? 1 : 0, i >= 72 && i < 112 ? -side : 0, i < 31);
           else if (pinned) {
             if (i < 145) step(1, 1);
@@ -147,6 +158,7 @@ for (const [scenario, title] of [
             else step(1, i < (scenario === 'wide' ? 258 : 240) ? -1 : 0);
           } else step(1);
           const contact = car.hasBodyContact(bike);
+          if (touching && car.autopilot?.native?.gas > 0) poweredContacts++;
           if (contact) contactFrames++;
           if (pinned && i >= 215 && contact) recontacts++;
           if (contact && blocked) {
@@ -159,7 +171,7 @@ for (const [scenario, title] of [
           if (contactFrames && car.autopilot?.native?.gas > 0) released = true;
         }
         return {
-          heading, touchingAtStart, gasAgainstWall, wallContacts, recontacts,
+          heading, touchingAtStart, gasAgainstWall, wallContacts, recontacts, poweredContacts,
           ahead: (bike.body.translation().x - start.x) * Math.sin(heading) +
                  (bike.body.translation().z - start.z) * Math.cos(heading),
           across: -side * bike.body.translation().x,
@@ -189,6 +201,11 @@ for (const [scenario, title] of [
         expect(result.travel).toBeGreaterThan(15);
       } else expect(-result.across).toBeGreaterThan(2);
       expect(result.travel).toBeGreaterThan(4);
+    } else if (scenario === 'passLeft' || scenario === 'passRight') {
+      console.log('Passing contact', scenario, JSON.stringify(result));
+      expect(result.contactFrames).toBeGreaterThan(0);
+      expect(result.poweredContacts).toBe(0);
+      expect(result.travel).toBeGreaterThan(20);
     } else if (scenario === 'sideLeft' || scenario === 'sideRight') {
       console.log('Side contact', scenario, JSON.stringify(result));
       expect(result.contactFrames).toBeGreaterThan(0);

@@ -2,6 +2,7 @@ import {expect,test} from '@playwright/test';
 import wall from '../fixtures/escort-wall.json' with {type:'json'};
 import returning from '../fixtures/escort-return.json' with {type:'json'};
 import closing from '../fixtures/escort-closing.json' with {type:'json'};
+import switchback from '../fixtures/escort-switchback.json' with {type:'json'};
 import braking from '../fixtures/escort-turn.json' with {type:'json'};
 
 // Touch replay 180.850–183.316 s. The car stopped broadside just before
@@ -16,6 +17,9 @@ for(const [name,turn,heading,velocity,obstacle] of [
  ['wall',wall,[-.06745,-.99627],[-.294,-.857],undefined],
  ['wall',wall,[-.06745,-.99627],[-.294,-.857],0],
  ['wall',wall,[-.06745,-.99627],[-.294,-.857],60],
+ // At 77.366 s the rider was turning back across a car already
+ // gaining at 5 m/s. The car starts less than a metre behind the bike's rear wheel.
+ ['switchback',switchback,[0.99865, -0.05111],[10.2445, -1.19561]],
  ['braking',braking,[.9182,.396],[14.4674,6.5121]],
  ['accelerating',closing,[0.99954,0.02975],[8.10638,0.36408]],
  // At 657.983 s the car approached the turn on the return leg at 20 m/s.
@@ -101,5 +105,6 @@ for(const [name,turn,heading,velocity,obstacle] of [
  }
  expect(result.restarted).toBe(false);
  expect(result.resumed).toBe(true);
- expect(result.minDistance).toBeGreaterThan(name==='braking'?4.5:4);
+ // The late start in the switchback leaves less room to stop.
+ expect(result.minDistance).toBeGreaterThan(name==='switchback'?2.8:name==='braking'?4.5:4);
 });

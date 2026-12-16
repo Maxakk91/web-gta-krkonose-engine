@@ -53,14 +53,17 @@ function catchingRider(car:FollowPathCar,dx:number,dy:number,velocity:{x:number;
  bicycle:{x:number;y:number},own:{x:number;y:number}){
  const {x:fx,y:fy}=car.forward;
  const ahead=-dx*fx-dy*fy;
- if(ahead<=own.y)return false;
+ if(ahead<=0)return false;
  const vx=car.moveSpeed.x*50-velocity.x,vy=car.moveSpeed.y*50+velocity.z;
  const closing=vx*fx+vy*fy;
  if(closing<=0)return false;
  const side=dx*fy-dy*fx,inward=vy*fx-vx*fy;
- if(side*inward<=0||Math.abs(inward)<1)return false;
- // Allow for the length of the bike as it turns broadside to the car.
+ // A sharp change of direction can put the bike broadside before
+ // lateral velocity predicts a crossing. When overtaking quickly, leave
+ // a bike length on the side until the rider clears the bumper by a metre.
  const radius=own.x+bicycle.y;
+ if(closing>3&&ahead<own.y+bicycle.y+1&&Math.abs(side)<radius+bicycle.y)return true;
+ if(ahead<=own.y||side*inward<=0||Math.abs(inward)<1)return false;
  const enter=Math.max(0,(Math.abs(side)-radius)/Math.abs(inward));
  const leave=(Math.abs(side)+radius)/Math.abs(inward);
  const nose=(ahead-own.y-bicycle.y)/closing;
@@ -169,6 +172,12 @@ export class BicycleEscort{
    // Let the rear bumper clear the front wheel before turning. A straight
    // departure followed by a stop leaves the same obstacle a few metres on.
    return {...COAST,accel:away*.65,swerve:now-block.release>.15?block.swerve??0:0};
+  }
+  // As the bike passes the car's centre, formation steering asks the
+  // car to accelerate even if the rider is still against its side.
+  // Yield before the walking-speed check so a moving rider can get clear.
+  if(ahead>0&&beside(side)&&pedals.accel>0&&car.hasBodyContact(bike)){
+   pedals={...COAST,brake:1};
   }
   // A side escort can creep along with a wedged bicycle. Count that
   // contact while both are below walking speed, but brake the car to

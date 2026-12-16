@@ -1598,6 +1598,25 @@ test('a side escort yields at a crossing before it enters the path of a moving b
  expect(predict(15.5,11,4.3,-12.7,0,426).brake).toBeLessThan(1);
 });
 
+test('a fast side escort leaves space for a sharp turn without braking in ordinary formation',()=>{
+ const drive=(gap:number,speed:number,ahead=3.8,height=0)=>{
+  const ai=new ScriptCarMissions(()=>undefined),car=sized(-gap,ahead,{x:0,y:0,z:-speed});
+  const velocity={x:0,y:0,z:-5};
+  const bike=sized(0,0,velocity);
+  Object.assign(bike.raw,{modelId:481,nativeBody:{boundsMax:{x:.4,y:1,z:1}}});
+  car.at.y=height;
+  ai.player=()=>({position:bike.at,vehicle:bike.car,velocity});
+  ai.carMission(car.car,{mission:29,target:bike.car,cruise:30,style:3});
+  ai.step(1/60);
+  return car.car.autopilot!.native!;
+ };
+ expect(drive(2.75,10)).toMatchObject({gas:0,brake:1});
+ expect(drive(2.75,6).brake).toBeLessThan(1);
+ expect(drive(4,10).brake).toBeLessThan(1);
+ expect(drive(2.75,10,7).brake).toBeLessThan(1);
+ expect(drive(2.75,10,3.8,5).brake).toBeLessThan(1);
+});
+
 test('only a converging side escort corrects its heading alongside a moving bicycle',()=>{
  const steer=(x:number,vx:number,z=.1,height=0,model=481,speed=16)=>{
   const missions=new ScriptCarMissions(()=>undefined);
