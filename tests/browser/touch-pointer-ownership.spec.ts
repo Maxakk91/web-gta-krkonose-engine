@@ -335,3 +335,133 @@ test('a timed thumb slide steers on the correct side of each physics tick', asyn
   });
   expect(samples).toEqual([0, -1, -1, 1, 1, 0]);
 });
+
+test('an interrupted steering choice cannot select a layout on a later lift', async ({ page }) => {
+  const values = await page.evaluate(() => {
+    const { controls } = (window as any).touchOwnership;
+    controls.setMode('vehicle');
+    const popup = document.querySelector<HTMLElement>('.touch-steering-choice')!;
+    const press = (type: string, pointerId: number) => popup.querySelector('[data-steering=arrows]')!
+      .dispatchEvent(new PointerEvent(type, { pointerId, pointerType: 'touch', bubbles: true }));
+    press('pointerdown', 5);
+    window.dispatchEvent(new Event('blur'));
+    press('pointerup', 5);
+    const afterBlur = popup.hidden;
+    press('pointerdown', 6);
+    controls.setMode('cutscene');
+    controls.setMode('vehicle');
+    press('pointerup', 6);
+    const afterScene = popup.hidden;
+    press('pointerdown', 7);
+    press('pointercancel', 7);
+    press('pointerup', 7);
+    const afterCancel = popup.hidden;
+    press('pointerdown', 8);
+    press('pointerup', 8);
+    return { afterBlur, afterScene, afterCancel, fresh: popup.hidden };
+  });
+  expect(values).toEqual({ afterBlur: false, afterScene: false, afterCancel: false, fresh: true });
+});
+
+test('turning the phone and resuming wait for a fresh tilt reading', async ({ page }) => {
+  const read = () => page.evaluate(() => (window as any).touchOwnership.input.axes().x);
+  const tilt = () => page.evaluate(() => {
+    window.dispatchEvent(Object.assign(new Event('deviceorientation'), { beta: 45, gamma: 45 }));
+  });
+  await page.evaluate(() => {
+    const { controls } = (window as any).touchOwnership;
+    controls.apply({ ...controls.settings, steering: 'tilt', steeringChosen: true });
+    controls.setMode('vehicle');
+  });
+  await tilt();
+  expect(Math.abs(await read())).toBeGreaterThan(.5);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect.soft(await read()).toBe(0);
+  await tilt();
+  await page.evaluate(() => (window as any).touchOwnership.controls.setVisible(false));
+  await tilt();
+  await page.evaluate(() => (window as any).touchOwnership.controls.setVisible(true));
+  expect.soft(await read()).toBe(0);
+  await tilt();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  expect.soft(await read()).toBe(0);
+  await tilt();
+  expect(Math.abs(await read())).toBeGreaterThan(.5);
+});
+
+test('an older motion prompt cannot overwrite a second steering choice', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.touchOwnership.controls.setMode('vehicle');
+    Object.defineProperty(window, 'DeviceOrientationEvent', { configurable: true, value: {
+      requestPermission: () => new Promise(resolve => { w.respond = resolve; }),
+    } });
+  });
+  const popup = page.locator('.touch-steering-choice');
+  await popup.getByRole('button', { name: 'Tilt' }).tap();
+  await popup.getByRole('button', { name: 'Arrows' }).tap();
+  await page.evaluate(() => (window as any).respond('granted'));
+  expect(await page.locator('.touch-controls').getAttribute('data-steering')).toBe('arrows');
+});
+
+test('the pause menu and the first ride keep one steering choice across denied and late permissions', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const path = '/src/input/TouchControls.ts';
+    const { touchSettingsPanel } = await import(path);
+    const { controls } = (window as any).touchOwnership;
+    let respond!: (answer: string) => void;
+    Object.defineProperty(window, 'DeviceOrientationEvent', { configurable: true, value: {
+      requestPermission: () => new Promise<string>(resolve => { respond = resolve; }),
+    } });
+    controls.setMode('vehicle');
+    controls.setVisible(false);
+    const panel = touchSettingsPanel(() => controls.settings, (s: any) => controls.apply(s));
+    const select = panel.element.querySelector('.touch-steering') as HTMLSelectElement;
+    const change = (value: string) => {
+      select.value = value;
+      return select.onchange!.call(select, new Event('change'));
+    };
+    await change('arrows');
+    const refusal = change('tilt');
+    respond('denied');
+    await refusal;
+    const shown = select.value;
+    const pending = change('tilt');
+    await change('stick');
+    respond('granted');
+    await pending;
+    controls.setVisible(true);
+    return { shown, selected: controls.settings.steering, prompt: !controls.steeringPopup.hidden };
+  });
+  expect(result).toEqual({ shown: 'arrows', selected: 'stick', prompt: false });
+});
+
+test('refreshing the pause menu during motion permission keeps the pending choice', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const path = '/src/input/TouchControls.ts';
+    const { touchSettingsPanel } = await import(path);
+    const { controls } = (window as any).touchOwnership;
+    const panel = touchSettingsPanel(() => controls.settings, (s: any) => controls.apply(s));
+    const select = panel.element.querySelector('.touch-steering') as HTMLSelectElement;
+    const gyro = panel.element.querySelector('.touch-gyro') as HTMLInputElement;
+    let respond!: (answer: string) => void;
+    for (const sensor of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
+      Object.defineProperty(window, sensor, { configurable: true, value: {
+        requestPermission: () => new Promise<string>(resolve => { respond = resolve; }),
+      } });
+    }
+    select.value = 'tilt';
+    const turn = select.onchange!.call(select, new Event('change'));
+    panel.refresh();
+    respond('granted');
+    await turn;
+    gyro.checked = true;
+    const enable = gyro.onchange!.call(gyro, new Event('change'));
+    panel.refresh();
+    respond('granted');
+    await enable;
+    return { shown: select.value, checked: gyro.checked, steering: controls.settings.steering, gyro: controls.settings.gyroAim };
+  });
+  expect(result).toEqual({ shown: 'tilt', checked: true, steering: 'tilt', gyro: true });
+});

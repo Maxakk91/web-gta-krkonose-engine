@@ -411,11 +411,18 @@ export class TouchControls {
   this.steeringPopup.innerHTML='<p>How do you want to steer?</p><div></div>';
   for(const [value,label] of [['stick','Stick'],['arrows','Arrows'],['tilt','Tilt']] as const){
    const button=document.createElement('button');button.type='button';button.className='touch-button small';button.textContent=label;button.dataset.steering=value;
-   // On the lift (pointerup): the touch layer takes the click a tap would make, and a lift still lets iOS ask for the
-   // motion sensors.
-   button.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();},options);
-   button.addEventListener('pointerup',async e=>{e.preventDefault();e.stopPropagation();const steering=value==='tilt'&&!await motionAllowed()?'stick':value;
-    const next={...this.settings,steering,steeringChosen:true};this.apply(next);this.changeSettings(next);this.steeringPopup.hidden=true;},options);
+   // Touch clicks are suppressed by the pad. Only the finger that started
+   // this choice may finish it, including across a scene or overlay change.
+   button.addEventListener('pointerdown',e=>{
+    e.preventDefault();e.stopPropagation();
+    this.steeringPress={button,id:e.pointerId};
+   },options);
+   for(const type of POINTER_END)button.addEventListener(type,e=>{
+    if(this.steeringPress?.button!==button||this.steeringPress.id!==e.pointerId)return;
+    this.steeringPress=undefined;
+    if(type==='pointerup'){e.preventDefault();e.stopPropagation();void this.chooseSteering(value);}
+   },options);
+   button.addEventListener('click',e=>{if(!e.detail)void this.chooseSteering(value);},options);
    this.steeringPopup.querySelector('div')!.append(button);
   }
   // Adjusting the layout: which layout's buttons, Reset and Done, at the top where no button sits.
@@ -511,15 +518,17 @@ export class TouchControls {
   });
   area.observe(pad);
   this.abort.signal.addEventListener('abort',()=>area.disconnect(),{once:true});
-  const interrupt=()=>{this.releaseButtonsAndStick();this.releaseLook();};
+  const interrupt=()=>{this.releaseButtonsAndStick();this.releaseLook();this.steer();};
   // A turn changes the coordinate system of every held gesture. Browser
   // toolbar resizes in the same orientation should leave them alone.
   window.matchMedia('(orientation: portrait)').addEventListener('change',interrupt,options);
+  // The screen can also turn 180 degrees without changing the media query.
+  globalThis.screen?.orientation?.addEventListener?.('change',interrupt,options);
   window.addEventListener('resize',()=>this.place(),options);
   window.addEventListener('blur',interrupt,options);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt();},options);
   // Tilt steering reads the device's orientation (the port's accelerometer option).
-  window.addEventListener('deviceorientation',e=>{this.orientation={beta:e.beta,gamma:e.gamma};this.steer();},options);
+  window.addEventListener('deviceorientation',e=>{if(this.settings.steering==='tilt'&&!document.hidden)this.steer(e);},options);
   // Gyro aiming reads the rate the device turns at, while aiming on foot or through a scope (gyroAim).
   let lastMotion:number|undefined;
   // A stream that stopped (a hidden page, the sensors paused) starts again from its next event, not with its gap.
@@ -575,7 +584,6 @@ export class TouchControls {
   this.showButtons();this.steer();this.place();
   // A cutscene's camera is the script's, and a scope's is the weapon's own.
   this.cameraButton.hidden=mode==='cutscene'||mode==='scope';
-  this.askSteering();
   if(mode!=='foot'&&mode!=='scope'){for(const code of this.latched)this.input.cancel(code);this.latched.clear();}
   for(const {spec,element} of this.buttons)if(spec.toggle)element.classList.toggle('on',this.latched.has(spec.code));
  }
@@ -624,13 +632,22 @@ export class TouchControls {
   // the old pedal or direction pressed alongside the new one for a tick.
   this.releaseButton(e.pointerId,false,e.timeStamp);this.holdButton(e.pointerId,to.element,to.spec.code,e.timeStamp);this.buzz();
  }
- /** The steering question, the first time at the wheel (not in a passenger seat). */
- private askSteering(){this.steeringPopup.hidden=!(this.mode==='vehicle'&&!this.passenger&&!this.settings.steeringChosen);}
+ private steeringPress?:{button:HTMLButtonElement;id:number};
+ private steeringRequest=0;
+ private async chooseSteering(steering:TouchSettings['steering']){
+  if(this.steeringPopup.hidden||this.element.hidden||this.keyboard||this.editing)return;
+  const request=++this.steeringRequest;
+  if(steering==='tilt'&&!await motionAllowed())steering='stick';
+  // A permission dialog can resolve after another choice or a dismount.
+  if(request!==this.steeringRequest||this.abort.signal.aborted)return;
+  const next={...this.settings,steering,steeringChosen:true};
+  this.apply(next);this.changeSettings(next);
+ }
  private passenger=false;
  /** In a passenger seat (a ride in a mission): the driver's pedals, wheel and horn go, and the tilt steers nothing. */
  setPassenger(passenger:boolean){
   if(passenger===this.passenger)return;
-  this.passenger=passenger;this.showButtons();this.steer();this.askSteering();
+  this.passenger=passenger;this.showButtons();this.steer();
  }
  /** The enter widget's art (its class's update, arm64 0x1004afd8c): the vehicle beside or under the player, or the
   * jetpack to take off (enterWidgetArt). */
@@ -654,6 +671,12 @@ export class TouchControls {
  private showButtons(){
   const mode=this.mode??'foot';
   const scriptButtons=this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
+  const hideChoice=mode!=='vehicle'||this.passenger||scriptButtons||this.settings.steeringChosen||!!this.editing;
+  if(this.steeringPopup.hidden!==hideChoice){
+   this.steeringPopup.hidden=hideChoice;
+   this.steeringPress=undefined;
+   this.steeringRequest++;
+  }
   const leanOnly=mode==='vehicle'&&!this.passenger&&!scriptButtons&&this.offered.has('hop')&&this.settings.steering==='arrows';
   if(leanOnly!==this.leanOnly){
    this.releaseStick();
@@ -689,7 +712,6 @@ export class TouchControls {
    if(hidden)this.releaseElement(element);
   }
  }
- private orientation:{beta:number|null;gamma:number|null}={beta:null,gamma:null};
  /** The settings now in force: the button size, and tilt steering on or off. */
  apply(settings:TouchSettings){
   this.settings=settings;this.element.dataset.steering=settings.steering;
@@ -698,10 +720,16 @@ export class TouchControls {
   this.showButtons();this.steer();this.place();
  }
  /** Feeds the tilt to the input while it steers: in a car, on a bike or in a boat with tilt steering chosen. */
- private steer(){
+ private steer(sample?:DeviceOrientationEvent){
+  if(this.settings.steering!=='tilt'||this.mode!=='vehicle'||this.passenger||this.element.hidden||
+     this.keyboard||this.editing||this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on'){
+   this.input.tilt=undefined;return;
+  }
+  // Never project an old reading into a new screen orientation or replay
+  // the angle the phone had before a pause. Keep live readings on redraw.
+  if(!sample){this.input.tilt??=0;return;}
   const angle=globalThis.screen?.orientation?.angle??(globalThis as {orientation?:number}).orientation??0;
-  const scriptButtons=this.element.dataset.menu==='on'||this.element.dataset.rhythm==='on';
-  this.input.tilt=this.settings.steering==='tilt'&&this.mode==='vehicle'&&!this.passenger&&!this.element.hidden&&!this.keyboard&&!scriptButtons?tiltSteering(this.orientation.beta,this.orientation.gamma,((angle%360)+360)%360):undefined;
+  this.input.tilt=tiltSteering(sample.beta,sample.gamma,angle);
  }
  /** A press's buzz, as a phone game's buttons give: a short vibration, or an iPhone's Taptic tick (touchHaptic). */
  private haptic?:()=>void;
@@ -728,6 +756,7 @@ export class TouchControls {
   this.input.cancel('AltLeft');
  }
  private releaseButtonsAndStick(){
+  this.steeringPress=undefined;this.input.tilt=undefined;
   this.input.cancelTouchTaps();
   this.dropCarGun();
   this.cancelWeaponPress();
@@ -842,14 +871,12 @@ export class TouchControls {
  dispose(){this.releaseButtonsAndStick();this.releaseLook();this.abort.abort();this.element.remove();this.rotateCard?.remove();}
 }
 
-/** The pause menu's touch settings, the iOS and Android port's own: steering by the stick, the arrows or tilting the
- * device, lock-on aim assist or free aim, the camera drag's speed, the buttons' size and the vibration. `change` gets each new set. Choosing
- * tilt asks iOS for the motion sensors (it asks only on a tap), and stays on the stick if refused. */
 /** Choosing tilt asks iOS for the motion sensors, which it asks only on a tap; refused, the choice stays where it was. */
 async function motionAllowed(kind:'DeviceOrientationEvent'|'DeviceMotionEvent'='DeviceOrientationEvent'){
- const request=(globalThis as unknown as Record<string,{requestPermission?:()=>Promise<string>}|undefined>)[kind]?.requestPermission;
- try{return request?await request()==='granted':true;}catch{return false;}
+ const sensor=(globalThis as unknown as Record<string,{requestPermission?:()=>Promise<string>}|undefined>)[kind];
+ try{return sensor?.requestPermission?await sensor.requestPermission()==='granted':!!sensor;}catch{return false;}
 }
+/** The pause menu shares the steering setting with the first ride prompt. */
 export function touchSettingsPanel(current:()=>TouchSettings,change:(settings:TouchSettings)=>void,adjust?:()=>void){
  const panel=document.createElement('p');panel.className='touch-settings';
  panel.innerHTML=`<b>Touch</b><label>Steering <select class="touch-steering" aria-label="Steering"><option value="stick">Stick</option><option value="arrows">Arrow buttons</option><option value="tilt">Tilt the device</option></select></label>
@@ -876,14 +903,34 @@ export function touchSettingsPanel(current:()=>TouchSettings,change:(settings:To
  const dynamic=panel.querySelector<HTMLInputElement>('.touch-dynamic-resolution')!,gyro=panel.querySelector<HTMLInputElement>('.touch-gyro')!;
  const vibration=panel.querySelector<HTMLInputElement>('.touch-vibration')!,invert=panel.querySelector<HTMLInputElement>('.touch-invert')!,autoClimb=panel.querySelector<HTMLInputElement>('.touch-auto-climb')!;
  const density=panel.querySelector<HTMLSelectElement>('.touch-density')!,resolution=panel.querySelector<HTMLSelectElement>('.touch-resolution')!,effects=panel.querySelector<HTMLSelectElement>('.touch-effects')!,drawDistance=panel.querySelector<HTMLInputElement>('.touch-draw-distance')!;
- // The settings can change outside the panel (the steering popup): it shows them afresh each time it is opened.
- const refresh=()=>{const settings=current();steering.value=settings.steering;aim.value=settings.aimAssist?'assist':'free';look.value=String(settings.lookSpeed);analog.value=String(settings.analogSensitivity);size.value=String(settings.buttonScale);vibration.checked=settings.vibration;autoClimb.checked=settings.autoClimb;invert.checked=settings.invertLook;gyro.checked=settings.gyroAim;resolution.value=settings.resolution;dynamic.checked=settings.dynamicResolution;reflections.checked=settings.carReflections;shadows.checked=settings.shadows;effects.value=settings.effects;drawDistance.value=String(settings.drawDistance);density.value=settings.density;note.textContent='';};refresh();
+ // A permission sheet can blur the game and refresh this panel. Only a
+ // newer choice supersedes a pending request, including one on the ride.
+ let pendingSteering:Promise<boolean>|undefined,pendingGyro:Promise<boolean>|undefined;
+ const refresh=()=>{
+  const settings=current();
+  if(!pendingSteering)steering.value=settings.steering;
+  if(!pendingGyro)gyro.checked=settings.gyroAim;
+  aim.value=settings.aimAssist?'assist':'free';look.value=String(settings.lookSpeed);analog.value=String(settings.analogSensitivity);
+  size.value=String(settings.buttonScale);vibration.checked=settings.vibration;autoClimb.checked=settings.autoClimb;invert.checked=settings.invertLook;
+  resolution.value=settings.resolution;dynamic.checked=settings.dynamicResolution;reflections.checked=settings.carReflections;shadows.checked=settings.shadows;
+  effects.value=settings.effects;drawDistance.value=String(settings.drawDistance);density.value=settings.density;note.textContent='';
+ };
+ refresh();
  vibration.onchange=()=>update({vibration:vibration.checked});autoClimb.onchange=()=>update({autoClimb:autoClimb.checked});invert.onchange=()=>update({invertLook:invert.checked});
  // Adaptive resolution: drawn softer while the phone cannot keep up (dynamicResolution), the chosen one otherwise.
  dynamic.onchange=()=>update({dynamicResolution:dynamic.checked});
  // Gyro aiming asks iOS for the motion sensors (only on a tap); refused, it stays off.
- gyro.onchange=async()=>{note.textContent='';if(!gyro.checked){update({gyroAim:false});return;}
-  if(await motionAllowed('DeviceMotionEvent'))update({gyroAim:true});else{gyro.checked=false;note.textContent='Motion sensors were not allowed, so gyro aiming stays off.';}};
+ gyro.onchange=async()=>{
+  pendingGyro=undefined;
+  note.textContent='';
+  if(!gyro.checked){update({gyroAim:false});return;}
+  const request=pendingGyro=motionAllowed('DeviceMotionEvent');
+  const allowed=await request;
+  if(request!==pendingGyro)return;
+  pendingGyro=undefined;
+  if(allowed)update({gyroAim:true});
+  else{gyro.checked=false;note.textContent='Motion sensors were not allowed, so gyro aiming stays off.';}
+ };
  // A quality setting set by the player is chosen: the first play's measure leaves them be.
  resolution.onchange=()=>update({resolution:resolution.value==='high'||resolution.value==='low'?resolution.value:'standard',qualityChosen:true,wheelMeasured:true,flightMeasured:true});
  density.onchange=()=>update({density:density.value==='full'||density.value==='low'?density.value:'medium',qualityChosen:true,wheelMeasured:true,flightMeasured:true});
@@ -893,9 +940,18 @@ export function touchSettingsPanel(current:()=>TouchSettings,change:(settings:To
  shadows.onchange=()=>update({shadows:shadows.checked,qualityChosen:true,wheelMeasured:true,flightMeasured:true});
  const update=(next:Partial<TouchSettings>)=>change({...current(),...next});
  steering.onchange=async()=>{
+  pendingSteering=undefined;
   note.textContent='';
   if(steering.value!=='tilt'){update({steering:steering.value==='arrows'?'arrows':'stick',steeringChosen:true});return;}
-  if(await motionAllowed())update({steering:'tilt',steeringChosen:true});else{steering.value='stick';note.textContent='Motion sensors were not allowed, so steering stays on the stick.';}
+  const before=current();
+  const request=pendingSteering=motionAllowed();
+  const allowed=await request;
+  if(request!==pendingSteering)return;
+  pendingSteering=undefined;
+  const now=current();
+  if(before.steering!==now.steering||before.steeringChosen!==now.steeringChosen){steering.value=now.steering;return;}
+  if(allowed)update({steering:'tilt',steeringChosen:true});
+  else{steering.value=current().steering;note.textContent='Motion sensors are unavailable. Steering is unchanged.';}
  };
  aim.onchange=()=>update({aimAssist:aim.value==='assist'});
  const adjustOpen=panel.querySelector<HTMLButtonElement>('.touch-adjust-open')!;adjustOpen.hidden=!adjust;adjustOpen.onclick=()=>adjust?.();

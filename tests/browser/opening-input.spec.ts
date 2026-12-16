@@ -298,6 +298,36 @@ test.describe('first touch ride',()=>{
     expect(await use()).toMatchObject({entering:false,target:mounting.bike,seated:mounting.bike});
   });
 
+  test('pausing on the first BMX keeps the newer menu choice when the Tilt answer arrives',async({page})=>{
+    await page.setViewportSize({width:667,height:375});
+    await page.addInitScript(()=>{
+      Object.defineProperty(window,'DeviceOrientationEvent',{configurable:true,value:{
+        requestPermission:()=>new Promise(resolve=>{(window as any).finishTilt=resolve;}),
+      }});
+    });
+    const button=(name:string)=>page.getByRole('button',{name,exact:true});
+    await page.goto('/?campaign');
+    for(const name of ['Start Game','New Game','Start new game','Skip'])await button(name).tap({timeout:60000});
+    await tutorial(page);
+    await button('Enter').tap();
+    const choice=page.getByRole('dialog',{name:'Choose steering'});
+    await expect(choice).toBeVisible({timeout:20000});
+    await button('Tilt').tap();
+    await button('Pause').tap();
+    await button('Controls').tap();
+    await page.getByLabel('Steering',{exact:true}).selectOption('arrows');
+    await button('Resume game').tap();
+    await expect(button('Steer left')).toBeVisible();
+    await expect(choice).toBeHidden({timeout:2500});
+    await page.evaluate(()=>(window as any).finishTilt('granted'));
+    await expect(page.locator('.touch-controls')).toHaveAttribute('data-steering','arrows');
+    await expect(button('Steer right')).toBeVisible();
+    expect(await page.evaluate(()=>({
+      steering:JSON.parse(localStorage.getItem('grove-touch-v1')!).steering,
+      riding:!!(window as any).__game.fleet().occupiedBike,
+    }))).toEqual({steering:'arrows',riding:true});
+  });
+
   test('the first steering choice keeps the rider visible on phones',async({page},testInfo)=>{
     const button=(name:string)=>page.getByRole('button',{name,exact:true});
     await start(page);

@@ -19,7 +19,7 @@ test('a thumb slides from Gas to Brake and the car takes it',async({page})=>{
  const enter=await centre('.touch-button.enter:not([hidden])');
  await finger('.touch-button.enter:not([hidden])','pointerdown',enter.x,enter.y,3);await finger('.touch-button.enter:not([hidden])','pointerup',enter.x,enter.y,3);
  await expect.poll(async()=>(await state()).carEntry.phase,{timeout:60000}).toBe('seated');
- const choice=page.locator('.touch-steering-choice button[data-steering="stick"]');if(await choice.isVisible())await choice.dispatchEvent('pointerup');
+ const choice=page.locator('.touch-steering-choice button[data-steering="stick"]');if(await choice.isVisible())await choice.tap();
  const gas='.touch-button.gas:not([hidden])',brake='.touch-button.reverse:not([hidden])';
  const g=await centre(gas),b=await centre(brake);
  // Gas held by finger 5 drives forward.
